@@ -69,7 +69,7 @@ export class Panel {
   // gh answers for any machine's PR, so the Mac asks; once a minute per PR while it's shown.
   pr(url) {
     const c = this.prs.get(url);
-    if (!c || (!c.busy && Date.now() - c.at > PR_MS)) {
+    if (!c || (!c.busy && Date.now() - c.at > PR_MS * (c.data && c.data.state !== "OPEN" ? 10 : 1))) {
       const next = { data: c?.data ?? null, at: Date.now(), busy: true };
       this.prs.set(url, next);
       exec("/bin/zsh", ["-lc", `exec gh pr view "$1" --json ${PR_FIELDS}`, "zsh", url], { timeout: 20000 })
@@ -171,8 +171,9 @@ export class Panel {
       .when(!docs.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Documents, pages and PDFs Claude writes show up here.")))
       .children(docs.map((o, i) => file(o, i, "out"))),
       { extra: docs.length ? div().text_size(12).text_color(t.dim).child(String(docs.length)) : null });
-    const prs = (a.prs ?? []).map((url) => ({ url, repo: url.split("/").slice(3, 5).join("/"), d: this.pr(url) })).filter((p) => p.d?.state === "OPEN");
-    const repos = (a.repos ?? []).filter((r) => !prs.some((p) => p.repo === r.remote));
+    const prs = (a.prs ?? []).map((url) => ({ url, repo: url.split("/").slice(3, 5).join("/"), d: this.pr(url) })).filter((p) => p.d)
+      .sort((x, y) => (x.d.state !== "OPEN") - (y.d.state !== "OPEN"));
+    const repos = (a.repos ?? []).filter((r) => !prs.some((p) => p.repo === r.remote && p.d.state === "OPEN"));
     const lines = (add, del, rest) => h_flex().gap(6).text_size(11.5)
       .when(Boolean(rest), (el) => el.child(div().text_color(t.dim).child(rest)))
       .child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`));
@@ -182,9 +183,14 @@ export class Panel {
       .child(v_flex().flex_1().min_w(0).gap(2).child(div().truncate().text_size(12.5).child(title)).child(sub))
       .when(Boolean(dot), (el) => el.child(div().size(7).mt(14).mr(4).flex_none().rounded(4).bg(dot)));
     const checkColor = { passed: t.done, pending: t.working, failed: t.blocked };
+    const ended = { MERGED: ["Merged", t.ansi5], CLOSED: ["Closed", t.ansi1] };
     const changes = prs.length || repos.length ? section("changes", "Changes", () => body()
-      .children(prs.map((p, i) => change(`pr-${i}`, "git-pull-request", p.d.isDraft ? t.dim : t.ansi2, p.d.title,
-        lines(p.d.additions, p.d.deletions, `#${p.d.number}`), checkColor[checks(p.d.statusCheckRollup)], () => exec("open", [p.url]))))
+      .children(prs.map((p, i) => {
+        const [label, tint] = ended[p.d.state] ?? [null, p.d.isDraft ? t.dim : t.ansi2];
+        return change(`pr-${i}`, "git-pull-request", tint, label ? div().text_color(t.muted).child(p.d.title) : p.d.title,
+          lines(p.d.additions, p.d.deletions, label ? `#${p.d.number} · ${label}` : `#${p.d.number}`),
+          label ? null : checkColor[checks(p.d.statusCheckRollup)], () => exec("open", [p.url]));
+      }))
       .children(repos.map((r, i) => change(`repo-${i}`, "git-branch", t.dim, r.name,
         lines(r.add, r.del, `${r.files} ${r.files === 1 ? "file" : "files"}`), null,
         () => { run("layout.select", { stack: "panel-body", child: "changes" }); run("layout.show", { id: "panel" }); })))) : null;
