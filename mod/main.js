@@ -278,7 +278,9 @@ export default class HerdrChat extends View {
     return out.map((b) => (b.kind === "group" && !b.items.some((i) => i.kind === "tool") ? (b.items.length === 1 ? b.items[0] : b) : b));
   }
 
+  // Herdr doesn't stop a closed pane's timers or tasks, so everything that acts checks this.
   async close() {
+    this.gone = true;
     this.other?.dispose?.();
     if (this.pane && !this.other) { setShared(`herdr-chat:info:${this.pane}`, null); setShared(`herdr-chat:pane:${this.pane}`, null); }
     await this.ws?.close().catch(() => {});
@@ -290,7 +292,7 @@ export default class HerdrChat extends View {
     const owner = f && shared(`herdr-chat:info:${f}`)?.key;
     const fresh = Date.now() - this.born < 5000 && panes().filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
     const mine = this.focusedInput || this.handle?.is_focused() || (fresh?.length === 1 && fresh[0] === f);
-    if (f && mine && (!owner || owner === this.key) && panes().find((x) => x.pane === f)?.mod === "herdr-chat") this.pane = f;
+    if (f && !this.gone && mine && (!owner || owner === this.key) && panes().find((x) => x.pane === f)?.mod === "herdr-chat") this.pane = f;
     if (this.visible()) this.unseen = false;
     this.publishPane();
     this.publish();
@@ -352,7 +354,7 @@ export default class HerdrChat extends View {
     this.home = this.machine ? null : home();
     this.readFolder(cx);
     let delay = 1000;
-    for (;;) {
+    while (!this.gone) {
       try {
         const { url, token } = await endpoint(this.machine);
         this.ws = await WebSocket.connect(url);
@@ -364,7 +366,7 @@ export default class HerdrChat extends View {
         this.error = null;
         delay = 1000;
         cx.notify();
-        for (;;) {
+        while (!this.gone) {
           const raw = await this.ws.read();
           if (typeof raw !== "string") continue;
           await this.receive(JSON.parse(raw), cx);
@@ -437,6 +439,7 @@ export default class HerdrChat extends View {
   }
 
   tick(cx) {
+    if (this.gone) return;
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
     if (!this.pane) this.findPane();
     this.checkReload();
@@ -466,6 +469,7 @@ export default class HerdrChat extends View {
   }
 
   onCommand(c, cx) {
+    if (this.gone) return;
     // Herdr says "focus" (popup closed, pane.go) and hands over the pane before the keyboard, so keep claiming it briefly.
     if (c === "focus" && (!this.pane || this.visible())) { this.input.focus(); this.claimUntil = Date.now() + 1000; }
     else if (c === "edit" && this.pane && focused()?.pane === this.pane) this.editDraft(cx).catch((e) => { this.editor = null; notify({ title: "Couldn't open the editor", body: String(e?.message ?? e), level: "error" }); });
@@ -495,7 +499,9 @@ export default class HerdrChat extends View {
   // A saved mod file reloads panes in place but skips init and keeps the old snapshot; a fresh pane runs both.
   reload(focus = true) {
     const pane = this.pane ?? panes().find((x) => x.mod === "herdr-chat" && x.focused)?.pane;
-    if (!pane) return notify({ title: "Couldn't reload this chat", body: "Its pane wasn't found", level: "error" });
+    if (this.gone) return;
+    const owner = pane && shared(`herdr-chat:info:${pane}`)?.key;
+    if (!pane || !panes().some((x) => x.pane === pane) || (owner && owner !== this.key)) return notify({ title: "Couldn't reload this chat", body: "Its pane wasn't found", level: "error" });
     const draft = this.input.value();
     run("pane.split", { direction: "right", pane, mod: "herdr-chat", props: { ...props(), key: this.key, machine: this.machine, cwd: this.cwd, draft, reloaded: focus } });
     run("pane.close", { pane });
