@@ -109,6 +109,7 @@ export default class HerdrChat extends View {
     this.fakeAway = typeof p.since === "number" ? p.since : null;
     this.sinceTest = this.fakeAway !== null;
     this.born = Date.now();
+    this.panesAtBirth = new Set(panes().map((x) => x.pane));
     this.commandAt = 0;
     this.handle = cx.focus_handle();
     this.input.focus();
@@ -287,7 +288,9 @@ export default class HerdrChat extends View {
   findPane() {
     const f = focused()?.pane;
     const owner = f && shared(`herdr-chat:info:${f}`)?.key;
-    if (f && (!owner || owner === this.key) && panes().find((x) => x.pane === f)?.mod === "herdr-chat") this.pane = f;
+    const fresh = Date.now() - this.born < 5000 && panes().filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
+    const mine = this.focusedInput || this.handle?.is_focused() || (fresh?.length === 1 && fresh[0] === f);
+    if (f && mine && (!owner || owner === this.key) && panes().find((x) => x.pane === f)?.mod === "herdr-chat") this.pane = f;
     if (this.visible()) this.unseen = false;
     this.publishPane();
     this.publish();
