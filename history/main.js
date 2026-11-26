@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { appHome, checking, exec, focused, machines, panes, props, readTextFile, run, shared, theme } from "herdr";
+import { appHome, checking, exec, focused, machines, panes, readTextFile, run, shared, theme } from "herdr";
 import { WebSocket } from "websocket";
 
 const PORT = 7777;
@@ -37,15 +37,12 @@ async function endpoint(machine) {
 
 export default class ChatHistory extends View {
   init(_props, cx) {
-    const p = props() ?? {};
-    // Opened for one folder (the new-space launcher): only that machine's chats in or under it, until cleared.
-    this.scope = p.cwd ? { machine: p.machine ?? null, cwd: p.cwd.replace(/\/+$/, "") } : null;
     this.links = new Map();
     this.results = new Map();
     this.query = "";
     this.asked = 0;
     this.at = 0;
-    this.search = InputState.new({ placeholder: this.scope ? "Search chats in this folder" : "Search chats on every machine" });
+    this.search = InputState.new({ placeholder: "Search chats on every machine" });
     this.search.on("change", (_e, cx) => {
       this.query = this.search.value();
       const n = ++this.asked;
@@ -61,8 +58,7 @@ export default class ChatHistory extends View {
 
   // One socket per connected machine; new ones join, gone ones drop out of the list.
   sync(cx) {
-    const names = machines().filter((m) => m.layout === "ready").map((m) => m.name ?? "")
-      .filter((n) => !this.scope || n === (this.scope.machine ?? ""));
+    const names = machines().filter((m) => m.layout === "ready").map((m) => m.name ?? "");
     for (const name of names) if (!this.links.has(name)) this.connect(name, cx);
     for (const name of [...this.links.keys()]) if (!names.includes(name)) { this.links.get(name).ws?.close().catch(() => {}); this.links.delete(name); this.results.delete(name); }
   }
@@ -115,17 +111,7 @@ export default class ChatHistory extends View {
   }
 
   list() {
-    const all = [...this.results.values()].flat().sort((a, b) => b.when - a.when);
-    if (!this.scope) return all;
-    const { cwd } = this.scope;
-    return all.filter((c) => c.cwd === cwd || c.cwd?.startsWith(`${cwd}/`));
-  }
-
-  clearScope(cx) {
-    this.scope = null;
-    this.sync(cx);
-    this.ask();
-    cx.notify();
+    return [...this.results.values()].flat().sort((a, b) => b.when - a.when);
   }
 
   me() {
@@ -189,13 +175,7 @@ export default class ChatHistory extends View {
     return v_flex().size_full().min_h(0).bg(t.background).on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(40).flex_none().mx(10).mt(8).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.input).bg(t.surface)
         .child(Input.new(this.search).flex_1().h_full().text_size(13).text_color(t.foreground)))
-      .child(h_flex().px(20).pt(8).pb(4).gap(8).items_center().text_size(11.5).text_color(t.dim)
-        .child(div().flex_1().min_w(0).truncate().child(status))
-        .when(Boolean(this.scope), (el) => el.child(h_flex().id("history-scope").flex_none().gap(4).px(6).h(18).items_center().rounded(5).bg(t.surface).border_1().border_color(t.border)
-          .cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Show chats from every folder and machine")
-          .on_click((_e, cx) => this.clearScope(cx))
-          .child(div().child(`${this.scope.machine ?? "this computer"} · ${tilde(this.scope.cwd, this.links.get(this.scope.machine ?? "")?.home)}`))
-          .child(div().child("×")))))
+      .child(div().px(20).pt(8).pb(4).text_size(11.5).text_color(t.dim).child(status))
       .child(v_flex().id("chat-history-list").flex_1().min_h(0).px(10).pb(10).gap(1).overflow_y_scrollbar()
         .children(list.map((c, i) => this.row(c, i, t))));
   }
