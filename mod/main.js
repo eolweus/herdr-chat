@@ -1268,6 +1268,7 @@ export default class HerdrChat extends View {
     const text = this.input.value();
     const at = this.input.selected_range().start;
     this.cx = cx;
+    if (this.vim.mode === "normal" && !this.vim.keys && ["j", "k", "up", "down"].includes(k)) return this.wrappedRow(k === "j" || k === "down", at, cx);
     const r = this.vim.key(k, text, at);
     if (!r) {
       if (this.vim.mode === "normal") this.input.set_selected_range({ start: at, end: at });
@@ -1285,6 +1286,22 @@ export default class HerdrChat extends View {
     this.input.set_selected_range(r.sel ?? { start: r.at, end: block ? r.at + 1 : r.at });
     cx.stop_propagation();
     cx.notify();
+    return true;
+  }
+
+  // Only the textarea knows where long lines wrap, so j and k borrow its own up and down.
+  wrappedRow(down, at, cx) {
+    this.input.set_selected_range({ start: at, end: at });
+    window.dispatch_action(down ? "input::MoveDown" : "input::MoveUp");
+    cx.timer.after(0, (cx) => {
+      const t = this.input.value();
+      let p = this.input.selected_range().start;
+      if (p >= t.length || t[p] === "\n") p = Math.max(p - 1, t.lastIndexOf("\n", p - 1) + 1);
+      const block = p < t.length && t[p] !== "\n";
+      this.input.set_selected_range({ start: p, end: block ? p + 1 : p });
+      cx.notify();
+    });
+    cx.stop_propagation();
     return true;
   }
 
