@@ -70,6 +70,13 @@ function motion(m, t, i, n, arg) {
 }
 
 function object(t, i, around, o) {
+  // The whole input; the inner one leaves out blank lines at either end.
+  if (o === "e") {
+    if (around) return [0, t.length];
+    const s = t.search(/\S/);
+    if (s < 0) return [0, t.length];
+    return [lineStart(t, s), lineEnd(t, t.trimEnd().length - 1)];
+  }
   if (o === "w" || o === "W") {
     const k = kind(t[i], o === "W");
     let s = i, e = i;
