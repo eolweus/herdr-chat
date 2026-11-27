@@ -65,13 +65,19 @@ async function nearby(tab) {
   return (tab && where(tab)) ?? where(focused()?.tab);
 }
 
-// HTML opens in a terminal browser beside the chat; another machine's is served and opened in the Mac's browser.
-export async function openHtml(path, machine, beside, tab) {
+// HTML opens in a terminal browser beside the chat, or with how "browser" in the Mac's default browser; another machine's folder is served first.
+export async function openHtml(path, machine, beside, tab, how = "terminal") {
   try {
     const dir = path.slice(0, path.lastIndexOf("/")) || "/";
     const url = machine ? (await reach(machine, await serve(machine, dir))) + encodeURI(path.slice(dir.length)) : `file://${encodeURI(path)}`;
-    // A Mac terminal can't have a pane in another machine's space (pane ids there are machine/…).
-    if (machine && (!beside || beside.includes("/"))) return void (await exec("open", [url]));
+    if (how === "browser") return void (await exec("open", [url]));
+    // A Mac terminal can't have a pane in another machine's space (pane ids there are machine/…), so the browser floats over it.
+    if (beside?.includes("/") || (machine && !beside)) {
+      const r = await browser(["open", url, "--headless"]);
+      const t = r.stdout.trim().split(/\s+/)[0];
+      if (r.code !== 0 || !t) throw new Error(r.stderr.trim() || "herdr-browser failed");
+      return void (await browser(["peek", t]));
+    }
     const t = await nearby(tab);
     if (t && (await browser(["action", t, "--", "open", url])).code === 0) return;
     const r = await browser(["open", url, "--right", ...(beside ? ["--pane", beside] : [])]);

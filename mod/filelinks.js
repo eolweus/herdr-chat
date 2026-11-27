@@ -9,7 +9,7 @@ export function openFile(cx, path, machine, opts) {
   cx.spawn(async () => {
     if (/\.html?$/i.test(path)) {
       const beside = opts?.beside ?? null;
-      return openHtml(path, machine, beside, beside && panes().find((x) => x.pane === beside)?.tab);
+      return openHtml(path, machine, beside, beside && panes().find((x) => x.pane === beside)?.tab, opts?.how);
     }
     filesWork ??= (await exec("test", ["-e", `${appHome()}/mods/files-work/mod.json`]).catch(() => null))?.code === 0;
     split(path, machine, opts);

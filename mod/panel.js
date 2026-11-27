@@ -159,13 +159,21 @@ export class Panel {
           .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(compact).child("Compact session"))),
       { extra: !isOpen("context") && max ? div().text_size(12).text_color(t.dim).child(`${pct}%`) : null });
 
-    const file = (o, i, prefix) => h_flex().id(`${prefix}-${i}`).gap(10).items_center().min_w(0).text_size(12.5).py(2).rounded(6)
+    const open = (cx, path, how) => { this.outMenu = null; openFile(cx, path, a.machine ?? null, { beside: a.pane ?? null, how }); };
+    const choice = (id, label, path, how) => div().id(id).px(8).h(22).flex().items_center().rounded(5).border_1().border_color(t.border)
+      .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => open(cx, path, how)).child(label);
+    const file = (o, i, prefix) => v_flex().child(h_flex().id(`${prefix}-${i}`).gap(10).items_center().min_w(0).text_size(12.5).py(2).rounded(6)
         .cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => openFile(cx, o.path, a.machine ?? null, { beside: a.pane ?? null }))
+        .on_click((_e, cx) => open(cx, o.path))
+        .on_mouse_down("right", (_e, cx) => { if (/\.html?$/i.test(o.path)) { this.outMenu = this.outMenu === o.path ? null : o.path; cx.notify(); } })
         .child(svg(`mods/herdr-chat/icons/${o.created ? "file" : "square-pen"}.svg`).size(14).flex_none().text_color(t.dim))
         .tooltip(o.path).child(div().flex_1().min_w(0).truncate().child(`…/${o.path.split("/").pop()}`))
         .when(o.add > 0, (el) => el.child(div().text_size(11.5).text_color(t.ansi2).child(`+${o.add}`)))
-        .when(o.del > 0, (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(`-${o.del}`)));
+        .when(o.del > 0, (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(`-${o.del}`))))
+      .when(this.outMenu === o.path, (el) => el.child(h_flex().pl(24).py(3).gap(6)
+        .child(choice(`${prefix}-${i}-browser`, "Default browser", o.path, "browser"))
+        .child(choice(`${prefix}-${i}-terminal`, "Terminal browser", o.path, "terminal"))));
     const docs = (a.outputs ?? []).filter((o) => DOCS.test(o.path));
     const outputs = section("outputs", "Outputs", () => body()
       .when(!docs.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Documents, pages and PDFs Claude writes show up here.")))
