@@ -130,6 +130,31 @@ export class Vim {
     this.undos = [];
     this.redos = [];
     this.inserting = null;
+    this.known = "";
+  }
+
+  // Deleting a selection or pasting mid-insert is its own undo step, so u brings back what was deleted.
+  bigEdit(prev, next) {
+    if (this.mode !== "insert" || next === this.known) return;
+    let a = 0, b = 0;
+    while (a < prev.length && prev[a] === next[a]) a++;
+    while (b < prev.length - a && b < next.length - a && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
+    if (prev.length - a - b <= 1 && next.length - a - b <= 1) return;
+    if (!this.inserting) this.noteOutside(prev);
+    if (this.undos.at(-1)?.text !== prev) this.undos.push({ text: prev, at: Math.min(a, Math.max(0, prev.length - 1)) });
+    this.redos = [];
+    this.known = next;
+    if (this.inserting) this.inserting = { text: next, dot: false };
+  }
+
+  // An edit vim didn't make (typing, a mouse selection deleted) is still one undo step.
+  noteOutside(text) {
+    if (text === this.known) return;
+    let a = 0;
+    while (a < text.length && text[a] === this.known[a]) a++;
+    this.undos.push({ text: this.known, at: Math.min(a, Math.max(0, this.known.length - 1)) });
+    this.redos = [];
+    this.known = text;
   }
 
   // The clipboard is the register; a trailing newline marks it line-wise.
@@ -149,9 +174,12 @@ export class Vim {
     if (this.mode === "insert") {
       if (k !== "escape") return undefined;
       this.mode = "normal";
-      this.endInsert(text);
+      if (this.inserting) this.endInsert(text);
+      else this.noteOutside(text);
+      this.known = text;
       return { text, at: at > lineStart(text, at) ? at - 1 : at };
     }
+    this.noteOutside(text);
     const visual = this.mode === "visual" || this.mode === "vline";
     if (k === "escape") {
       if (this.keys) return (this.keys = "", this.show(text, visual ? this.head : at));
@@ -179,6 +207,7 @@ export class Vim {
       this.mode = "normal";
       r.at = Math.min(r.at, lastChar(r.text, r.at));
     }
+    this.known = r.text;
     return { text: r.text, at: r.at };
   }
 

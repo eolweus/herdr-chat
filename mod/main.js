@@ -1027,8 +1027,11 @@ export default class HerdrChat extends View {
   }
 
   onChange(cx) {
+    const value = this.input.value();
+    if (this.vimOn()) this.vim.bigEdit(this.lastValue ?? "", value);
+    this.lastValue = value;
+    if (!value) this.vim.reset();
     this.pastedPath(cx);
-    if (!this.input.value()) this.vim.reset();
     this.commandAt = 0;
     if (this.slashToken()?.start !== this.dismissed) this.dismissed = null;
     this.renameInput();
