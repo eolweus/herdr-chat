@@ -138,19 +138,28 @@ export class Vim {
     this.redos = [];
     this.inserting = null;
     this.known = "";
+    this.expect = undefined;
+    this.breakNext = false;
   }
 
   // Deleting a selection or pasting mid-insert is its own undo step, so u brings back what was deleted.
   bigEdit(prev, next) {
-    if (this.mode !== "insert" || next === this.known) return;
+    if (this.expect !== undefined && next === this.expect) return void (this.expect = undefined);
+    if (this.mode !== "insert") return;
     let a = 0, b = 0;
     while (a < prev.length && prev[a] === next[a]) a++;
     while (b < prev.length - a && b < next.length - a && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
-    if (prev.length - a - b <= 1 && next.length - a - b <= 1) return;
+    if (prev.length - a - b <= 1 && next.length - a - b <= 1) {
+      // Typing after a big edit starts a new step, so u stops at what the big edit left.
+      if (this.breakNext && this.inserting) this.undos.push({ text: prev, at: Math.min(a, Math.max(0, prev.length - 1)) });
+      this.breakNext = false;
+      return;
+    }
     if (!this.inserting) this.noteOutside(prev);
     if (this.undos.at(-1)?.text !== prev) this.undos.push({ text: prev, at: Math.min(a, Math.max(0, prev.length - 1)) });
     this.redos = [];
     this.known = next;
+    this.breakNext = true;
     if (this.inserting) this.inserting = { text: next, dot: false };
   }
 
@@ -214,6 +223,7 @@ export class Vim {
       this.mode = "normal";
       r.at = Math.min(r.at, lastChar(r.text, r.at));
     }
+    if (r.text !== text) this.expect = r.text;
     this.known = r.text;
     return { text: r.text, at: r.at };
   }
