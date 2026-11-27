@@ -1,4 +1,4 @@
-import { exec, focused, hc, notify, panes } from "herdr";
+import { exec, focused, hc, notify, panes, run, setShared, spaces } from "herdr";
 
 // Same names as the Artifacts page uses, so it lists these servers and reuses its own.
 const hash = (s) => {
@@ -71,8 +71,13 @@ export async function openHtml(path, machine, beside, tab, how = "terminal") {
     const dir = path.slice(0, path.lastIndexOf("/")) || "/";
     const url = machine ? (await reach(machine, await serve(machine, dir))) + encodeURI(path.slice(dir.length)) : `file://${encodeURI(path)}`;
     if (how === "browser") return void (await exec("open", [url]));
-    // A Mac terminal can't have a pane in another machine's space (pane ids there are machine/…), so the browser floats over it.
-    if (beside?.includes("/") || (machine && !beside)) {
+    // A Mac terminal can't have a pane in another machine's space, so the browser opens in the Mac space the sidebar lists under it.
+    const space = tab && spaces().find((s) => (s.tabs ?? []).some((x) => x.id === tab));
+    if (space?.machine) {
+      setShared("space.companion.request", { remote: space.id, name: space.name, argv: ["/bin/zsh", "-lc", 'exec herdr-browser here "$1"', "zsh", url] });
+      return void run("spaces-tree.companion");
+    }
+    if (machine && !beside) {
       const r = await browser(["open", url, "--headless"]);
       const t = r.stdout.trim().split(/\s+/)[0];
       if (r.code !== 0 || !t) throw new Error(r.stderr.trim() || "herdr-browser failed");
