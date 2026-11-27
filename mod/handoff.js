@@ -53,6 +53,8 @@ function spaceOf(pane) {
 export function openHandoff(h, near) {
   const open = chatPane(h.key);
   if (open) return run("pane.focus", { pane: open });
+  // The sidebar gives a standalone handoff a space of its own.
+  if (h.kind === "standalone") return void (setShared("handoffs.open", h), run("spaces-tree.handoff"));
   const space = spaceOf(near);
   run("tab.new", { mod: "herdr-chat", props: { key: h.key, machine: h.machine, cwd: h.cwd }, ...(space ? { space } : {}) });
 }
