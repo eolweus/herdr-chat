@@ -17,6 +17,7 @@ import { McpDialog } from "./mcp.js";
 import { AGENTS, agentIcon, availableModes, modelLabel } from "./composer.js";
 import { PROTOCOL, endpoint, openAuth } from "./engine.js";
 import { FileLinks, openFile } from "./filelinks.js";
+import { openRemoteUrl } from "./html.js";
 import { SidePanel } from "./side.js";
 import { bodyOf, splitQuotes, withQuotes } from "./quote.js";
 import { Find } from "./find.js";
@@ -651,6 +652,7 @@ export default class HerdrChat extends View {
   openLink(href, cx) {
     const target = this.links.target(href, this.cwd);
     if (target) openFile(cx, target.path, this.machine, { line: target.line, beside: this.pane });
+    else if (this.machine && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(href)) cx.spawn((cx) => openRemoteUrl(href, this.machine, cx));
     else if (/^https?:\/\//.test(href)) cx.open_url(href);
   }
 

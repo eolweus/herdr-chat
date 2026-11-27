@@ -45,6 +45,17 @@ async function reach(machine, port) {
   return `http://localhost:${local}`;
 }
 
+// A localhost link from another machine's chat, through the same tunnel, in the Mac's browser.
+export async function openRemoteUrl(href, machine, cx) {
+  try {
+    const u = new URL(href);
+    const port = Number(u.port || (u.protocol === "https:" ? 443 : 80));
+    cx.open_url((await reach(machine, port)) + u.pathname + u.search + u.hash);
+  } catch (e) {
+    notify({ title: "Couldn't open the link", body: String(e?.message ?? e), level: "error" });
+  }
+}
+
 const browser = (args) => exec("/bin/zsh", ["-lc", 'exec herdr-browser "$@"', "zsh", ...args], { timeout: 30000 });
 
 // A browser already shown in the chat's tab, else in the tab on screen, takes the page instead of a new pane.
