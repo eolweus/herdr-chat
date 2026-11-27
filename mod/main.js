@@ -109,6 +109,7 @@ export default class HerdrChat extends View {
     this.reopenHandoff = p.reopen === true;
     this.since = new Since();
     this.vim = new Vim({ read: () => this.cx?.read_from_clipboard(), write: (s) => this.cx?.write_to_clipboard(s) });
+    this.vim.known = this.input.value();
     this.fakeAway = typeof p.since === "number" ? p.since : null;
     this.sinceTest = this.fakeAway !== null;
     this.born = Date.now();
@@ -733,6 +734,7 @@ export default class HerdrChat extends View {
 
   setDraft(text) {
     this.lastValue = text;
+    this.vimSeen = text;
     this.input.set_value(text);
     this.input.set_selected_range({ start: text.length, end: text.length });
   }
@@ -1034,8 +1036,8 @@ export default class HerdrChat extends View {
 
   onChange(cx) {
     const value = this.input.value();
-    if (this.vimOn()) this.vim.bigEdit(this.lastValue ?? "", value);
-    this.lastValue = value;
+    if (this.vimOn() && this.vimSeen !== undefined) this.vim.bigEdit(this.vimSeen, value);
+    this.vimSeen = value;
     this.pastedPath(cx);
     this.commandAt = 0;
     if (this.slashToken()?.start !== this.dismissed) this.dismissed = null;
