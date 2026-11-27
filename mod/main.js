@@ -754,7 +754,7 @@ export default class HerdrChat extends View {
     }
     const model = text.match(/^\/model(?:\s+(.+))?$/);
     if (model) {
-      this.input.set_value("");
+      this.clearInput();
       const q = model[1]?.trim().toLowerCase();
       if (!q) { this.modelMenu = true; return cx.notify(); }
       const m = (this.state.models ?? []).find((x) => x.value.toLowerCase() === q || x.name.toLowerCase() === q)
@@ -764,12 +764,12 @@ export default class HerdrChat extends View {
       return this.pickModel(m.value, cx, m.backend);
     }
     if (text === "/mcp") {
-      this.input.set_value("");
+      this.clearInput();
       return this.openMcp(cx);
     }
     const move = text.match(/^\/move(?:\s+(.*))?$/);
     if (move) {
-      this.input.set_value("");
+      this.clearInput();
       cx.spawn(async (cx) => {
         try { await moveChat(this, move[1] ?? ""); } catch (e) { notify({ title: "Couldn't move this chat", body: String(e?.message ?? e), level: "error" }); }
         cx.notify();
@@ -778,7 +778,7 @@ export default class HerdrChat extends View {
     }
     const reload = text.match(/^\/reload(?:\s+(\S+))?$/);
     if (reload) {
-      this.input.set_value("");
+      this.clearInput();
       const m = reload[1];
       if (!m) return this.reload();
       const machine = m === "all" || !["mac", "local", "here"].includes(m) ? m : null;
@@ -789,15 +789,15 @@ export default class HerdrChat extends View {
     }
     const btw = text.match(/^\/btw(?:\s+([\s\S]*))?$/);
     if (btw) {
-      this.input.set_value("");
+      this.clearInput();
       return btw[1]?.trim() ? this.side.ask(btw[1], cx) : this.side.show(cx);
     }
     if (text === "/since") {
-      this.input.set_value("");
+      this.clearInput();
       return this.setSince(!this.sinceOn(), cx);
     }
     if (text === "/vim") {
-      this.input.set_value("");
+      this.clearInput();
       const on = !this.vimOn();
       setShared("herdr-chat:vim", on);
       this.vim.reset();
@@ -805,7 +805,7 @@ export default class HerdrChat extends View {
     }
     const restart = text.match(/^\/restart-engine(?:\s+(\S+))?$/);
     if (restart) {
-      this.input.set_value("");
+      this.clearInput();
       const m = restart[1];
       if (m === "all") return [null, ...machines().filter((x) => x.name && x.layout === "ready").map((x) => x.name)].forEach((x) => this.restartEngine(x, cx));
       return this.restartEngine(m === undefined ? this.machine : ["mac", "local", "here"].includes(m) ? null : m, cx);
@@ -819,7 +819,7 @@ export default class HerdrChat extends View {
       else this.answer({ item: waiting.id, answers: null, message: `The user replied instead of picking: ${text}` }, cx);
     }
     this.prompt(withQuotes(this.quotesOut(), text), this.attachments.filter((a) => a.data).map(({ type, data }) => ({ type, data })), priority);
-    this.input.set_value("");
+    this.clearInput();
     this.attachments = [];
     this.quotes = [];
     cx.notify();
@@ -1026,11 +1026,16 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
+  // A sent or consumed message starts vim afresh; the person emptying the input is just an edit.
+  clearInput() {
+    this.input.set_value("");
+    this.vim.reset();
+  }
+
   onChange(cx) {
     const value = this.input.value();
     if (this.vimOn()) this.vim.bigEdit(this.lastValue ?? "", value);
     this.lastValue = value;
-    if (!value) this.vim.reset();
     this.pastedPath(cx);
     this.commandAt = 0;
     if (this.slashToken()?.start !== this.dismissed) this.dismissed = null;
