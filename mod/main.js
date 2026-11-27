@@ -55,6 +55,8 @@ const olderCount = (older) => (typeof older === "number" ? older : older ? 100 :
 const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
 const tilde = (path, h) => (h && path?.startsWith(h) ? `~${path.slice(h.length)}` : path ?? "");
 
+const shortName = (s) => { const n = (s ?? "").split("\n")[0].trim(); return n.length > 40 ? `${n.slice(0, 39)}…` : n; };
+
 export default class HerdrChat extends View {
   init(_props, cx) {
     const p = props() ?? {};
@@ -294,17 +296,31 @@ export default class HerdrChat extends View {
     const fresh = Date.now() - this.born < 5000 && panes().filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
     const mine = this.focusedInput || this.handle?.is_focused() || (fresh?.length === 1 && fresh[0] === f);
     if (f && !this.gone && mine && (!owner || owner === this.key) && panes().find((x) => x.pane === f)?.mod === "herdr-chat") this.pane = f;
+    if (!this.pane && !this.gone && Date.now() - this.born > 3000) this.pane = this.paneByTab();
     if (this.visible()) this.unseen = false;
     this.publishPane();
     this.publish();
+  }
+
+  firstLine() {
+    const text = this.state.first ?? this.items.find((i) => i.kind === "user" && !isRunOutput(i) && !i.text?.startsWith("This session is being continued"))?.text;
+    return text && bodyOf(text).split("\n")[0];
+  }
+
+  // A pane never focused since launch can't learn its id; its tab still has the name this chat gave it.
+  paneByTab() {
+    const name = shortName(this.handoff?.title ?? this.state.title ?? this.firstLine());
+    if (!name || !this.key) return null;
+    const tabs = new Set(spaces().flatMap((sp) => sp.tabs).filter((tb) => tb.name === name).map((tb) => tb.id));
+    const free = panes().filter((x) => x.mod === "herdr-chat" && tabs.has(x.tab) && !shared(`herdr-chat:info:${x.pane}`));
+    return free.length === 1 ? free[0].pane : null;
   }
 
   // Herdr's pane header can't see into a mod pane, so the header clone reads this.
   publishPane() {
     if (!this.pane || this.other) return;
     const status = this.pending() ? "blocked" : this.state.busy ? "working" : this.unseen ? "done" : null;
-    const firstText = this.state.first ?? this.items.find((i) => i.kind === "user" && !isRunOutput(i) && !i.text?.startsWith("This session is being continued"))?.text;
-    const first = firstText && bodyOf(firstText).split("\n")[0];
+    const first = this.firstLine();
     const title = this.handoff?.title ?? this.state.title ?? (first && first.slice(0, 80));
     this.nameTab(this.handoff?.title ?? this.state.title ?? first, first);
     const json = JSON.stringify({ folder: tilde(this.cwd, this.home), cwd: this.cwd, status, title, named: Boolean(this.state.title), backend: this.state.backend ?? "claude" });
@@ -317,14 +333,13 @@ export default class HerdrChat extends View {
   // like the sidebar. A name the person gave the tab stays: only unnamed tabs and names this chat set are replaced.
   nameTab(text, first) {
     if (!this.pane || !text) return;
-    const short = (s) => { const n = (s ?? "").split("\n")[0].trim(); return n.length > 40 ? `${n.slice(0, 39)}…` : n; };
-    const name = short(text);
+    const name = shortName(text);
     if (!name || name === this.tabName) return;
     const me = panes().find((x) => x.pane === this.pane);
     const tab = spaces().flatMap((sp) => sp.tabs).find((tb) => tb.id === me?.tab);
     if (!tab || tab.panes !== 1) return;
     const ours = this.tabName ?? shared(`herdr-chat:tab:${tab.id}`);
-    if (tab.named && tab.name !== ours && tab.name !== short(first) && tab.name !== name) return;
+    if (tab.named && tab.name !== ours && tab.name !== shortName(first) && tab.name !== name) return;
     this.tabName = name;
     setShared(`herdr-chat:tab:${tab.id}`, name);
     if (tab.name !== name) run("tab.rename", { id: tab.id, name });
