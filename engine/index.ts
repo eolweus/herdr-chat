@@ -32,8 +32,8 @@ if (replay >= 0) ReplaySession.fixture = process.argv[replay + 1]!;
 else {
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
-  refreshGemini(true);
-  setInterval(() => refreshGemini(), 5 * 60_000);
+  // Each check is a fresh agy sign-in, so it runs only while an Antigravity chat is open on this machine.
+  setInterval(() => { if (agyOpen()) refreshGemini(); }, 5 * 60_000);
 }
 
 function token(): string {
@@ -57,6 +57,8 @@ function savePanes() {
 const sessions = new Map<string, Session>();
 const RUNNING_FILE = `${dirname(PANES_FILE)}/running.json`;
 const running = replay < 0 ? new Running(RUNNING_FILE, () => sessions.values()) : null;
+
+const agyOpen = () => [...sessions.values()].some((s) => s.backend === "agy" && s.clients.size > 0);
 
 function remember(s: Session) {
   const was = panes[s.key];
@@ -128,6 +130,7 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
     console.log(`open ${s.key}`);
     await s.load();
     s.attach(d.client);
+    if (s.backend === "agy") refreshGemini();
     if (!existsSync(s.cwd)) ws.send(JSON.stringify({ type: "error", message: `${s.cwd} doesn't exist on this machine` }));
     return;
   }
