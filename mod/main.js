@@ -724,7 +724,7 @@ export default class HerdrChat extends View {
     const tok = this.slashToken();
     if (!tok || tok.start === this.dismissed) return [];
     const q = tok.q.toLowerCase();
-    const all = [...(this.state.commands ?? []).filter((c) => c.name !== "mcp" && c.name !== "btw" && c.name !== "model"), { name: "model", description: "Switch model, or agent (Claude or Antigravity) before the first message", hint: "[model]" }, { name: "btw", description: "Ask on the side, in a read-only copy of this chat that doesn't interrupt it or end up in it (Cmd-;)", hint: "[question]" }, { name: "mcp", description: "Manage MCP servers", hint: "" }, { name: "restart-engine", description: "Restart a machine's chat engine, or all of them, copying the code there first if it's remote (stops running turns)", hint: "[machine|all]" }, { name: "since", description: `Turn the "Since you left" catch-up ${this.sinceOn() ? "off" : "on"} in all chats`, hint: "" }, { name: "vim", description: `Turn vim keys in this box ${this.vimOn() ? "off" : "on"}`, hint: "" }, { name: "reload", description: "Reopen this chat in the same pane so it picks up new herdr-chat code, or every chat (all) or every chat on a machine", hint: "[all|machine]" }, { name: "move", description: "Move this chat to another machine: the conversation continues there and this pane closes", hint: "<machine> [folder] [--force]" }];
+    const all = [...(this.state.commands ?? []).filter((c) => c.name !== "mcp" && c.name !== "btw" && c.name !== "model" && c.name !== "clear"), { name: "clear", description: "Start a new conversation in this pane; the old one stays in history", hint: "" }, { name: "model", description: "Switch model, or agent (Claude or Antigravity) before the first message", hint: "[model]" }, { name: "btw", description: "Ask on the side, in a read-only copy of this chat that doesn't interrupt it or end up in it (Cmd-;)", hint: "[question]" }, { name: "mcp", description: "Manage MCP servers", hint: "" }, { name: "restart-engine", description: "Restart a machine's chat engine, or all of them, copying the code there first if it's remote (stops running turns)", hint: "[machine|all]" }, { name: "since", description: `Turn the "Since you left" catch-up ${this.sinceOn() ? "off" : "on"} in all chats`, hint: "" }, { name: "vim", description: `Turn vim keys in this box ${this.vimOn() ? "off" : "on"}`, hint: "" }, { name: "reload", description: "Reopen this chat in the same pane so it picks up new herdr-chat code, or every chat (all) or every chat on a machine", hint: "[all|machine]" }, { name: "move", description: "Move this chat to another machine: the conversation continues there and this pane closes", hint: "<machine> [folder] [--force]" }];
     const ours = ["btw", "mcp", "move"];
     const list = this.claudeOnly() ? all : all.filter((c) => !ours.includes(c.name) || (this.state.commands ?? []).some((x) => x.name === c.name));
     const starts = list.filter((c) => c.name.toLowerCase().startsWith(q));
@@ -764,6 +764,10 @@ export default class HerdrChat extends View {
       if (!m) return notify({ title: `No model called ${model[1].trim()}`, level: "warning" });
       if ((m.backend ?? "claude") !== (this.state.backend ?? "claude") && this.started()) return notify({ title: `Start a new chat to use ${AGENTS[m.backend ?? "claude"]}`, level: "warning" });
       return this.pickModel(m.value, cx, m.backend);
+    }
+    if (text === "/clear") {
+      this.clearInput();
+      return this.send({ type: "clear" });
     }
     if (text === "/mcp") {
       this.clearInput();

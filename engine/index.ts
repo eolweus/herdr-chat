@@ -147,6 +147,12 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
     if (s.state.busy) return ws.send(JSON.stringify({ type: "error", message: "Stop the current turn first" }));
     return reopen(d, s, String(m.id), s.cwd, m.backend ? String(m.backend) : s.backend);
   }
+  // Like Claude Code's /clear: a fresh conversation in this pane; the old one stays in history.
+  if (m.type === "clear") {
+    if (s.state.busy) return ws.send(JSON.stringify({ type: "error", message: "Stop the current turn first" }));
+    if (s.handoff) return ws.send(JSON.stringify({ type: "error", message: "A handoff's chat belongs to its handoff; start a new chat instead" }));
+    return reopen(d, s, null, s.cwd);
+  }
   if (m.type === "rewind_check") {
     const r = await s.restoreFiles(String(m.id), true).catch(() => null);
     return ws.send(JSON.stringify({ type: "rewind_check", id: m.id, files: r?.canRewind ? (r.filesChanged ?? []) : null }));
