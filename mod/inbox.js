@@ -1,7 +1,8 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { home, machines, panes, props, run, settings, shared, spaces, theme } from "herdr";
-import { CodeCache } from "./markdown.js";
+import { CodeCache, markdown } from "./markdown.js";
+import { agentMessages } from "./rows.js";
 import { FileLinks } from "./filelinks.js";
 import { permissionCard, questionCard, questionMethods } from "./cards.js";
 import { AGENTS, agentIcon } from "./composer.js";
@@ -29,6 +30,8 @@ export class Inbox {
     this.qPage = new Map();
     this.otherInputs = new Map();
     this.home = home();
+    this.scroll = ScrollHandle.new();
+    this.shown = null;
     this.poll();
     cx.timer.every(POLL_MS, () => this.poll());
   }
@@ -109,6 +112,37 @@ export class Inbox {
     if (/^https?:\/\//.test(href)) cx.open_url(href);
   }
 
+  copyText(id, text, cx) {
+    cx.write_to_clipboard(text);
+    this.copied = id;
+    cx.notify();
+    cx.timer.after(1500, (cx) => { if (this.copied === id) this.copied = null; cx.notify(); });
+  }
+
+  // What led up to the prompt; runs of tools fold into one line.
+  conversation(recent, t) {
+    const parts = [];
+    for (const i of recent) {
+      if (i.kind === "tool" && parts.at(-1)?.kind === "tools") parts.at(-1).list.push(i);
+      else parts.push(i.kind === "tool" ? { kind: "tools", id: i.id, list: [i] } : i);
+    }
+    const md = (id, text) => markdown(`inbox:${id}`, text, t, this.codes, { size: 13.5, links: this.links, onLink: (href, cx) => this.openLink(href, cx), onCopy: (cid, code, cx) => this.copyText(cid, code, cx), copied: this.copied });
+    return v_flex().w_full().max_w(880).px(22).gap(10).children(parts.map((p) => {
+      if (p.kind === "user") {
+        const msgs = agentMessages(p.text);
+        if (msgs?.length) return div().text_size(12.5).text_color(t.muted).child(`↩ ${msgs.map((m) => m.title || m.label).join(" · ")}`);
+        return h_flex().w_full().justify_end().child(div().max_w(600).max_h(240).overflow_hidden().px(14).py(10).rounded(16).bg(t.raised).text_size(13.5).child(p.text));
+      }
+      if (p.kind === "text") return div().w_full().child(md(p.id, p.text));
+      const last = p.list.at(-1);
+      return h_flex().gap(8).items_center().min_w(0).text_size(12.5).text_color(t.dim)
+        .child(div().flex_none().text_size(9).text_color(last.status === "error" ? t.blocked : t.done).child("●"))
+        .child(div().flex_none().font_semibold().text_color(t.muted).child(last.verb))
+        .child(div().flex_1().min_w(0).truncate().child(last.meta))
+        .when(p.list.length > 1, (el) => el.child(div().flex_none().child(`+${p.list.length - 1} more`)));
+    }));
+  }
+
   open(entry) {
     if (entry.pane) run("pane.focus", { pane: entry.pane });
   }
@@ -140,19 +174,22 @@ export class Inbox {
     const detail = item
       ? (item.kind === "question" ? questionCard(item, t, this) : permissionCard(item, t, this))
       : div().px(22).text_size(13).text_color(t.muted).child(cur.kind === "terminal" ? "It's waiting in its terminal. Open it to answer." : "Its engine can't show the card here yet. Open the chat to answer.");
+    const recent = cur.chat?.recent ?? [];
+    if (this.shown !== cur.id) { this.shown = cur.id; this.scroll.scroll_to_item(recent.length ? 2 : 0); }
+    const center = (el) => el.w_full().max_w(880);
     return h_flex().id("inbox").size_full().min_h(0).min_w(0).overflow_hidden().items_start().bg(t.background).text_color(t.foreground)
       .child(v_flex().id("inbox-list").w(320).flex_none().h_full().p(10).gap(2).border_r_1().border_color(t.border).overflow_y_scrollbar()
         .child(div().px(4).pb(6).text_size(15).font_semibold().child(`Needs you · ${list.length}`))
         .children(list.map(row)))
-      .child(v_flex().id("inbox-detail").flex_1().min_w(0).h_full().overflow_y_scrollbar().py(24).gap(12).items_center()
-        .child(v_flex().w_full().max_w(880).gap(12)
-          .child(v_flex().px(22).gap(2)
-            .child(div().text_size(18).font_semibold().child(cur.name))
-            .child(div().text_size(12.5).text_color(t.muted).child(cur.where)))
-          .child(detail)
-          .when(Boolean(cur.pane), (el) => el.child(div().px(22).child(div().id("inbox-open").px(14).h(32).flex().items_center().rounded(8).cursor_pointer().text_size(13)
-            .bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.9))
-            .on_click(() => this.open(cur)).child(cur.kind === "terminal" ? "Open terminal" : "Open chat"))))));
+      .child(v_flex().id("inbox-detail").flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(this.scroll).py(24).gap(12).items_center()
+        .child(center(v_flex().px(22).gap(2))
+          .child(div().text_size(18).font_semibold().child(cur.name))
+          .child(div().text_size(12.5).text_color(t.muted).child(cur.where)))
+        .child(recent.length ? this.conversation(recent, t) : div())
+        .child(center(v_flex()).child(detail))
+        .child(center(div().px(22)).when(Boolean(cur.pane), (el) => el.child(div().id("inbox-open").px(14).h(32).flex().items_center().rounded(8).cursor_pointer().text_size(13)
+          .bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.9))
+          .on_click(() => this.open(cur)).child(cur.kind === "terminal" ? "Open terminal" : "Open chat")))));
   }
 }
 
