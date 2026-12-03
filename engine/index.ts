@@ -11,6 +11,7 @@ import { projectServers } from "./src/projects";
 import { processes } from "./src/memory";
 import { summarize } from "./src/summary";
 import { CONTINUE, Running, cutOff } from "./src/running";
+import type { Item } from "./src/items";
 
 const PROTOCOL = 3;
 const HOME = process.env.HOME!;
@@ -252,12 +253,24 @@ function handoffs() {
   });
 }
 
+// The chat up to the prompt, from the last two messages you sent, so the inbox shows what led to it.
+function recent(items: Item[], upTo: number) {
+  const before = items.slice(0, upTo);
+  let from = before.length;
+  for (let users = 0; from > 0 && users < 2;) if (before[--from]!.kind === "user") users++;
+  return before.slice(from).flatMap((i): Record<string, unknown>[] => {
+    if (i.kind === "user" || i.kind === "text") return i.text ? [{ id: i.id, kind: i.kind, text: i.text.slice(0, 8000) }] : [];
+    if (i.kind === "tool" && !i.parent) return [{ id: i.id, kind: "tool", verb: i.verb, meta: i.meta, status: i.status }];
+    return [];
+  }).slice(-60);
+}
+
 // Each live session's open permission prompt or question, for the Needs you inbox.
 function pending() {
   return [...sessions.values()].flatMap((s) => {
-    const item = s.n.items.find((i) => (i.kind === "permission" || i.kind === "question") && i.state === "pending");
-    if (!item) return [];
-    return [{ key: s.key, cwd: s.cwd, title: s.state.title ?? s.handoff?.title ?? s.state.first ?? null, backend: s.state.backend, handoff: Boolean(s.handoff), item }];
+    const at = s.n.items.findIndex((i) => (i.kind === "permission" || i.kind === "question") && i.state === "pending");
+    if (at < 0) return [];
+    return [{ key: s.key, cwd: s.cwd, title: s.state.title ?? s.handoff?.title ?? s.state.first ?? null, backend: s.state.backend, handoff: Boolean(s.handoff), item: s.n.items[at], recent: recent(s.n.items, at) }];
   });
 }
 
