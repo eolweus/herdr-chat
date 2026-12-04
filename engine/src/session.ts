@@ -10,6 +10,7 @@ import { refreshLimits } from "./limits";
 import { prsOf, reposOf } from "./changes";
 import { memoryOf, type Proc, type Server } from "./memory";
 import { SideChat } from "./side";
+import { relatedStore } from "./related";
 import { agyModels, claudeModels, saveClaudeModels } from "./agy-cache";
 
 export type Client = { send(o: unknown): void };
@@ -295,6 +296,7 @@ export class Session {
   }
 
   sendSnapshot(c: Client) {
+    this.syncRelated();
     c.send(this.snapshot());
   }
 
@@ -320,9 +322,21 @@ export class Session {
   relate(path: string, machine: string | null, remove: boolean) {
     const rest = this.state.related.filter((r) => r.path !== path || r.machine !== machine);
     this.n.setState({ related: remove ? rest : [{ path, machine }, ...rest] });
-    this.onSession(this);
+    if (this.state.session) relatedStore.set(this.state.session, this.state.related);
     this.schedule();
   }
+
+  // Picks up the conversation's docs once its session id is known; ones attached before it was keep.
+  private syncRelated() {
+    const sid = this.state.session;
+    if (!sid || this.relatedFor === sid) return;
+    this.relatedFor = sid;
+    const kept = relatedStore.get(sid);
+    if (kept) this.n.setState({ related: kept });
+    else if (this.state.related.length) relatedStore.set(sid, this.state.related);
+  }
+
+  private relatedFor: string | null = null;
 
   protected schedule() {
     this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
@@ -330,6 +344,7 @@ export class Session {
 
   flush() {
     this.timer = null;
+    this.syncRelated();
     const ids = [...this.n.dirty];
     this.n.dirty.clear();
     const changed = ids.map((id) => this.n.get(id));

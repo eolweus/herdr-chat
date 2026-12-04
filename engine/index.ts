@@ -12,6 +12,7 @@ import { processes } from "./src/memory";
 import { summarize } from "./src/summary";
 import { CONTINUE, Running, cutOff } from "./src/running";
 import type { Item, Related } from "./src/items";
+import { relatedStore } from "./src/related";
 
 const PROTOCOL = 3;
 const HOME = process.env.HOME!;
@@ -29,7 +30,7 @@ process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e)
 process.on("SIGTERM", () => { console.log("stopping (SIGTERM)"); running?.save(true); process.exit(0); });
 
 const replay = process.argv.indexOf("--replay");
-if (replay >= 0) ReplaySession.fixture = process.argv[replay + 1]!;
+if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedStore.off = true; }
 else {
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
@@ -55,6 +56,12 @@ function savePanes() {
   writeFileSync(PANES_FILE, JSON.stringify(panes, null, 2));
 }
 
+// Older engines kept related docs per pane; they belong to the conversation now.
+for (const p of Object.values(panes)) {
+  if (p.related?.length && p.session && !relatedStore.get(p.session)) relatedStore.set(p.session, p.related);
+  delete p.related;
+}
+
 const sessions = new Map<string, Session>();
 const RUNNING_FILE = `${dirname(PANES_FILE)}/running.json`;
 const running = replay < 0 ? new Running(RUNNING_FILE, () => sessions.values()) : null;
@@ -63,7 +70,7 @@ const agyOpen = () => [...sessions.values()].some((s) => s.backend === "agy" && 
 
 function remember(s: Session) {
   const was = panes[s.key];
-  panes[s.key] = { session: s.state.session, cwd: s.cwd, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined, closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined, related: s.state.related.length ? s.state.related : undefined };
+  panes[s.key] = { session: s.state.session, cwd: s.cwd, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined, closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined };
   if (replay < 0) savePanes();
 }
 
@@ -76,7 +83,6 @@ function open(key: string, cwd: string, backend?: string): Session {
   s.handoff = known?.handoff ?? null;
   s.preamble = known?.preamble ?? null;
   if (known?.title && known.session) s.n.setState({ title: known.title });
-  if (known?.related) s.n.setState({ related: known.related });
   sessions.set(key, s);
   if (replay < 0 && (known?.remote ?? userSettings().remoteControlAtStartup === true) && existsSync(s.cwd)) s.remote(true).catch(() => {});
   return s;
