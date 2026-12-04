@@ -191,6 +191,7 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
     case "unqueue": return s.unqueue(String(m.id));
     case "send_now": return s.sendNow(String(m.id));
     case "interrupt": return s.interrupt();
+    case "stop_tool": return s.stopTool(String(m.item));
     case "side_ask": return s.askSide(String(m.text ?? ""));
     case "side_interrupt": return s.side?.interrupt();
     case "side_close": return s.closeSide();

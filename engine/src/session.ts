@@ -69,6 +69,8 @@ const changesOf = (items: Item[], linked: string[]) => {
   const outputs = outputsOf(items);
   return { outputs, repos: reposOf(outputs), prs: [...new Set([...linked, ...prsOf(items)])] };
 };
+// ps shows newlines and tabs as \012 and \011.
+const flat = (s: string) => s.replace(/\\0\d\d/g, " ").replace(/\s+/g, " ").trim();
 const ghPr = (i: Item | undefined) => i?.kind === "tool" && i.name === "Bash" && /\bgh\s+pr\b/.test(i.detail ?? "");
 
 function outputsOf(items: Item[]): Output[] {
@@ -704,6 +706,28 @@ export class Session {
       p.resolve({ behavior: "deny", message, interrupt: true });
     }
     this.pending.clear();
+  }
+
+  // Kills one running Bash command; the turn goes on with it failed.
+  async stopTool(id: string) {
+    const item = this.n.get(id);
+    if (item?.kind !== "tool" || item.name !== "Bash" || item.status !== "running" || !this.pid) return;
+    const p = Bun.spawn(["ps", "-wwaxo", "pid=,ppid=,args="], { stdout: "pipe", stderr: "ignore" });
+    const shells = (await new Response(p.stdout).text()).split("\n").flatMap((l) => {
+      const m = l.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
+      if (!m || +m[2]! !== this.pid) return [];
+      const at = m[3]!.indexOf(" eval '"), end = m[3]!.search(/' < \/dev\/null && pwd -P >\| \S+\s*$/);
+      return at >= 0 && end > at ? [{ pid: +m[1]!, command: flat(m[3]!.slice(at + 7, end).replaceAll(`'"'"'`, "'")) }] : [];
+    });
+    const running = this.n.items.filter((i) => i.kind === "tool" && i.name === "Bash" && i.status === "running");
+    const command = flat(item.detail ?? "");
+    const hit = shells.filter((s) => s.command === command);
+    const shell = hit.length === 1 ? hit[0] : shells.length === 1 && running.length === 1 ? shells[0] : undefined;
+    if (!shell) return void this.n.notice("warning", "Couldn't find that command's process to stop it");
+    // Claude Code starts each command in its own process group, so this takes its children too.
+    const kill = (sig: NodeJS.Signals) => { try { process.kill(-shell.pid, sig); } catch {} };
+    kill("SIGTERM");
+    setTimeout(() => kill("SIGKILL"), 3000);
   }
 
   async interrupt() {
