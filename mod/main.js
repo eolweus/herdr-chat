@@ -196,12 +196,26 @@ export default class HerdrChat extends View {
   }
 
   // Feeds the side panel, which shows the chat in the focused pane or tab.
+  // The Files panel and the side panel queue related-doc changes for a chat pane on "herdr-chat:attach".
+  // The engine stores a doc's machine as seen from itself: null is its own, "local" the Mac.
+  takeAttach() {
+    const queue = shared("herdr-chat:attach") ?? [];
+    const mine = this.pane ? queue.filter((q) => q.pane === this.pane) : [];
+    if (!mine.length || !this.ws) return;
+    for (const q of mine) this.send({ type: "relate", path: q.path, machine: (q.machine ?? null) === this.machine ? null : q.machine ?? "local", remove: Boolean(q.remove) });
+    setShared("herdr-chat:attach", queue.filter((q) => q.pane !== this.pane && Date.now() - (q.at ?? 0) < 60000));
+  }
+
+  related() {
+    return (this.state.related ?? []).map((r) => ({ path: r.path, machine: r.machine === null ? this.machine : r.machine === "local" ? null : r.machine }));
+  }
+
   publish() {
     if (!this.key || !this.pane) return;
     const s = this.state;
     const data = {
       key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), branch: this.branch ?? null,
-      model: s.model, mode: s.mode, usage: s.usage ?? null, context: s.context, outputs: this.outputs(), mcp: s.mcp ?? [], remote: s.remote ?? null, remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null, title: s.title ?? null,
+      model: s.model, mode: s.mode, usage: s.usage ?? null, context: s.context, outputs: this.outputs(), related: this.related(), mcp: s.mcp ?? [], remote: s.remote ?? null, remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null, title: s.title ?? null,
     };
     const json = JSON.stringify(data);
     if (json === this.published && shared(`herdr-chat:info:${this.pane}`)) return;
@@ -461,6 +475,7 @@ export default class HerdrChat extends View {
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
     if (!this.pane) this.findPane();
     this.checkReload();
+    this.takeAttach();
     if (this.links.pending.size) cx.spawn(async (cx) => { if (await this.links.check(this.cwd, this.machine)) cx.notify(); });
     const shown = this.visible();
     this.shownSince = shown ? this.shownSince ?? Date.now() : null;
