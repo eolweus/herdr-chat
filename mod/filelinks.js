@@ -16,7 +16,7 @@ export function openFile(cx, path, machine, opts) {
   });
 }
 
-// `mark` ({ layer, chat, focus }) shows a docmark layer's highlights in files-work.
+// `mark` ({ layer, chat, highlight }) shows a docmark layer's highlights in files-work.
 function split(path, machine, { line = null, beside = null, mark = null } = {}) {
   const mod = filesWork ? "files-work" : "herdr-chat";
   const props = filesWork ? { path, machine, line, ...mark } : { file: path, machine };

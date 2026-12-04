@@ -292,13 +292,15 @@ async function api(req: Request, path: string): Promise<Response> {
   if (req.method !== "POST") return json({ error: "not found" }, 404);
   const b = (await req.json().catch(() => ({}))) as Record<string, any>;
   // `herdr-show`: a file on this machine opens in the Files viewer beside the asking chat, or beside any open chat.
+  // With `layer` (a docmark layer file) it opens as a companion view of those highlights, at `highlight`.
   if (path === "/api/show") {
     const file = String(b.path ?? "");
     if (!file.startsWith("/") || !existsSync(file)) return json({ error: `${file} doesn't exist on this machine` }, 400);
     const own = sessions.get(String(b.key ?? ""));
     const s = own?.clients.size ? own : [...sessions.values()].find((x) => x.clients.size);
     if (!s) return json({ error: "No chat pane is open on this machine's engine to show it beside" }, 409);
-    for (const c of s.clients) c.send({ type: "show_file", path: file, line: Number(b.line) || null });
+    const mark = typeof b.layer === "string" ? { layer: b.layer, chat: b.chat ? String(b.chat) : null, highlight: b.highlight ? String(b.highlight) : null } : null;
+    for (const c of s.clients) c.send({ type: "show_file", path: file, line: Number(b.line) || null, ...(mark ? { mark } : {}) });
     return json({ ok: true });
   }
   const key = String(b.key ?? "");

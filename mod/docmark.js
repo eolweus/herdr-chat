@@ -50,7 +50,7 @@ export function docQuote(q, chatMachine) {
 }
 
 export function openCompanion(view, d, focus, cx) {
-  openFile(cx, d.doc, view.machine, { beside: view.pane, mark: { layer: d.layer, chat: d.chat, focus: focus ?? d.highlights[0]?.id ?? null } });
+  openFile(cx, d.doc, view.machine, { beside: view.pane, mark: { layer: d.layer, chat: d.chat, highlight: focus ?? d.highlights[0]?.id ?? null } });
 }
 
 export function referencesRow(docs, t, view) {
