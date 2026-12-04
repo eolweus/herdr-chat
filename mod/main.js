@@ -6,6 +6,7 @@ import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { CodeCache } from "./markdown.js";
 import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js";
+import { broken, compact, expand } from "./refs.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -866,10 +867,11 @@ export default class HerdrChat extends View {
       if (waiting.kind === "permission") this.answer({ item: waiting.id, decision: "deny", message: text }, cx);
       else this.answer({ item: waiting.id, answers: null, message: `The user replied instead of picking: ${text}` }, cx);
     }
-    this.prompt(withQuotes(this.quotesOut(), text), this.attachments.filter((a) => a.data).map(({ type, data }) => ({ type, data })), priority);
+    this.prompt(withQuotes(this.quotesOut(), expand(text, this.refs ?? new Map())), this.attachments.filter((a) => a.data).map(({ type, data }) => ({ type, data })), priority);
     this.clearInput();
     this.attachments = [];
     this.quotes = [];
+    this.refs = new Map();
     cx.notify();
   }
 
@@ -1087,7 +1089,21 @@ export default class HerdrChat extends View {
     this.vim.reset();
   }
 
+  // A pasted "Copy reference" turns into a ⟪name⟫ token; cutting into a token removes all of it.
+  tidyRefs() {
+    this.refs ??= new Map();
+    const v = this.input.value(), prev = this.refValue ?? "";
+    const fixed = broken(prev, v, this.refs) ?? compact(v, this.refs);
+    this.refValue = fixed ?? v;
+    if (fixed === null) return;
+    const at = this.input.selected_range().start - (v.length - fixed.length);
+    this.input.set_value(fixed);
+    const pos = Math.max(0, Math.min(fixed.length, at));
+    this.input.set_selected_range({ start: pos, end: pos });
+  }
+
   onChange(cx) {
+    this.tidyRefs();
     const value = this.input.value();
     if (this.vimOn() && this.vimSeen !== undefined) this.vim.bigEdit(this.vimSeen, value);
     this.vimSeen = value;
