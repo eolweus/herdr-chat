@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, exec, focused, home, panes, run, setShared, shared, theme } from "herdr";
+import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, theme } from "herdr";
 import { openFile } from "./filelinks.js";
 import { TerminalSession } from "./terminal.js";
 import { agentIcon, machineColor } from "./composer.js";
@@ -179,6 +179,25 @@ export class Panel {
       .when(!docs.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Documents, pages and PDFs Claude writes show up here.")))
       .children(docs.map((o, i) => file(o, i, "out"))),
       { extra: docs.length ? div().text_size(12).text_color(t.dim).child(String(docs.length)) : null });
+    const attach = (change) => setShared("herdr-chat:attach", [...(shared("herdr-chat:attach") ?? []), { pane: a.pane, at: Date.now(), ...change }]);
+    const addDocs = async () => { for (const path of (await pickFiles({ multiple: true }).catch(() => null)) ?? []) attach({ path, machine: null }); };
+    const rel = a.related ?? [];
+    const related = a.pane ? section("related", "Related docs", () => body()
+      .when(!rel.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Right-click a file in the Files panel, or ask Claude to attach one.")))
+      .children(rel.map((r, i) => h_flex().id(`rel-${i}`).gap(10).items_center().min_w(0).text_size(12.5).py(2).rounded(6)
+        .cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => openFile(cx, r.path, r.machine ?? null, { beside: a.pane ?? null }))
+        .tooltip(`${r.machine ? `${r.machine}:` : ""}${r.path}`)
+        .child(svg("mods/herdr-chat/icons/file-text.svg").size(14).flex_none().text_color(t.dim))
+        .child(div().flex_1().min_w(0).truncate().child(r.path.split("/").pop()))
+        .when(Boolean(r.machine), (el) => el.child(div().flex_none().text_size(11).text_color(machineColor(r.machine) ?? t.dim).child(r.machine)))
+        .child(div().id(`rel-x-${i}`).flex_none().size(18).flex().items_center().justify_center().rounded(4).text_color(t.dim)
+          .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Remove from related docs")
+          .on_click((_e, cx) => { cx.stop_propagation(); attach({ path: r.path, machine: r.machine ?? null, remove: true }); })
+          .child("×"))))
+      .child(div().id("rel-add").text_size(11.5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_click(() => addDocs()).child("Add from this computer…")),
+      { extra: rel.length ? div().text_size(12).text_color(t.dim).child(String(rel.length)) : null }) : null;
     const prs = (a.prs ?? []).map((url) => ({ url, repo: url.split("/").slice(3, 5).join("/"), d: this.pr(url) })).filter((p) => p.d)
       .sort((x, y) => (x.d.state !== "OPEN") - (y.d.state !== "OPEN"));
     const repos = (a.repos ?? []).filter((r) => !prs.some((p) => p.repo === r.remote && p.d.state === "OPEN"));
@@ -237,7 +256,7 @@ export class Panel {
       .child(div().flex_1().text_color(td.status === "completed" ? t.dim : t.foreground).child(td.content)))),
       { extra: count(`${a.todos.filter((td) => td.status === "completed").length}/${a.todos.length}`) }) : null;
 
-    return root.child(env).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(mcp), (el) => el.child(mcp))
+    return root.child(env).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
       .when(Boolean(changes), (el) => el.child(changes)).when(Boolean(tasks), (el) => el.child(tasks));
   }
 }
