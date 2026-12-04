@@ -410,6 +410,7 @@ export default class HerdrChat extends View {
     if (m.type === "hello" && m.v !== PROTOCOL) this.error = `engine speaks protocol ${m.v}, this pane ${PROTOCOL}`;
     else if (m.type === "error") { this.error = m.message; this.remotePending = false; this.publish(); }
     else if (m.type === "auth") await this.openAuth(m.server, m.url);
+    else if (m.type === "show_file") openFile(cx, m.path, this.machine, { line: m.line ?? null, beside: this.pane });
     else if (m.type === "state") this.setState(m.state);
     else if (m.type === "snapshot") {
       if (m.cwd && m.cwd !== this.cwd) { this.cwd = m.cwd; this.branch = null; this.links = new FileLinks(); this.readFolder(cx); }
