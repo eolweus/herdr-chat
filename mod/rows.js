@@ -131,6 +131,14 @@ export function thinkingRow(item, t, view) {
       div().mt(6).pl(12).border_l_2().border_color(t.border).text_size(12.5).text_color(t.muted).child(item.text)));
 }
 
+function stopButton(item, t, view) {
+  if (item?.status !== "running" || item.name !== "Bash" || !view.claudeOnly()) return div();
+  return div().id(`stop-${item.id}`).flex_none().px(8).py(1).rounded(6).border_1().border_color(t.border).text_size(11.5).text_color(t.muted)
+    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.blocked)).tooltip("Stop this command; Claude carries on and sees it as stopped")
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); view.send({ type: "stop_tool", item: item.id }); })
+    .child("Stop");
+}
+
 export function toolRow(item, t, view, children) {
   const open = view.expanded.has(item.id);
   const showResult = Boolean(item.result) && (item.status === "error" || !QUIET_TOOLS.includes(item.name));
@@ -145,6 +153,7 @@ export function toolRow(item, t, view, children) {
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
         .child(latest ? `${item.meta} · ${latest.verb} ${latest.meta}` : item.meta))
       .when(Boolean(children.length), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(`${children.length} tools`)))
+      .child(stopButton(item, t, view))
       .when(canOpen, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸"))))
     .when(open, (el) => el.child(v_flex().mt(6).ml(22).gap(6)
       .when(Boolean(item.detail), (el) => {
@@ -287,6 +296,7 @@ export function groupRow(group, t, view, children) {
     .child(div().flex_none().text_size(12).child(open ? "⌄" : "›"))
     .when(Boolean(running), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${running.verb}${running.meta ? ` ${running.meta}` : ""}…`)))
     .when(!running, (el) => el.child(div().flex_1()))
+    .when(!open, (el) => el.child(stopButton(running, t, view)))
     .when(failed > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`${failed} failed`)))
     .children(thumbs.slice(0, 4).map((th, n) => div().id(`thumb-${group.id}-${n}`).flex_none().ml(4).w(40).h(26).rounded(4).border_1().border_color(t.border).overflow_hidden()
       .cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); view.viewTools(thumbs, n); })
