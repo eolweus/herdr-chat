@@ -34,6 +34,21 @@ export function findRef(items, id) {
   return null;
 }
 
+// The reply that cites a highlight: the first text after the tool call that made it.
+export function replyOf(items, id) {
+  const at = items.findIndex((i) => parse(i)?.highlights?.some((h) => h.id === id));
+  if (at < 0) return null;
+  for (let i = at + 1; i < items.length && items[i].kind !== "user"; i++) if (items[i].kind === "text") return items[i].id;
+  return items[at].id;
+}
+
+// A passage quoted from a doc, with where it is so Claude can open it.
+export function docQuote(q, chatMachine) {
+  const where = q.line ? `:${q.line}` : q.page ? `, page ${q.page}` : "";
+  const on = (q.machine ?? null) !== (chatMachine ?? null) ? `${q.machine ?? "the Mac"}:` : "";
+  return `${q.text.trim()}\n\n— ${on}${q.path}${where}`;
+}
+
 export function openCompanion(view, d, focus, cx) {
   openFile(cx, d.doc, view.machine, { beside: view.pane, mark: { layer: d.layer, chat: d.chat, focus: focus ?? d.highlights[0]?.id ?? null } });
 }

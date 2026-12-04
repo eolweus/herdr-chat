@@ -5,7 +5,7 @@ import { WebSocket } from "websocket";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { CodeCache } from "./markdown.js";
-import { docRefs, findRef, openCompanion } from "./docmark.js";
+import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -205,6 +205,26 @@ export default class HerdrChat extends View {
     if (!mine.length || !this.ws) return;
     for (const q of mine) this.send({ type: "relate", path: q.path, machine: (q.machine ?? null) === this.machine ? null : q.machine ?? "local", remove: Boolean(q.remove) });
     setShared("herdr-chat:attach", queue.filter((q) => q.pane !== this.pane && Date.now() - (q.at ?? 0) < 60000));
+  }
+
+  // files-work queues quotes from docs and "show this highlight" for a chat pane on "herdr-chat:docs".
+  takeDocs(cx) {
+    const queue = shared("herdr-chat:docs") ?? [];
+    const mine = this.pane ? queue.filter((q) => q.pane === this.pane) : [];
+    if (!mine.length) return;
+    setShared("herdr-chat:docs", queue.filter((q) => q.pane !== this.pane && Date.now() - (q.at ?? 0) < 60000));
+    for (const q of mine) {
+      if (q.kind === "quote" && q.text) this.addQuote(docQuote(q, this.machine), cx);
+      else if (q.kind === "reveal") this.revealHighlight(q.highlight, cx);
+    }
+  }
+
+  revealHighlight(id, cx) {
+    const target = replyOf(this.items, id);
+    const block = target && (this.lastShown ?? []).find((b) => b.id === target || b.item?.id === target || b.items?.some((i) => i.id === target));
+    if (!block) return;
+    this.scrollToRow(block.id);
+    cx.notify();
   }
 
   related() {
@@ -477,6 +497,7 @@ export default class HerdrChat extends View {
     if (!this.pane) this.findPane();
     this.checkReload();
     this.takeAttach();
+    this.takeDocs(cx);
     if (this.links.pending.size) cx.spawn(async (cx) => { if (await this.links.check(this.cwd, this.machine)) cx.notify(); });
     const shown = this.visible();
     this.shownSince = shown ? this.shownSince ?? Date.now() : null;
