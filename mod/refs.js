@@ -51,7 +51,7 @@ export function expand(text, refs) {
   return out;
 }
 
-// For a sent message: the references read as ⟪name⟫, with a pill each to go to the chat.
+// For a sent message: the references read as ⟪name⟫, with a link each to go to the chat.
 export function shortRefs(text) {
   let out = text;
   for (const r of findRefs(text)) out = out.replace(r.full, `${OPEN}${r.name}${CLOSE}`);
@@ -69,11 +69,10 @@ function goTo(r) {
 export function refPills(text, t, idPrefix) {
   const found = findRefs(text);
   if (!found.length) return null;
-  return h_flex().gap(6).flex_wrap().justify_end().children(found.map((r, i) => h_flex().id(`${idPrefix}-${i}`).gap(6).items_center()
-    .px(10).h(24).rounded(12).border_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.foreground)
-    .cursor_pointer().hover((s) => s.bg(t.hover))
+  return h_flex().gap(12).flex_wrap().justify_end().children(found.map((r, i) => h_flex().id(`${idPrefix}-${i}`).gap(5).items_center()
+    .h(20).text_size(12.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8))
     .tooltip(`${r.kind === "chat" ? "Chat" : "Terminal"} on ${r.where}. Click to go to it if it's open.`)
     .on_click((_e, cx) => { cx.stop_propagation(); goTo(r); })
-    .child(svg(`mods/herdr-chat/icons/${r.kind === "chat" ? "bot" : "terminal"}.svg`).size(12).text_color(t.muted))
-    .child(div().max_w(220).truncate().child(r.name))));
+    .child(svg(`mods/herdr-chat/icons/${r.kind === "chat" ? "bot" : "terminal"}.svg`).size(12).text_color(t.accent))
+    .child(div().max_w(220).truncate().underline().child(r.name))));
 }
