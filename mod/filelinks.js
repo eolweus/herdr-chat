@@ -16,15 +16,16 @@ export function openFile(cx, path, machine, opts) {
   });
 }
 
-function split(path, machine, { line = null, beside = null } = {}) {
+// `mark` ({ layer, chat, focus }) shows a docmark layer's highlights in files-work.
+function split(path, machine, { line = null, beside = null, mark = null } = {}) {
   const mod = filesWork ? "files-work" : "herdr-chat";
-  const props = filesWork ? { path, machine, line } : { file: path, machine };
+  const props = filesWork ? { path, machine, line, ...mark } : { file: path, machine };
   const all = panes(), tab = beside && all.find((x) => x.pane === beside)?.tab;
   // files-work's viewer has tabs: a file joins the one already in this tab (its protocol is in files-work/tab.js).
   const viewer = filesWork && tab && all.find((x) => x.tab === tab && x.mod === "files-work" && shared(`files-work:files:${x.pane}`));
   if (viewer) {
     const queue = (shared("files-work:open") ?? []).filter((q) => Date.now() - (q.at ?? 0) < 60000);
-    return void setShared("files-work:open", [...queue, { path, machine, line, pane: viewer.pane, at: Date.now(), id: Math.random().toString(36).slice(2) }]);
+    return void setShared("files-work:open", [...queue, { path, machine, line, ...mark, pane: viewer.pane, at: Date.now(), id: Math.random().toString(36).slice(2) }]);
   }
   run("pane.split", { direction: "right", ...(beside ? { pane: beside } : {}), mod, props });
 }
