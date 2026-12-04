@@ -199,7 +199,7 @@ export class Panel {
           lines(p.d.additions, p.d.deletions, label ? `#${p.d.number} · ${label}` : `#${p.d.number}`),
           label ? null : checkColor[checks(p.d.statusCheckRollup)], () => exec("open", [p.url]));
       }))
-      .children(repos.map((r, i) => change(`repo-${i}`, "git-branch", t.dim, r.name,
+      .children(repos.map((r, i) => change(`repo-${i}`, "square-diff", t.dim, r.name,
         lines(r.add, r.del, `${r.files} ${r.files === 1 ? "file" : "files"}`), null,
         () => { run("layout.select", { stack: "panel-body", child: "changes" }); run("layout.show", { id: "panel" }); })))) : null;
     const count = (n) => div().text_size(12).text_color(t.dim).child(String(n));
