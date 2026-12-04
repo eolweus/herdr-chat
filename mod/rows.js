@@ -2,6 +2,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
 import { markdown, codeBlock, diffBlock } from "./markdown.js";
 import { quoteBlock, splitQuotes } from "./quote.js";
+import { referencesRow } from "./docmark.js";
 
 const DIFF_TOOLS = ["Edit", "MultiEdit", "Write"];
 const QUIET_TOOLS = ["Edit", "MultiEdit", "Write", "Read", "NotebookEdit", "TodoWrite"];
@@ -198,6 +199,7 @@ export function endRow(item, t, view) {
         .tooltip("Quote this reply in your next message").on_click((_e, cx) => view.addQuote(view.replyFor(item.id), cx)).child("Quote"))
       .child(div().id(`aside-${item.id}`).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("Ask about this reply in a side chat").on_click((_e, cx) => view.side.quote(view.replyFor(item.id), cx)).child("Ask on the side"))))
+    .children(referencesRow(view.docRefsFor(item.id), t, view))
     .children(view.authFor(item.id).map((m) => signInRow(m, t, view)));
 }
 

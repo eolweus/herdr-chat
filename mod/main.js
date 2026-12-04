@@ -5,6 +5,7 @@ import { WebSocket } from "websocket";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { CodeCache } from "./markdown.js";
+import { docRefs, findRef, openCompanion } from "./docmark.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -682,6 +683,10 @@ export default class HerdrChat extends View {
   }
 
   openLink(href, cx) {
+    if (href.startsWith("docmark:")) {
+      const ref = findRef(this.items, href.slice(8));
+      return void (ref && openCompanion(this, ref, href.slice(8), cx));
+    }
     const target = this.links.target(href, this.cwd);
     if (target) openFile(cx, target.path, this.machine, { line: target.line, beside: this.pane });
     else if (this.machine && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(href)) cx.spawn((cx) => openRemoteUrl(href, this.machine, cx));
@@ -904,6 +909,13 @@ export default class HerdrChat extends View {
       if (this.items[i].kind === "text") texts.unshift(this.items[i].text);
     }
     return texts.join("\n\n");
+  }
+
+  docRefsFor(endId) {
+    const end = this.items.findIndex((i) => i.id === endId);
+    let start = end;
+    while (start > 0 && this.items[start - 1].kind !== "user" && this.items[start - 1].kind !== "turn_end") start--;
+    return docRefs(this.items.slice(start, end));
   }
 
   copyReply(endId, cx) {
