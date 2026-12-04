@@ -78,6 +78,8 @@ export type State = {
   fast: boolean;
   /** Files written or edited anywhere in the chat, newest first; panes hold only part of it. */
   outputs: Output[];
+  /** Docs the person or the agent attached to the chat; machine null is this engine's. */
+  related: Related[];
   /** Background shells and agents of the running process. */
   tasks: Task[];
   /** GitHub PR links from gh pr commands in this chat. */
@@ -92,6 +94,7 @@ export type State = {
 /** approx: RSS, which counts memory shared between processes in each of them. */
 export type Memory = { mb: number; parts: { name: string; mb: number; procs: number }[]; approx: boolean };
 
+export type Related = { path: string; machine: string | null };
 export type Output = { path: string; name: string; created: boolean; add: number; del: number };
 export type RepoChange = { root: string; name: string; remote: string | null; add: number; del: number; files: number };
 

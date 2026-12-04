@@ -317,6 +317,13 @@ export class Session {
     for (const c of this.clients) c.send(o);
   }
 
+  relate(path: string, machine: string | null, remove: boolean) {
+    const rest = this.state.related.filter((r) => r.path !== path || r.machine !== machine);
+    this.n.setState({ related: remove ? rest : [{ path, machine }, ...rest] });
+    this.onSession(this);
+    this.schedule();
+  }
+
   protected schedule() {
     this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
   }

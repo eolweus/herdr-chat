@@ -11,7 +11,7 @@ import { projectServers } from "./src/projects";
 import { processes } from "./src/memory";
 import { summarize } from "./src/summary";
 import { CONTINUE, Running, cutOff } from "./src/running";
-import type { Item } from "./src/items";
+import type { Item, Related } from "./src/items";
 
 const PROTOCOL = 3;
 const HOME = process.env.HOME!;
@@ -48,7 +48,7 @@ function token(): string {
 
 const TOKEN = Buffer.from(token());
 
-type Pane = { session: string | null; cwd: string; backend?: string; remote?: boolean; handoff?: Handoff; closed?: string; preamble?: string; title?: string };
+type Pane = { session: string | null; cwd: string; backend?: string; remote?: boolean; handoff?: Handoff; closed?: string; preamble?: string; title?: string; related?: Related[] };
 const panes: Record<string, Pane> = existsSync(PANES_FILE) ? JSON.parse(readFileSync(PANES_FILE, "utf8")) : {};
 function savePanes() {
   mkdirSync(dirname(PANES_FILE), { recursive: true });
@@ -63,7 +63,7 @@ const agyOpen = () => [...sessions.values()].some((s) => s.backend === "agy" && 
 
 function remember(s: Session) {
   const was = panes[s.key];
-  panes[s.key] = { session: s.state.session, cwd: s.cwd, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined, closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined };
+  panes[s.key] = { session: s.state.session, cwd: s.cwd, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined, closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined, related: s.state.related.length ? s.state.related : undefined };
   if (replay < 0) savePanes();
 }
 
@@ -76,6 +76,7 @@ function open(key: string, cwd: string, backend?: string): Session {
   s.handoff = known?.handoff ?? null;
   s.preamble = known?.preamble ?? null;
   if (known?.title && known.session) s.n.setState({ title: known.title });
+  if (known?.related) s.n.setState({ related: known.related });
   sessions.set(key, s);
   if (replay < 0 && (known?.remote ?? userSettings().remoteControlAtStartup === true) && existsSync(s.cwd)) s.remote(true).catch(() => {});
   return s;
@@ -192,6 +193,7 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
     case "send_now": return s.sendNow(String(m.id));
     case "interrupt": return s.interrupt();
     case "stop_tool": return s.stopTool(String(m.item));
+    case "relate": return s.relate(String(m.path), m.machine ? String(m.machine) : null, Boolean(m.remove));
     case "side_ask": return s.askSide(String(m.text ?? ""));
     case "side_interrupt": return s.side?.interrupt();
     case "side_close": return s.closeSide();
@@ -301,6 +303,14 @@ async function api(req: Request, path: string): Promise<Response> {
   }
   const key = String(b.key ?? "");
   if (!key) return json({ error: "key needed" }, 400);
+  if (path === "/api/related") {
+    const s = sessions.get(key) ?? (panes[key] && !panes[key]!.closed ? open(key, panes[key]!.cwd) : undefined);
+    if (!s) return json({ error: `no session ${key}` }, 404);
+    const file = String(b.path ?? "");
+    if (!file.startsWith("/") || (!b.remove && !existsSync(file))) return json({ error: `${file} doesn't exist on this machine` }, 400);
+    s.relate(file, null, Boolean(b.remove));
+    return json({ ok: true, related: s.state.related });
+  }
   if (path === "/api/handoff") {
     const cwd = String(b.cwd || HOME);
     if (!existsSync(cwd)) return json({ error: `${cwd} doesn't exist on this machine` }, 400);
