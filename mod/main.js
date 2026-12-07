@@ -1298,7 +1298,8 @@ export default class HerdrChat extends View {
   onKey(e, cx) {
     this.ensure();
     const cmds = this.commandMatches();
-    if (cmds.length && (e.keystroke === "up" || e.keystroke === "down")) this.moveCommand(e.keystroke === "down" ? 1 : -1, cx);
+    // Also handled here because keys.json reloads drop the bindings from init.
+    if (cmds.length && ["up", "down", "ctrl-k", "ctrl-j"].includes(e.keystroke)) this.moveCommand(e.keystroke === "down" || e.keystroke === "ctrl-j" ? 1 : -1, cx);
     else if (cmds.length && e.keystroke === "tab") this.complete(cmds[this.commandAt] ?? cmds[0], cx);
     else if (cmds.length && e.keystroke === "escape") { this.dismissed = this.slashToken()?.start ?? null; cx.notify(); }
     else if (this.modelMenu && e.keystroke === "escape") { this.modelMenu = false; cx.notify(); }
