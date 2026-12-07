@@ -44,17 +44,24 @@ export async function beforeCompacts(id: string, later: { type: string; uuid?: s
   const text = await transcript(id);
   if (!text) return [];
   const byUuid = new Map<string, any>();
+  let lastBefore: any = null, reached = false;
   for (const line of text.split("\n")) {
     if (!line) continue;
     try {
       const e = JSON.parse(line);
-      if (e.uuid) byUuid.set(e.uuid, e);
+      if (!e.uuid) continue;
+      byUuid.set(e.uuid, e);
+      if (e.uuid === boundary) reached = true;
+      else if (!reached && (e.type === "user" || e.type === "assistant" || e.type === "system") && !e.isSidechain) lastBefore = e;
     } catch {}
   }
   const seen = new Set(later.map((m) => m.uuid));
   const out: any[] = [], walked = new Set<string>();
   let e = byUuid.get(boundary);
-  for (let cur = e?.parentUuid ?? e?.logicalParentUuid; cur && !walked.has(cur) && (e = byUuid.get(cur)); cur = e.parentUuid ?? e.logicalParentUuid) {
+  // A compact's logical parent isn't always written to the transcript, so the chain picks up at what came before it.
+  let start = e?.parentUuid ?? e?.logicalParentUuid;
+  if (start && !byUuid.has(start)) start = byUuid.has(e?.compactMetadata?.preservedSegment?.tailUuid) ? e.compactMetadata.preservedSegment.tailUuid : lastBefore?.uuid;
+  for (let cur = start; cur && !walked.has(cur) && (e = byUuid.get(cur)); cur = e.parentUuid ?? e.logicalParentUuid) {
     walked.add(cur);
     if (seen.has(e.uuid) || e.isSidechain || (e.type !== "user" && e.type !== "assistant")) continue;
     seen.add(e.uuid);
