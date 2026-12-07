@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { openFile } from "./filelinks.js";
 
-// Highlights the docmark MCP server made (~/projects/docmark): its results are JSON with the doc, the layer
+// Highlights the docmark MCP server made (herdr-mods/docmark): its results are JSON with the doc, the layer
 // file the Files viewer reads, the chat they belong to, and one entry per highlight.
 const TOOL = /^mcp__docmark__highlight$/;
 
