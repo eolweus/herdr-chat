@@ -434,6 +434,7 @@ export class Session {
         permissionMode: this.options.permissionMode as any,
         model: this.options.model,
         enableFileCheckpointing: true,
+        hooks: { CwdChanged: [{ hooks: [async (input) => { if (input.hook_event_name === "CwdChanged") this.moved(input.new_cwd); return {}; }] }] },
         canUseTool: (tool, input, opts) => this.ask(tool, input, opts.toolUseID, opts.suggestions, opts.signal),
         // Not in the SDK's types, but its local spawn calls it.
         onProcessSpawned: (pid: number) => { this.pid = pid; },
@@ -482,6 +483,13 @@ export class Session {
     this.changed();
   }
 
+  protected moved(cwd: string) {
+    if (cwd === this.cwd) return;
+    this.cwd = cwd;
+    this.n.setState({ worktree: false });
+    this.broadcast({ type: "cwd", cwd });
+  }
+
   protected receive(msg: Record<string, any>) {
     if (RECORD) {
       mkdirSync(RECORD, { recursive: true });
@@ -490,11 +498,7 @@ export class Session {
     const before = this.state.session;
     this.n.feed(msg);
     // The session's folder can move into a worktree (--worktree, or entering one mid-session).
-    if (msg.type === "system" && msg.subtype === "init" && msg.cwd && msg.cwd !== this.cwd) {
-      this.cwd = msg.cwd;
-      this.n.setState({ worktree: false });
-      for (const c of this.clients) this.sendSnapshot(c);
-    }
+    if (msg.type === "system" && msg.subtype === "init" && msg.cwd) this.moved(msg.cwd);
     if (msg.type === "system" && msg.subtype === "init") {
       this.loadCommands();
       this.mcp();
