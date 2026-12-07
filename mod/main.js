@@ -440,6 +440,16 @@ export default class HerdrChat extends View {
     this.ws?.write(JSON.stringify(o)).catch(() => {});
   }
 
+  moveTo(cwd, cx) {
+    if (!cwd || cwd === this.cwd) return;
+    this.cwd = cwd;
+    this.branch = null;
+    this.links = new FileLinks();
+    this.readFolder(cx);
+    this.publish();
+    cx.notify();
+  }
+
   async receive(m, cx) {
     this.ensure();
     if (this.side.receive(m)) return;
@@ -448,8 +458,9 @@ export default class HerdrChat extends View {
     else if (m.type === "auth") await this.openAuth(m.server, m.url);
     else if (m.type === "show_file") openFile(cx, m.path, this.machine, { line: m.line ?? null, beside: this.pane, mark: m.mark ?? null });
     else if (m.type === "state") this.setState(m.state);
+    else if (m.type === "cwd") this.moveTo(m.cwd, cx);
     else if (m.type === "snapshot") {
-      if (m.cwd && m.cwd !== this.cwd) { this.cwd = m.cwd; this.branch = null; this.links = new FileLinks(); this.readFolder(cx); }
+      this.moveTo(m.cwd, cx);
       this.handoff = m.handoff ?? null;
       this.side.restore(m.side);
       this.items = [];
