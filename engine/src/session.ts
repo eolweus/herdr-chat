@@ -142,8 +142,11 @@ export class Session {
   handoff: Handoff | null = null;
   // Told to Claude with the next message, e.g. that the session moved machines.
   preamble: string | null = null;
+  // Where Claude is started from. cwd follows the session into a worktree, but Claude refuses a resume launched inside one.
+  readonly launch: string;
 
   constructor(public key: string, public cwd: string, sessionId: string | null, protected onSession: (s: Session) => void) {
+    this.launch = cwd;
     this.n = new Normalizer(cwd);
     this.n.state.session = sessionId;
     this.n.state.commands = knownCommands;
@@ -419,7 +422,7 @@ export class Session {
     const q = query({
       prompt: this.box.iter,
       options: {
-        cwd: this.cwd,
+        cwd: this.launch,
         env: { ...process.env, HERDR_CHAT_KEY: this.key },
         resume: this.state.session ?? undefined,
         pathToClaudeCodeExecutable: CLAUDE,
@@ -486,7 +489,7 @@ export class Session {
     }
     const before = this.state.session;
     this.n.feed(msg);
-    // --worktree moves the session into the new worktree; later resumes must look for it there.
+    // The session's folder can move into a worktree (--worktree, or entering one mid-session).
     if (msg.type === "system" && msg.subtype === "init" && msg.cwd && msg.cwd !== this.cwd) {
       this.cwd = msg.cwd;
       this.n.setState({ worktree: false });
@@ -817,7 +820,7 @@ export class Session {
     if (!this.side) {
       const session = this.state.session;
       if (!session) throw new Error("Send a message in this chat first, so there's a conversation to fork");
-      this.side = new SideChat({ session, cwd: this.cwd, model: this.options.model ?? (this.state.model || undefined), effort: this.options.effort ?? this.state.effort ?? undefined }, (o) => this.broadcast(o));
+      this.side = new SideChat({ session, cwd: this.launch, model: this.options.model ?? (this.state.model || undefined), effort: this.options.effort ?? this.state.effort ?? undefined }, (o) => this.broadcast(o));
     }
     this.side.ask(text);
   }
