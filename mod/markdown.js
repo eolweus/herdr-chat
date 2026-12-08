@@ -35,8 +35,14 @@ export function split(text) {
   return parts.filter((p) => p.kind === "code" || p.text.trim());
 }
 
+// Keys past the documented ones (property, tag, attribute…) are passed through in case the highlighter takes them.
 export function syntax(t) {
-  return { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6, boolean: t.ansi6 };
+  return {
+    keyword: t.ansi5, string: t.ansi2, "string.escape": t.ansi6, "string.special": t.ansi6, comment: t.dim,
+    function: t.ansi4, type: t.ansi3, constructor: t.ansi3, number: t.ansi6, constant: t.ansi6, boolean: t.ansi6,
+    operator: t.ansi6, punctuation: t.muted, property: t.ansi1, "variable.special": t.ansi1,
+    tag: t.ansi1, attribute: t.ansi3, label: t.ansi4, title: t.ansi4,
+  };
 }
 
 // Editors are retained state: made in handlers with prepare(), only looked up while rendering.
