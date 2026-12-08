@@ -34,7 +34,8 @@ type Pending = {
 };
 
 type Priority = "now" | "next" | "later";
-type Waiting = { id: string; text: string; images: Image[]; priority: Priority };
+type Waiting = { id: string; text: string; images: Image[]; priority: Priority; human?: boolean };
+type Entry = { id: string; text: string; images: Image[]; human?: boolean };
 
 const FLUSH_MS = 50;
 const IDLE_MS = 5 * 60_000, WARM_MS = 60_000;
@@ -373,8 +374,8 @@ export class Session {
   }
 
   // While a turn runs, the CLI takes "next" in at its next tool result and holds "later" for a turn of its own.
-  prompt(text: string, images: Image[], id?: string, priority?: Priority) {
-    const entry = { id: id && UUID.test(id) && !this.n.get(id) ? id : randomUUID(), text, images };
+  prompt(text: string, images: Image[], id?: string, priority?: Priority, human?: boolean) {
+    const entry = { id: id && UUID.test(id) && !this.n.get(id) ? id : randomUUID(), text, images, human };
     if (!this.state.busy || !this.q) return this.send(entry);
     this.hand({ ...entry, priority: priority === "later" ? "later" : "next" });
   }
@@ -400,21 +401,23 @@ export class Session {
     this.changed();
   }
 
-  private message({ id, text, images }: { id: string; text: string; images: Image[] }, priority?: Priority): SDKUserMessage {
+  private message({ id, text, images, human }: Entry, priority?: Priority): SDKUserMessage {
+    // A preamble makes it partly not typed, so it isn't marked as the human's.
+    const typed = human && !this.preamble;
     const said = this.preamble ? `${this.preamble}\n\n${text}` : text;
     if (this.preamble) { this.preamble = null; this.onSession(this); }
     const content = [
       ...images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.type as "image/png", data: i.data } })),
       ...(said ? [{ type: "text" as const, text: said }] : []),
     ];
-    return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, uuid: id as `${string}-${string}-${string}-${string}-${string}`, ...(priority && { priority }) };
+    return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, uuid: id as `${string}-${string}-${string}-${string}-${string}`, ...(priority && { priority }), ...(typed && { origin: { kind: "human" as const } }) };
   }
 
-  protected send({ id, text, images }: { id: string; text: string; images: Image[] }) {
+  protected send({ id, text, images, human }: Entry) {
     this.lastUsed = Date.now();
     this.n.upsert({ id, kind: "user", text, images });
     this.n.setState({ busy: true });
-    this.box.push(this.message({ id, text, images }));
+    this.box.push(this.message({ id, text, images, human }));
     if (!this.q) this.start();
   }
 
