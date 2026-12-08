@@ -14,6 +14,16 @@ export const seconds = (ms) => (ms < 60000 ? `${Math.max(1, Math.round(ms / 1000
 
 const row = () => v_flex().w_full().px(22).py(5);
 
+const clock = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+};
+
+const label = (item) => (item.status === "running" && item.progress?.description) || item.meta;
+const elapsed = (item) => (item.status === "running" && item.progress?.at ? clock(Date.now() - item.progress.at) : null);
+
 function dot(status, t) {
   if (status === "running") return div().w(14).text_size(11).text_color(t.working).frames(SPIN, 120);
   if (status === "waiting") return div().w(14).text_size(11).text_color(t.accent).child("●");
@@ -153,8 +163,9 @@ export function toolRow(item, t, view, children) {
       .child(dot(item.status, t))
       .child(div().flex_none().font_semibold().text_color(t.foreground).child(item.verb))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
-        .child(latest ? `${item.meta} · ${latest.verb} ${latest.meta}` : item.meta))
+        .child(latest ? `${label(item)} · ${latest.verb} ${latest.meta}` : label(item)))
       .when(Boolean(children.length), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(`${children.length} tools`)))
+      .when(Boolean(elapsed(item)), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(elapsed(item))))
       .child(stopButton(item, t, view))
       .when(canOpen, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸"))))
     .when(open, (el) => el.child(v_flex().mt(6).ml(22).gap(6)
@@ -297,8 +308,9 @@ export function groupRow(group, t, view, children) {
       return bits.map((b) => div().flex_none().when(Boolean(b.color), (el) => el.text_color(b.color)).child(b.text));
     }) : [div().child(thinking ? "Thinking" : "Thought")])
     .child(div().flex_none().text_size(12).child(open ? "⌄" : "›"))
-    .when(Boolean(running), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${running.verb}${running.meta ? ` ${running.meta}` : ""}…`)))
+    .when(Boolean(running), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${running.verb}${label(running) ? ` ${label(running)}` : ""}…`)))
     .when(!running, (el) => el.child(div().flex_1()))
+    .when(Boolean(running && elapsed(running)), (el) => el.child(div().flex_none().text_size(12).child(elapsed(running))))
     .when(!open, (el) => el.child(stopButton(running, t, view)))
     .when(failed > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`${failed} failed`)))
     .children(thumbs.slice(0, 4).map((th, n) => div().id(`thumb-${group.id}-${n}`).flex_none().ml(4).w(40).h(26).rounded(4).border_1().border_color(t.border).overflow_hidden()

@@ -4,6 +4,7 @@ import { describe } from "./tools";
 type Msg = Record<string, any>;
 
 const RESULT_LIMIT = 4000;
+const PROGRESS_DRIFT_MS = 3000;
 const HIDDEN_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
 export function commandsOf(list: Msg[] | undefined) {
@@ -88,7 +89,19 @@ export class Normalizer {
       case "assistant": return this.assistant(msg);
       case "user": return this.user(msg);
       case "result": return this.result(msg);
+      case "tool_progress": return this.progress(msg);
     }
+  }
+
+  // Heartbeats come every few seconds; a pane only needs one when the label changes or its timer drifts.
+  private progress(msg: Msg) {
+    const t = this.byId.get(msg.tool_use_id);
+    if (t?.kind !== "tool" || t.status !== "running") return;
+    const description = msg.description || t.progress?.description || null;
+    const since = Date.now() - (msg.elapsed_time_seconds ?? 0) * 1000;
+    if (t.progress && t.progress.description === description && Math.abs(t.progress.since - since) < PROGRESS_DRIFT_MS) return;
+    t.progress = { description, since };
+    this.touch(t);
   }
 
   private system(msg: Msg) {
@@ -252,6 +265,7 @@ export class Normalizer {
       if (t?.kind !== "tool") continue;
       const d = describe(t.name, {}, this.cwd);
       t.status = r.is_error ? "error" : "ok";
+      delete t.progress;
       t.verb = d.done;
       t.result = textOf(r.content).slice(0, RESULT_LIMIT);
       const images = imagesOf(r.content);
@@ -275,6 +289,7 @@ export class Normalizer {
     for (const item of this.items) {
       if (item.kind === "tool" && (item.status === "running" || item.status === "waiting")) {
         item.status = msg.subtype === "success" ? "ok" : "error";
+        delete item.progress;
         this.touch(item);
       }
     }

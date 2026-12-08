@@ -26,6 +26,7 @@ export type Item =
       images?: Image[];
       parent?: string;
       children?: number;
+      progress?: Progress;
     }
   | {
       id: string;
@@ -47,6 +48,9 @@ export type Item =
     }
   | { id: string; kind: "notice"; level: "info" | "warning" | "error"; text: string }
   | { id: string; kind: "turn_end"; ms: number; error?: string };
+
+/** From the CLI's tool_progress heartbeats. since is the engine's clock; panes get elapsed ms instead, as their clock can differ. */
+export type Progress = { description: string | null; since: number; elapsed?: number };
 
 export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 

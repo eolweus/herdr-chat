@@ -106,7 +106,9 @@ const KEEP_IMAGES = 20;
 // Image data stays here; panes ask for it with { type: "image" } when it's on screen.
 const wire = (item: Item): Item => {
   const images = (item as { images?: Image[] }).images;
-  return images?.length ? { ...item, images: images.map((img) => ({ type: img.type, data: "" })) } as Item : item;
+  const out = images?.length ? { ...item, images: images.map((img) => ({ type: img.type, data: "" })) } as Item : item;
+  if (out.kind !== "tool" || !out.progress) return out;
+  return { ...out, progress: { ...out.progress, elapsed: Date.now() - out.progress.since } };
 };
 
 export function inbox<T>() {

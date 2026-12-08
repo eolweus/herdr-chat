@@ -130,3 +130,40 @@ group("cards", () => {
     expect(s.n.get("perm:t4")).toMatchObject({ state: "denied" });
   });
 });
+
+group("tool progress", () => {
+  const running = () => {
+    const n = new Normalizer(cwd);
+    n.feed({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "sleep 600" } }] } });
+    n.dirty.clear();
+    return n;
+  };
+  const beat = (n: Normalizer, elapsed: number, description?: string) =>
+    n.feed({ type: "tool_progress", tool_use_id: "b1", tool_name: "Bash", parent_tool_use_id: null, elapsed_time_seconds: elapsed, heartbeat: true, ...(description ? { description } : {}) });
+
+  test("a heartbeat labels the running tool and dates its start", () => {
+    const n = running();
+    beat(n, 90, "Waiting for the build");
+    const t = n.get("b1");
+    expect(t).toMatchObject({ progress: { description: "Waiting for the build" } });
+    expect(Date.now() - (t as any).progress.since).toBeGreaterThanOrEqual(90_000);
+    expect(n.dirty.has("b1")).toBe(true);
+  });
+
+  test("steady heartbeats don't resend the row, and keep the last description", () => {
+    const n = running();
+    beat(n, 10, "Waiting");
+    n.dirty.clear();
+    beat(n, 11);
+    expect(n.dirty.size).toBe(0);
+    expect((n.get("b1") as any).progress.description).toBe("Waiting");
+  });
+
+  test("a finished tool drops its progress and ignores late heartbeats", () => {
+    const n = running();
+    beat(n, 10, "Waiting");
+    n.feed({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", content: "done" }] } });
+    beat(n, 12, "Waiting");
+    expect((n.get("b1") as any).progress).toBeUndefined();
+  });
+});
