@@ -328,16 +328,30 @@ export default class HerdrChat extends View {
   }
 
   // A pane mod isn't told its own pane id; it's the focused herdr-chat pane right after opening or a click.
-  findPane() {
+  // A reload re-runs init in every chat, and init's focus call would make each one claim whatever pane is focused,
+  // so a chat keeps the pane it had (owner/home survive close) and only a click takes a pane from another chat.
+  findPane(click = false) {
+    if (this.gone) return;
+    const chat = (id) => panes().find((x) => x.pane === id)?.mod === "herdr-chat";
+    const home = this.key && shared(`herdr-chat:home:${this.key}`);
+    if (this.pane && (shared(`herdr-chat:owner:${this.pane}`) ?? this.key) !== this.key) this.pane = null;
+    if (!this.pane && home && chat(home) && (shared(`herdr-chat:owner:${home}`) ?? this.key) === this.key) this.pane = home;
     const f = focused()?.pane;
-    const owner = f && shared(`herdr-chat:info:${f}`)?.key;
+    const owner = f && (shared(`herdr-chat:owner:${f}`) ?? shared(`herdr-chat:info:${f}`)?.key);
     const fresh = Date.now() - this.born < 5000 && panes().filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
     const mine = this.focusedInput || this.handle?.is_focused() || (fresh?.length === 1 && fresh[0] === f);
-    if (f && !this.gone && mine && (!owner || owner === this.key) && panes().find((x) => x.pane === f)?.mod === "herdr-chat") this.pane = f;
-    if (!this.pane && !this.gone && Date.now() - this.born > 3000) this.pane = this.paneByTab();
+    if (f && f !== this.pane && chat(f) && (click || (!this.pane && mine && (!owner || owner === this.key)))) this.claim(f);
+    if (!this.pane && Date.now() - this.born > 3000) { const p = this.paneByTab(); if (p) this.claim(p); }
     if (this.visible()) this.unseen = false;
     this.publishPane();
     this.publish();
+  }
+
+  claim(pane) {
+    this.pane = pane;
+    if (!this.key) return;
+    setShared(`herdr-chat:owner:${pane}`, this.key);
+    setShared(`herdr-chat:home:${this.key}`, pane);
   }
 
   firstLine() {
@@ -507,7 +521,7 @@ export default class HerdrChat extends View {
   tick(cx) {
     if (this.gone) return;
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
-    if (!this.pane) this.findPane();
+    if (!this.pane || (shared(`herdr-chat:owner:${this.pane}`) ?? this.key) !== this.key) this.findPane();
     this.checkReload();
     this.takeAttach();
     this.takeDocs(cx);
@@ -1580,7 +1594,7 @@ export default class HerdrChat extends View {
       .on_action("herdr-chat-down", (_e, cx) => this.moveCommand(1, cx))
       .on_key_down((e, cx) => this.onKey(e, cx))
       .on_drop((e, cx) => cx.spawn(async (cx) => this.drop(e.paths, cx)))
-      .on_click((_e, cx) => { this.findPane(); cx.notify(); })
+      .on_click((_e, cx) => { this.findPane(true); cx.notify(); })
       .child(v_flex().flex_1().min_w(0).h_full()
         .when(this.conn !== "connected", (el) => el.child(this.banner(t)))
         .when(Boolean(this.handoff), (el) => el.child(handoffStrip(this, t)))
