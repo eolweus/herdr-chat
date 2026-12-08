@@ -67,7 +67,8 @@ export default class HerdrChat extends View {
     if (p.inbox) return void (this.other = new Inbox(cx));
     if (p.file) return void (this.other = new FileView(p, cx));
     if (p.mcp) return void (this.other = new McpDialog(p.mcp, cx));
-    this.key = p.key ?? null;
+    // Without a key a pane can't publish to the side panel or be found again after a reload.
+    this.key = p.key ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     this.backend = p.backend ?? null;
     // The input's own up/down bindings sit deeper than this view, so the list's keys are bound inside it too.
     cx.bind_keys([["tab", "herdr-chat-complete"], ["enter", "herdr-chat-complete"], ["up", "herdr-chat-up"], ["down", "herdr-chat-down"], ["ctrl-k", "herdr-chat-up"], ["ctrl-j", "herdr-chat-down"]]
@@ -522,6 +523,7 @@ export default class HerdrChat extends View {
       this.since.here = false;
       this.fakeAway = null;
     }
+    this.tickTimers(cx);
     const back = this.since.tick(shown && (windowActive() || this.sinceTest), this.items);
     if (back && !this.sinceOn()) this.since.hide();
     else if (back) {
@@ -587,6 +589,13 @@ export default class HerdrChat extends View {
     }
   }
 
+  tickTimers(cx) {
+    const second = Math.floor(Date.now() / 1000);
+    if (second === this.timerSecond || !this.state.busy) return;
+    this.timerSecond = second;
+    if (this.items.some((i) => i.kind === "tool" && i.status === "running" && i.progress)) cx.notify();
+  }
+
   async upsert(item, live) {
     if (item.kind === "user" && this.local) {
       // An engine older than the client ids sends its own id for the same message.
@@ -595,6 +604,8 @@ export default class HerdrChat extends View {
       this.local = null;
     }
     const prev = this.byId.get(item.id);
+    // Elapsed, not the engine's timestamp: the engine can be on another machine with another clock.
+    if (item.progress?.elapsed != null) item.progress.at = Date.now() - item.progress.elapsed;
     if (prev) this.items[this.items.indexOf(prev)] = item;
     else this.items.push(item);
     this.byId.set(item.id, item);
