@@ -383,14 +383,17 @@ export default class HerdrChat extends View {
 
   // A tab holding only this chat follows the session's title (its first message until Claude or /rename names it),
   // like the sidebar. A name the person gave the tab stays: only unnamed tabs and names this chat set are replaced.
+  // A tab of several chats is named by its first one, as "<count> | <name>".
   nameTab(text, first) {
     if (!this.pane || !text) return;
-    const name = shortName(text);
-    if (!name || name === this.tabName) return;
     const me = panes().find((x) => x.pane === this.pane);
     const tab = spaces().flatMap((sp) => sp.tabs).find((tb) => tb.id === me?.tab);
-    if (!tab || tab.panes !== 1) return;
-    const ours = this.tabName ?? shared(`herdr-chat:tab:${tab.id}`);
+    if (!tab) return;
+    const chats = panes().filter((x) => x.tab === tab.id && x.mod === "herdr-chat");
+    if (chats.length !== tab.panes || chats[0]?.pane !== this.pane) return;
+    const name = shortName(chats.length > 1 ? `${chats.length} | ${text}` : text);
+    if (!name || name === tab.name) return;
+    const ours = shared(`herdr-chat:tab:${tab.id}`) ?? this.tabName;
     if (tab.named && tab.name !== ours && tab.name !== shortName(first) && tab.name !== name) return;
     this.tabName = name;
     setShared(`herdr-chat:tab:${tab.id}`, name);
@@ -522,6 +525,12 @@ export default class HerdrChat extends View {
     if (this.gone) return;
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
     if (!this.pane || (shared(`herdr-chat:owner:${this.pane}`) ?? this.key) !== this.key) this.findPane();
+    // A tab's chat count changes without any message, so its name is checked now and then.
+    if (this.pane && Date.now() - (this.tabCheckedAt ?? 0) > 2000) {
+      this.tabCheckedAt = Date.now();
+      const first = this.firstLine();
+      this.nameTab(this.handoff?.title ?? this.state.title ?? first, first);
+    }
     this.checkReload();
     this.takeAttach();
     this.takeDocs(cx);
