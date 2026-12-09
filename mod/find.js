@@ -29,6 +29,8 @@ export class Find {
       this.input.on("change", (_e, cx) => { this.q = this.input.value(); this.at = 0; this.reveal(cx); });
       this.input.on("submit", (e, cx) => this.step(e.shift ? -1 : 1, cx));
     }
+    // The box's Input takes Escape itself, so closing is bound beneath it; bound on every open, as a keys.json reload drops bindings.
+    cx.bind_keys(["HerdrChatFind", "HerdrChatFind > Input"].map((context) => ({ keystroke: "escape", action: "herdr-chat-find-close", context })));
     this.open = true;
     this.input.focus();
     // Herdr hands the keyboard to the pane after running the command, which would take it back from the box.
