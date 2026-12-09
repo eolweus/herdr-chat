@@ -147,6 +147,9 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
   if (!s) return;
   if (m.type === "older") return ws.send(JSON.stringify(s.older(String(m.before))));
   if (m.type === "search") return ws.send(JSON.stringify(s.search(String(m.q ?? ""))));
+  if (m.type === "around") return ws.send(JSON.stringify(s.around(String(m.id))));
+  if (m.type === "newer") return ws.send(JSON.stringify(s.newer(String(m.after))));
+  if (m.type === "latest") return ws.send(JSON.stringify(s.snapshot()));
   if (m.type === "image") return void s.image(String(m.item), Number(m.i)).then((r) => ws.send(JSON.stringify(r)));
   if (m.type === "sessions") {
     const sessions = replay >= 0 ? [] : await pastChats(s);

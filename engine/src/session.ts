@@ -62,7 +62,7 @@ const defaultMode = (): string => userSettings().permissions?.defaultMode ?? "de
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CLAUDE = Bun.which("claude") ?? `${process.env.HOME}/.local/bin/claude`;
 const RECORD = process.env.HERDR_CHAT_RECORD;
-const PAGE_ITEMS = 80, PAGE_BYTES = 1_500_000;
+const PAGE_ITEMS = 80, PAGE_BYTES = 1_500_000, AROUND_AFTER = 20;
 
 const EDITS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 const edited = (i: Item) => i.kind === "tool" && i.status === "ok" && Boolean(i.path) && EDITS.includes(i.name);
@@ -276,11 +276,6 @@ export class Session {
     return { items, older: i };
   }
 
-  older(before: string) {
-    const end = this.n.items.findIndex((i) => i.id === before);
-    return { type: "older", before, ...(end < 0 ? { items: [], older: false } : this.page(end)) };
-  }
-
   // Find's second sweep: every message and reply holding q, oldest first, with how often it occurs.
   search(q: string) {
     const needle = q.toLowerCase(), hits: { id: string; n: number }[] = [];
@@ -299,6 +294,36 @@ export class Session {
     if (img && !img.data && this.state.session) img = (await savedImages(this.state.session, id).catch(() => null))?.[i] ?? img;
     return { type: "image", item: id, i, mime: img?.type ?? null, data: img?.data || null };
   }
+  // A find jump: a page that ends a little after the message, with counts of what's unloaded on each side.
+  around(id: string) {
+    const at = this.n.items.findIndex((i) => i.id === id), len = this.n.items.length;
+    if (at < 0) return { type: "around", id, items: [], older: 0, newer: 0 };
+    let end = Math.min(len, at + 1 + AROUND_AFTER), page = this.page(end);
+    if (!page.items.some((i) => i.id === id)) page = this.page(end = at + 1);
+    return { type: "around", id, items: page.items, older: page.older, newer: len - end };
+  }
+
+  // The page below a find jump, as the person scrolls back down.
+  newer(after: string) {
+    const at = this.n.items.findIndex((i) => i.id === after), len = this.n.items.length;
+    if (at < 0) return { type: "newer", after, items: [], newer: 0 };
+    const items: Item[] = [];
+    let size = 0, i = at + 1;
+    while (i < len && items.length < PAGE_ITEMS) {
+      const item = wire(this.n.items[i]!);
+      size += JSON.stringify(item).length;
+      if (size > PAGE_BYTES && items.length) break;
+      items.push(item);
+      i++;
+    }
+    return { type: "newer", after, items, newer: len - i };
+  }
+
+  older(before: string) {
+    const end = this.n.items.findIndex((i) => i.id === before);
+    return { type: "older", before, ...(end < 0 ? { items: [], older: false } : this.page(end)) };
+  }
+
 
   // Image data is the bulk of a long chat; the transcript keeps it, so only the newest stay in memory.
   private dropImages(ids: Iterable<string>) {

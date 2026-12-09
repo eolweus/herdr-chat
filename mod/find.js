@@ -79,7 +79,7 @@ export class Find {
     return this.list[this.at] ?? null;
   }
 
-  // The second sweep: the engine names every message with a match, and older pages load until the one stepped to is here.
+  // The second sweep: the engine names every message with a match, and stepping to one that isn't loaded jumps there.
   searchAll(cx) {
     if (!this.q) return;
     this.whole = { q: this.q, hits: null, i: 0, k: 0, pending: null };
@@ -107,14 +107,13 @@ export class Find {
     return this.loaded(hit.id) ? this.list.filter((m) => m.id === hit.id).length : hit.n;
   }
 
-  // Runs on the chat's timer while a match further back is being loaded.
+  // Runs on the chat's timer while the messages around a match are being fetched.
   pump(cx) {
     const w = this.whole;
     if (!this.open || !w?.pending) return;
-    if (this.loaded(w.pending)) { w.pending = null; this.refresh(); return this.reveal(cx); }
-    const v = this.view;
-    if (!v.olderAvailable) { w.pending = null; return cx.notify(); }
-    if (!v.loadingOlder && v.items.length) { v.loadingOlder = true; v.send({ type: "older", before: v.items[0].id }); }
+    // Rows are placed by the last render, so the jump waits until the match has been drawn.
+    if ((this.view.lastShown ?? []).some((b) => b.id === w.pending || b.items?.some((i) => i.id === w.pending))) { w.pending = null; w.asked = null; this.refresh(); return this.reveal(cx); }
+    if (w.asked !== w.pending) { w.asked = w.pending; this.view.send({ type: "around", id: w.pending }); }
   }
 
   step(d, cx) {
@@ -188,7 +187,7 @@ export class Find {
     const w = this.whole;
     if (!this.q) return "";
     if (w && !w.hits) return "Searching…";
-    if (w?.pending) return "Loading older…";
+    if (w?.pending) return "Loading…";
     if (w?.hits) {
       if (!w.hits.length) return "No matches";
       const before = w.hits.slice(0, w.i).reduce((sum, h) => sum + this.count(h), 0);
@@ -201,7 +200,7 @@ export class Find {
     const n = this.whole?.hits ? this.whole.hits.length : this.list.length;
     const btn = (id, label, tip, on) => div().id(id).px(6).py(1).rounded(5).text_size(12).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click((_e, cx) => on(cx)).child(label);
-    const more = this.q && !this.whole && this.view.olderAvailable;
+    const more = this.q && !this.whole && (this.view.olderAvailable || this.view.newerLeft);
     return v_flex().id("find-wrap").key_context("HerdrChatFind").absolute().top(8).right(16).w(320).gap(4).items_end()
       .on_key_down((e, cx) => this.key(e, cx))
       .on_action("herdr-chat-find-close", (_e, cx) => this.hide(cx))

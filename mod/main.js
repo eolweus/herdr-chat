@@ -465,9 +465,42 @@ export default class HerdrChat extends View {
 
   moveTo(cwd, cx) {
     if (!cwd || cwd === this.cwd) return;
+    // A message sent from a find jump goes to the end of the chat, where its reply will be.
+    if (o.type === "prompt" && this.newerLeft) this.goLatest();
     this.cwd = cwd;
     this.branch = null;
     this.links = new FileLinks();
+  goLatest() {
+    this.newerLeft = 0;
+    this.below = 0;
+    this.following = true;
+    this.stick = true;
+    this.send({ type: "latest" });
+  }
+
+  // A find jump loads the messages around a match, with the history on each side kept as blank space, loaded as it's scrolled to.
+  async jumpTo(m, cx) {
+    this.items = [];
+    this.byId.clear();
+    this.staged = null;
+    this.restore = null;
+    this.loadingOlder = false;
+    this.loadingNewer = false;
+    this.olderAvailable = Boolean(m.older);
+    this.left = olderCount(m.older);
+    this.spacer = this.left * ROW_GUESS;
+    this.slack = 0;
+    for (const item of m.items) await this.upsert(item, false);
+    this.newerLeft = m.newer;
+    this.below = m.newer * ROW_GUESS;
+    this.following = false;
+    this.stick = false;
+    this.committedAt = Date.now();
+    this.contentH = 0;
+    this.fromBottom = this.below + (this.viewH ?? 600);
+    cx.notify();
+  }
+
     this.readFolder(cx);
     this.publish();
     cx.notify();
@@ -497,6 +530,9 @@ export default class HerdrChat extends View {
       this.spacer = this.left * ROW_GUESS;
       this.asked.clear();
       for (const item of m.items) await this.upsert(item, false);
+      this.loadingNewer = false;
+      this.newerLeft = 0;
+      this.below = 0;
       this.setState(m.state);
       this.stick = true;
       this.recent = null;
@@ -516,6 +552,13 @@ export default class HerdrChat extends View {
       const rel = imageRel(m.item, m.i, m.mime);
       await fs.writeFile(`${appHome()}/${rel}`, Buffer.from(m.data, "base64")).then(() => this.images.set(`${m.item}:${m.i}`, rel), () => {});
     } else if (m.type === "sessions") this.recent = m.sessions;
+    } else if (m.type === "around") await this.jumpTo(m, cx);
+    else if (m.type === "newer") {
+      this.loadingNewer = false;
+      if (m.after !== this.items.at(-1)?.id) return;
+      for (const item of m.items) await this.upsert(item, false);
+      this.newerLeft = m.newer;
+      this.below = m.newer * ROW_GUESS;
     else if (m.type === "rewind_check" && this.confirm?.id === m.id) this.confirm.files = m.files;
     else if (m.type === "summary" && this.since.card?.asked === m.id) Object.assign(this.since.card, m.error ? { error: m.error } : { summary: m.text || null });
     else if (m.type === "forked" && this.forking?.id === m.id) {
@@ -524,7 +567,16 @@ export default class HerdrChat extends View {
       if (this.pane) run("pane.focus", { pane: this.pane });
       run("pane.split", { direction: "right", mod: "herdr-chat", props: { key: m.key, machine: this.machine, cwd: m.cwd, draft, ...(props()?.engine ? { engine: props().engine } : {}) } });
     }
-    else if (m.type === "upsert") { this.liveAt = Date.now(); await this.upsert(m.item, true); }
+    else if (m.type === "upsert") {
+      this.liveAt = Date.now();
+      const i = m.item, card = (i.kind === "permission" || i.kind === "question" || i.kind === "elicitation") && i.state === "pending";
+      // After a find jump, new messages wait in the unloaded part below, except a card waiting for an answer.
+      if (this.newerLeft && !this.byId.has(i.id)) {
+        if (!card) { this.newerLeft++; this.below += ROW_GUESS; return; }
+        this.goLatest();
+      }
+      await this.upsert(i, true);
+    }
   }
 
   tick(cx) {
@@ -709,6 +761,10 @@ export default class HerdrChat extends View {
     const zoom = settings().zoom || 1;
     let top = 10 + this.spacer + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
+    if (this.newerLeft && !this.loadingNewer && this.items.length && y + viewH * 4 > this.scroll.content_size().height - this.below) {
+      this.loadingNewer = true;
+      this.send({ type: "newer", after: this.items.at(-1).id });
+    }
       const h = this.rowHeight(b.id, zoom);
       if (top > y + 2 * viewH) break;
       if (top + h >= y - viewH) for (const item of this.blockItems(b)) this.fetchImages(item, cx);
@@ -1455,7 +1511,7 @@ export default class HerdrChat extends View {
       this.fromBottom = 0;
     }
     this.fromBottom = Math.min(max, Math.max(0, this.fromBottom + e.delta.y));
-    if (this.fromBottom < 4) this.following = true;
+    if (this.fromBottom < 4 && !this.newerLeft) this.following = true;
     cx.notify();
   }
 
@@ -1570,6 +1626,7 @@ export default class HerdrChat extends View {
       case "group": return groupRow(item, t, this, children);
       case "handoff": return handoffCard(item.item, t, this);
     }
+    if (this.newerLeft) this.goLatest();
     return div();
   }
 
@@ -1670,6 +1727,7 @@ export default class HerdrChat extends View {
       // Revealing this marker scrolls by exactly the height the content above changed by.
       .when(Boolean(restore), (el) => el.child(div().id(`restore-${restore.n}`).absolute().top(restore.at - 1).left(0).w(1).h(1)
         .on_size_change((_s, cx) => this.mergeOlder(cx))))
+        .when((this.below ?? 0) > 0, (el) => el.child(div().id("below").flex_none().h(this.below)))
       .when(Boolean(fix), (el) => el.child(div().id(`anchor-${fix.n}`).absolute().top(fix.at - 1).left(0).w(1).h(1)));
     return h_flex().id("root").track_focus(this.handle).size_full().relative().bg(t.background).text_color(t.foreground)
       .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
