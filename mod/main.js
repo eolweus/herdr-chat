@@ -486,6 +486,7 @@ export default class HerdrChat extends View {
       this.moveTo(m.cwd, cx);
       this.handoff = m.handoff ?? null;
       this.side.restore(m.side);
+    else if (m.type === "search") this.find?.gotAll(m, cx);
       this.items = [];
       this.byId.clear();
       this.staged = null;
@@ -533,6 +534,7 @@ export default class HerdrChat extends View {
     // A tab's chat count changes without any message, so its name is checked now and then.
     if (this.pane && Date.now() - (this.tabCheckedAt ?? 0) > 2000) {
       this.tabCheckedAt = Date.now();
+    this.find?.pump(cx);
       const first = this.firstLine();
       this.nameTab(this.handoff?.title ?? this.state.title ?? first, first);
     }

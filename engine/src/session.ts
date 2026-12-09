@@ -281,6 +281,19 @@ export class Session {
     return { type: "older", before, ...(end < 0 ? { items: [], older: false } : this.page(end)) };
   }
 
+  // Find's second sweep: every message and reply holding q, oldest first, with how often it occurs.
+  search(q: string) {
+    const needle = q.toLowerCase(), hits: { id: string; n: number }[] = [];
+    if (needle) for (const item of this.n.items) {
+      if (item.kind !== "user" && item.kind !== "text") continue;
+      const hay = item.text.toLowerCase();
+      let n = 0;
+      for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) n++;
+      if (n) hits.push({ id: item.id, n });
+    }
+    return { type: "search", q, hits };
+  }
+
   async image(id: string, i: number) {
     let img = (this.n.get(id) as { images?: Image[] } | undefined)?.images?.[i];
     if (img && !img.data && this.state.session) img = (await savedImages(this.state.session, id).catch(() => null))?.[i] ?? img;
