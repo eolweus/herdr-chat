@@ -68,7 +68,9 @@ function goTo(r) {
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 // A sent message as selectable rich text, where each reference is a link by its name.
-export function userText(id, text) {
+const userHtml = new Map();
+
+function buildUserHtml(text) {
   const found = findRefs(text);
   let html = "", at = 0;
   found.forEach((r, i) => {
@@ -78,6 +80,16 @@ export function userText(id, text) {
   html += esc(text.slice(at));
   // HTML would fold runs of spaces and leading indentation.
   html = html.replace(/\t/g, "    ").replace(/ {2,}/g, (s) => " " + "&nbsp;".repeat(s.length - 1)).replace(/^ /gm, "&nbsp;");
-  return TextView.html(id, `<p>${html.replace(/\n/g, "<br>")}</p>`).selectable(true).text_size(14)
+  return { found, html: `<p>${html.replace(/\n/g, "<br>")}</p>` };
+}
+
+export function userText(id, text) {
+  let hit = userHtml.get(id);
+  if (hit?.text !== text) {
+    hit = { text, ...buildUserHtml(text) };
+    userHtml.set(id, hit);
+  }
+  const { found, html } = hit;
+  return TextView.html(id, html).selectable(true).text_size(14)
     .on_link_click((url, cx) => { const r = found[Number(url.replace(/^herdr-ref:\/*/, ""))]; if (r) goTo(r); else cx.open_url(url); });
 }
