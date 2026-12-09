@@ -153,7 +153,7 @@ export default class HerdrChat extends View {
     this.input.on("submit", (e, cx) => this.enter(e, cx));
     this.input.on("paste_other", (_e, cx) => cx.spawn(async (cx) => this.pasteImage(cx)));
     this.input.on("change", (_e, cx) => this.onChange(cx));
-    this.input.on("focus", (_e, cx) => { this.bindVim(cx); this.focusedInput = true; this.findPane(); cx.notify(); });
+    this.input.on("focus", (_e, cx) => { this.bindVim(cx); this.focusedInput = true; this.findPane(Date.now() - this.born > 1500); cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.focusedInput = false; cx.notify(); });
     if (old) {
       if (this.focusedInput) this.input.focus();
@@ -328,8 +328,8 @@ export default class HerdrChat extends View {
   }
 
   // A pane mod isn't told its own pane id; it's the focused herdr-chat pane right after opening or a click.
-  // A reload re-runs init in every chat, and init's focus call would make each one claim whatever pane is focused,
-  // so a chat keeps the pane it had (owner/home survive close) and only a click takes a pane from another chat.
+  // A reload re-runs init in every chat, and init's focus calls would make each one claim whatever pane is focused,
+  // so a chat keeps the pane it had (owner/home survive close) and only a click or a later focus takes one from another chat.
   findPane(click = false) {
     if (this.gone) return;
     const chat = (id) => panes().find((x) => x.pane === id)?.mod === "herdr-chat";
@@ -592,7 +592,7 @@ export default class HerdrChat extends View {
   reload(focus = true) {
     const pane = this.pane ?? panes().find((x) => x.mod === "herdr-chat" && x.focused)?.pane;
     if (this.gone) return;
-    const owner = pane && shared(`herdr-chat:info:${pane}`)?.key;
+    const owner = pane && (shared(`herdr-chat:owner:${pane}`) ?? shared(`herdr-chat:info:${pane}`)?.key);
     if (!pane || !panes().some((x) => x.pane === pane) || (owner && owner !== this.key)) return notify({ title: "Couldn't reload this chat", body: "Its pane wasn't found", level: "error" });
     const draft = this.input.value();
     run("pane.split", { direction: "right", pane, mod: "herdr-chat", props: { ...props(), key: this.key, machine: this.machine, cwd: this.cwd, draft, reloaded: focus } });
