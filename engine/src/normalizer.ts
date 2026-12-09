@@ -244,7 +244,8 @@ export class Normalizer {
   }
 
   private user(msg: Msg) {
-    if (msg.isSynthetic) return;
+    // Skill bodies and command expansions Claude Code adds itself, not what the person typed.
+    if (msg.isSynthetic || msg.isMeta || msg.is_meta) return;
     if (msg.isCompactSummary) return msg.isReplay ? this.notice("info", "Compacted the conversation") : undefined;
     const content = msg.message?.content;
     const results = Array.isArray(content) ? content.filter((c) => c?.type === "tool_result") : [];

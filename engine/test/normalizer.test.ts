@@ -167,3 +167,11 @@ group("tool progress", () => {
     expect((n.get("b1") as any).progress).toBeUndefined();
   });
 });
+
+test("a skill body Claude Code injects is not shown as a user message", () => {
+  const n = new Normalizer(cwd);
+  const body = { type: "user", message: { role: "user", content: [{ type: "text", text: "# Update Config Skill\n\n## User Request\n\nAdd a rule" }] } };
+  n.feed({ ...body, uuid: "a", isReplay: true, is_meta: true });
+  n.feed({ ...body, uuid: "b", isMeta: true });
+  expect(n.items.filter((i) => i.kind === "user")).toEqual([]);
+});
