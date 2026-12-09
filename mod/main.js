@@ -52,6 +52,11 @@ const uuid = () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) =
 });
 // Space kept above per message not yet loaded, until real row heights are known.
 const ROW_GUESS = 60;
+// Rows not yet measured are drawn this tall; real rows are mostly shorter, so measuring them frees space above instead of pushing the view.
+const UNMEASURED_H = 400;
+// Cards holding input state lose it if blanked.
+const ALWAYS_LIVE = new Set(["permission", "question", "elicitation", "handoff"]);
+const MEASURE_PER_FRAME = 8;
 const windowActive = () => { try { return window.is_window_active(); } catch { return true; } };
 const olderCount = (older) => (typeof older === "number" ? older : older ? 100 : 0);
 const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -669,6 +674,8 @@ export default class HerdrChat extends View {
   pageAndImages(cx) {
     const y = this.scroll.offset().y, viewH = this.scroll.viewport_size().height;
     if (!viewH) return;
+    // Scrollbar drags and keys don't notify, so blank rows coming into view are filled from here.
+    if (this.liveY != null && Math.abs(y - this.liveY) > viewH / 2) cx.notify();
     const r = this.restore;
     if (this.following && !r && y + viewH < this.scroll.content_size().height - 2) { this.stick = true; cx.notify(); }
     if (r?.merged) {
@@ -691,9 +698,9 @@ export default class HerdrChat extends View {
       this.send({ type: "older", before: this.items[0].id });
     }
     const zoom = settings().zoom || 1;
-    let top = 10 + this.spacer;
+    let top = 10 + this.spacer + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
-      const h = (this.heights.get(b.id) ?? 0) / zoom;
+      const h = this.rowHeight(b.id, zoom);
       if (top > y + 2 * viewH) break;
       if (top + h >= y - viewH) for (const item of this.blockItems(b)) this.fetchImages(item, cx);
       top += h;
@@ -1454,13 +1461,73 @@ export default class HerdrChat extends View {
     this.contentH = h;
   }
 
+  // Rows far from the view render as blanks of their measured height, so a render costs what's near the view, not the chat's length.
+  liveRows(shown, zoom) {
+    const y = this.scroll.offset().y, viewH = this.scroll.viewport_size().height;
+    const view = viewH || 1000;
+    const pad = Math.max(view, 400) * 1.5;
+    if (this.following) this.slack = 0;
+    const slack = this.slack ?? 0;
+    let lastUser, total = 10 + this.spacer + slack;
+    for (const b of shown) {
+      if (b.kind === "user") lastUser = b.id;
+      total += this.rowHeight(b.id, zoom);
+    }
+    // Before the first layout, or while following, the view is at the bottom whatever the last offset said.
+    const at = viewH && !this.following ? y : Math.max(0, total - view);
+    const keep = new Set([lastUser, this.target, this.find.current()?.id]);
+    const live = new Set(), measure = [];
+    const prev = this.anchor;
+    let top = 10 + this.spacer + slack, anchor = null, prevTop = null;
+    shown.forEach((b, n) => {
+      const h = this.rowHeight(b.id, zoom);
+      if (!anchor && top + h > y) anchor = { id: b.id, top };
+      if (b.id === prev?.id) prevTop = top;
+      if (n >= shown.length - 3 || keep.has(b.id) || ALWAYS_LIVE.has(b.kind) || (top + h >= at - pad && top <= at + view + pad)) {
+        // Measured unseen first, so the row lands at its real height in the same frame the slack absorbs it.
+        if (this.heights.has(b.id) || this.following || n >= shown.length - 3) live.add(b.id);
+        else if (measure.length < MEASURE_PER_FRAME) measure.push(b);
+      }
+      top += h;
+    });
+    // Rows above the view that changed height would push what's on screen. The slack above them takes up the change,
+    // and only what it can't take, or clearing it when the top comes near, scrolls.
+    const quiet = viewH && !this.following && !this.stick && !this.restore && !this.staged && !(this.findMark && !this.findMark.done);
+    const d = quiet && prevTop != null ? prevTop - prev.top : 0;
+    const absorbed = Math.min(d, slack);
+    let next = slack - absorbed, by = d - absorbed;
+    if (quiet && next > 0 && y + by < 10 + this.spacer + next + view) { by -= next; next = 0; }
+    this.slack = next;
+    this.anchor = anchor && { id: anchor.id, top: anchor.top - (slack - next) };
+    let fix = null;
+    if (Math.abs(by) >= 1) {
+      const target = Math.max(0, y + by);
+      fix = { at: by > 0 ? target + viewH : target + 1, n: (this.fixes = (this.fixes ?? 0) + 1) };
+      this.fromBottom = Math.max(0, (this.fromBottom ?? 0) - by);
+      this.scroll.scroll_to_item(this.findMark ? 3 : 2);
+    }
+    this.liveY = y;
+    return { live, measure, fix };
+  }
+
+  measured(id, height, cx) {
+    if (this.heights.get(id) === height) return;
+    this.heights.set(id, height);
+    if (!this.following) cx.notify();
+  }
+
+  rowHeight(id, zoom) {
+    const h = this.heights.get(id);
+    return h == null ? UNMEASURED_H : h / zoom;
+  }
+
   // Scrolls a row near the top: a viewport-tall marker placed there is revealed exactly.
   scrollToRow(id) {
     const zoom = settings().zoom || 1;
-    let top = 10 + this.spacer;
+    let top = 10 + this.spacer + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
       if (b.id === id) break;
-      top += (this.heights.get(b.id) ?? 0) / zoom;
+      top += this.rowHeight(b.id, zoom);
     }
     this.following = false;
     this.stick = false;
@@ -1561,15 +1628,24 @@ export default class HerdrChat extends View {
       this.scroll.scroll_to_item(1);
       this.stick = false;
     }
+    const zoom = settings().zoom || 1;
+    const { live, measure, fix } = this.liveRows(shown, zoom);
     const transcript = v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pt(10)
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .on_size_change((size) => { this.viewH = size.height; })
       .child(v_flex().id("transcript-content").relative().w_full().items_center()
         .on_size_change((size, cx) => this.grew(size.height, cx))
         .when(this.spacer > 0, (el) => el.child(div().flex_none().h(this.spacer)))
-        .children(shown.map((i) => v_flex().id(`row-${i.id}`).w_full().items_center()
-          .on_size_change((size) => this.heights.set(i.id, size.height))
-          .child(this.renderItem(i, t, children).max_w(880))))
+        .when((this.slack ?? 0) > 0, (el) => el.child(div().id("slack").flex_none().h(this.slack)))
+        .children(shown.map((i) => !live.has(i.id)
+          ? div().id(`row-${i.id}`).w_full().flex_none().h(this.rowHeight(i.id, zoom))
+          : v_flex().id(`row-${i.id}`).w_full().items_center()
+            .on_size_change((size, cx) => this.measured(i.id, size.height, cx))
+            .child(this.renderItem(i, t, children).max_w(880))))
+        .when(measure.length > 0, (el) => el.child(v_flex().id("measure").absolute().top(0).left(0).right(0).invisible()
+          .children(measure.map((i) => v_flex().id(`measure-${i.id}`).w_full().items_center()
+            .on_size_change((size, cx) => this.measured(i.id, size.height, cx))
+            .child(this.renderItem(i, t, children).max_w(880))))))
         .when(Boolean(this.since.card), (el) => el.child(v_flex().id("since-row").w_full().items_center().px(16).pt(4).pb(12)
           .child(sinceCard(this.since.card, this.items, this.state.busy, t, {
             onJump: (cx) => this.jumpBack(cx),
@@ -1584,7 +1660,8 @@ export default class HerdrChat extends View {
         .on_size_change((_s, cx) => { if (!mark.ready) { mark.ready = true; cx.notify(); } })))
       // Revealing this marker scrolls by exactly the height the content above changed by.
       .when(Boolean(restore), (el) => el.child(div().id(`restore-${restore.n}`).absolute().top(restore.at - 1).left(0).w(1).h(1)
-        .on_size_change((_s, cx) => this.mergeOlder(cx))));
+        .on_size_change((_s, cx) => this.mergeOlder(cx))))
+      .when(Boolean(fix), (el) => el.child(div().id(`anchor-${fix.n}`).absolute().top(fix.at - 1).left(0).w(1).h(1)));
     return h_flex().id("root").track_focus(this.handle).size_full().relative().bg(t.background).text_color(t.foreground)
       .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
       .on_size_change((size) => { this.width = size.width; })
