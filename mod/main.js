@@ -78,6 +78,8 @@ export default class HerdrChat extends View {
     // The input's own up/down bindings sit deeper than this view, so the list's keys are bound inside it too.
     cx.bind_keys([["tab", "herdr-chat-complete"], ["enter", "herdr-chat-complete"], ["up", "herdr-chat-up"], ["down", "herdr-chat-down"], ["ctrl-k", "herdr-chat-up"], ["ctrl-j", "herdr-chat-down"]]
       .flatMap(([keystroke, action]) => ["HerdrChatCommands", "HerdrChatCommands > Input"].map((context) => ({ keystroke, action, context }))));
+    // The find box's Input handles Escape itself, so closing the bar is bound beneath it.
+    cx.bind_keys(["HerdrChatFind", "HerdrChatFind > Input"].map((context) => ({ keystroke: "escape", action: "herdr-chat-find-close", context })));
     this.machine = p.machine || null;
     this.cwd = p.cwd ?? focused()?.cwd ?? null;
     this.items = [];
@@ -574,7 +576,7 @@ export default class HerdrChat extends View {
     else if (c === "compact" && this.active()) this.send({ type: "prompt", text: "/compact", images: [] });
     else if (c === "mcp" && this.active() && this.claudeOnly()) this.openMcp(null);
     else if (c === "reload" && (this.findPane(), this.pane && focused()?.pane === this.pane)) this.reload();
-    else if (c === "find" && (this.findPane(), this.pane && focused()?.pane === this.pane)) this.find.show(cx);
+    else if (c === "find" && this.mineFocused()) this.find.show(cx);
     else if (c === "signin" && shared("herdr-chat:signin")?.key === this.key) this.signIn(shared("herdr-chat:signin").server);
   }
 
@@ -583,6 +585,13 @@ export default class HerdrChat extends View {
     if (!(r?.at > (this.born ?? 0)) || this.reloading || (r.machine !== "all" && r.machine !== (this.machine ?? null))) return;
     if (this.pane) { this.reloading = true; return this.reload(false); }
     this.softReload();
+  // Whether a command for the focused pane is for this chat; one whose pane isn't known yet goes by its box having focus.
+  mineFocused() {
+    if (!this.pane && this.focusedInput) this.findPane(true);
+    else this.findPane();
+    return Boolean(this.pane) && focused()?.pane === this.pane;
+  }
+
   }
 
   // A chat that was never focused doesn't know its pane, so it can't be replaced; this redoes what init set up instead.

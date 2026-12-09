@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { h_flex, InputState, Input } from "gpui-base";
+import { h_flex, InputState, Input, TextView } from "gpui-base";
 import { split } from "./markdown.js";
 import { splitQuotes } from "./quote.js";
 
@@ -31,6 +31,9 @@ export class Find {
     }
     this.open = true;
     this.input.focus();
+    // Herdr hands the keyboard to the pane after running the command, which would take it back from the box.
+    cx.timer.after(50, () => this.open && this.input.focus());
+    cx.timer.after(200, () => this.open && this.input.focus());
     const n = this.input.value().length;
     if (n) this.input.set_selected_range({ start: 0, end: n });
     this.reveal(cx);
@@ -88,8 +91,22 @@ export class Find {
   ranges(key, t) {
     if (!this.open || !this.q) return [];
     const cur = this.current();
-    const tint = (a) => (/^#[0-9a-f]{6}$/i.test(t.accent ?? "") ? `${t.accent}${a}` : t.accent);
-    return this.list.filter((m) => m.key === key).map((m) => [m.start, m.start + this.q.length, tint(cur === m ? "aa" : "40")]);
+    return this.list.filter((m) => m.key === key).map((m) => [m.start, m.start + this.q.length, cur === m ? "#ff9f0aaa" : "#ffd60a66"]);
+  }
+
+  // A message you wrote is HTML, which can't be highlighted, so while it has matches it's drawn as escaped Markdown.
+  userBody(id, body, t) {
+    const hits = this.ranges(`${id}:user`, t);
+    if (!hits.length) return null;
+    let md = "";
+    const at = [];
+    for (let i = 0; i < body.length; i++) {
+      at[i] = md.length;
+      const c = body[i];
+      md += c === "\n" ? "  \n" : /[\\`*_{}\[\]()#+\-.!|<>~&]/.test(c) ? `\\${c}` : c;
+    }
+    at[body.length] = md.length;
+    return hits.reduce((el, [a, b, c]) => el.highlight_range(at[a], at[b], c), TextView.markdown(`ufind-${id}`, md).selectable(true).text_size(14));
   }
 
   key(e, cx) {
@@ -104,8 +121,9 @@ export class Find {
     const n = this.list.length;
     const btn = (id, label, tip, on) => div().id(id).px(6).py(1).rounded(5).text_size(12).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click((_e, cx) => on(cx)).child(label);
-    return h_flex().id("find-bar").absolute().top(8).right(16).w(320).h(34).px(8).gap(4).items_center().rounded(8)
+    return h_flex().id("find-bar").key_context("HerdrChatFind").absolute().top(8).right(16).w(320).h(34).px(8).gap(4).items_center().rounded(8)
       .bg(t.raised).border_1().border_color(t.border).on_key_down((e, cx) => this.key(e, cx))
+      .on_action("herdr-chat-find-close", (_e, cx) => this.hide(cx))
       .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(t.foreground))
       .child(div().flex_none().text_size(11.5).text_color(this.q && !n ? t.blocked : t.dim)
         .child(this.q ? (n ? `${this.at + 1} of ${n}` : "No matches") : ""))

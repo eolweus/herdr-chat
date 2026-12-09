@@ -134,7 +134,12 @@ export function markdown(id, text, t, codes, { size = 14, onRun, runs, links, on
       .map((el) => onSelect ? el.on_selection_change((sel, cx) => onSelect(`${id}:${i}`, sel, cx)) : el)
       .map((el) => (highlight?.(`${id}:${i}`) ?? []).reduce((e, [a, b, c]) => e.highlight_range(a, b, c), el));
     const state = p.open ? null : codes.peek(`${id}:${i}`);
-    if (!state) return TextView.markdown(`${id}:${i}`, "```" + p.lang + "\n" + p.code + "\n```").selectable(true).text_size(size).w_full();
+    const hits = highlight?.(`${id}:${i}`) ?? [];
+    if (!state || hits.length) {
+      const fence = "```" + p.lang + "\n";
+      return hits.reduce((e, [a, b, c]) => e.highlight_range(fence.length + a, fence.length + b, c),
+        TextView.markdown(`${id}:${i}${hits.length ? ":find" : ""}`, fence + p.code + "\n```").selectable(true).text_size(size).w_full());
+    }
     return codeBlock(state, p.code, t, { label: p.lang, maxLines: 400, onRun, runs, id: `${id}-${i}`, onCopy, copied });
   }));
 }

@@ -122,7 +122,7 @@ export function userRow(item, t, view) {
             : div().w(160).h(100).rounded(8).bg(t.surface);
         }))))
       .children(quotes.map((q) => quoteBlock(q, t)))
-      .when(Boolean(body), (el) => el.child(userText(`utext-${item.id}`, body))))
+      .when(Boolean(body), (el) => el.child(view.find.userBody(item.id, body, t) ?? userText(`utext-${item.id}`, body))))
     .child(c ? rewindConfirm(c, t, view) : messageActions(item, t, view));
 }
 
