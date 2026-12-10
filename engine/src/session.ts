@@ -478,7 +478,9 @@ export class Session {
         model: this.options.model,
         enableFileCheckpointing: true,
         hooks: { CwdChanged: [{ hooks: [async (input) => { if (input.hook_event_name === "CwdChanged") this.moved(input.new_cwd); return {}; }] }] },
-        canUseTool: (tool, input, opts) => this.ask(tool, input, opts.toolUseID, opts.suggestions, opts.signal),
+        // A person answers every ask; an unchecked action's allow covers that one call.
+        askWhenAutoModeCannotCheck: true,
+        canUseTool: (tool, input, opts) => this.ask(tool, input, opts.toolUseID, opts.autoModeUnchecked ? undefined : opts.suggestions, opts.signal),
         // Not in the SDK's types, but its local spawn calls it.
         onProcessSpawned: (pid: number) => { this.pid = pid; },
       } as Options,
