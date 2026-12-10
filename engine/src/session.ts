@@ -480,6 +480,7 @@ export class Session {
         hooks: { CwdChanged: [{ hooks: [async (input) => { if (input.hook_event_name === "CwdChanged") this.moved(input.new_cwd); return {}; }] }] },
         // A person answers every ask; an unchecked action's allow covers that one call.
         askWhenAutoModeCannotCheck: true,
+        includeHookEvents: true,
         canUseTool: (tool, input, opts) => this.ask(tool, input, opts.toolUseID, (opts as { autoModeUnchecked?: boolean }).autoModeUnchecked ? undefined : opts.suggestions, opts.signal),
         // Not in the SDK's types, but its local spawn calls it.
         onProcessSpawned: (pid: number) => { this.pid = pid; },

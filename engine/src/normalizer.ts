@@ -3,6 +3,11 @@ import { describe } from "./tools";
 
 type Msg = Record<string, any>;
 
+function hookDetail(msg: Msg) {
+  const line = String(msg.stderr || msg.output || "").trim().split("\n").pop()?.slice(0, 200);
+  return line ? `: ${line}` : "";
+}
+
 // Why Claude refused to start, in words that say what to do. The CLI's own message follows.
 const STARTUP: Record<string, string> = {
   resume_target_not_found: "Couldn't find this conversation to resume, so your next message starts a new one",
@@ -145,6 +150,9 @@ export class Normalizer {
         const id = msg.tool_use_id ? `informational:${msg.tool_use_id}` : `notice:${++this.n}`;
         return this.upsert({ id, kind: "notice", level: msg.level === "warning" ? "warning" : "info", text: msg.content });
       }
+      case "hook_response":
+        if (msg.hook_event !== "SessionStart" || msg.outcome === "success") return;
+        return this.notice("warning", `Your SessionStart hook "${msg.hook_name}" ${msg.outcome === "cancelled" ? "timed out" : "failed"}, so what it sets up may be missing${hookDetail(msg)}`);
       case "api_retry":
         return this.notice("warning", `API error, retrying (attempt ${msg.attempt ?? "?"})`);
     }
