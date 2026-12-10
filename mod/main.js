@@ -1441,6 +1441,8 @@ export default class HerdrChat extends View {
       ...["HerdrChatVim", "HerdrChatVimNormal"].map((c) => ({ keystroke: "escape", action: "herdr-chat-vim-escape", context: `${c} > Input` })),
       ...["backspace", "left", "right", "up", "down", "enter", "cmd-enter"].map((k) => ({ keystroke: k, action: `herdr-chat-vim-${k}`, context: "HerdrChatVimNormal > Input" })),
     ]);
+    // The input's own redo binding would win over the global zen key.
+    else if (e.keystroke === "cmd-shift-z") run("pane-work.zen");
   }
 
   sinceOn() {
