@@ -139,6 +139,12 @@ export class Normalizer {
         return this.notice("info", "Compacted the conversation");
       case "background_tasks_changed":
         return this.setState({ tasks: (msg.tasks ?? []).map((t: Msg) => ({ id: t.task_id, type: t.task_type, description: t.description ?? "" })) });
+      case "informational": {
+        // "info" lines are transcript-only in Claude Code too.
+        if (msg.level === "info" || !msg.content) return;
+        const id = msg.tool_use_id ? `informational:${msg.tool_use_id}` : `notice:${++this.n}`;
+        return this.upsert({ id, kind: "notice", level: msg.level === "warning" ? "warning" : "info", text: msg.content });
+      }
       case "api_retry":
         return this.notice("warning", `API error, retrying (attempt ${msg.attempt ?? "?"})`);
     }
