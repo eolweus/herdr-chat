@@ -3,6 +3,25 @@ import { describe } from "./tools";
 
 type Msg = Record<string, any>;
 
+// Why Claude refused to start, in words that say what to do. The CLI's own message follows.
+const STARTUP: Record<string, string> = {
+  resume_target_not_found: "Couldn't find this conversation to resume, so your next message starts a new one",
+  session_held_by_background: "This conversation is running as a background session, so it can't continue here",
+  cwd_unavailable: "Claude couldn't start because this chat's folder was deleted, moved or can't be read",
+  consumer_terms_review_in_terminal: "Claude won't start until you review the updated Consumer Terms: run claude in a terminal once",
+  consumer_terms_accept_on_web: "Claude won't start until you accept the updated Consumer Terms on claude.ai",
+  cli_version_too_old: "This Claude Code is too old to start: update it",
+  config_file_invalid: "A Claude Code config file isn't valid JSON, and Claude won't start until it's fixed",
+  worktree_unverified: "Claude couldn't check this chat's worktree just now; try again",
+};
+
+function startupError(msg: Msg) {
+  const detail = (msg.errors ?? []).join(" ").trim();
+  const why = STARTUP[msg.startup_failure_reason];
+  if (!why) return detail || msg.startup_failure_reason.replace(/_/g, " ");
+  return detail ? `${why}. ${detail}` : why;
+}
+
 const RESULT_LIMIT = 4000;
 const PROGRESS_DRIFT_MS = 3000;
 const HIDDEN_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
@@ -294,7 +313,7 @@ export class Normalizer {
         this.touch(item);
       }
     }
-    const error = msg.subtype === "success" ? (msg.is_error ? textOf(msg.result) || "Error" : undefined) : msg.subtype.replace(/_/g, " ");
+    const error = msg.startup_failure_reason ? startupError(msg) : msg.subtype === "success" ? (msg.is_error ? textOf(msg.result) || "Error" : undefined) : msg.subtype.replace(/_/g, " ");
     this.upsert({ id: `end:${msg.uuid ?? ++this.n}`, kind: "turn_end", ms: msg.duration_ms ?? 0, error });
   }
 }

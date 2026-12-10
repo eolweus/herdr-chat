@@ -466,7 +466,7 @@ export class Session {
       prompt: this.box.iter,
       options: {
         cwd: this.launch,
-        env: { ...process.env, HERDR_CHAT_KEY: this.key },
+        env: { ...process.env, HERDR_CHAT_KEY: this.key, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
         resume: this.state.session ?? undefined,
         pathToClaudeCodeExecutable: CLAUDE,
         includePartialMessages: true,
@@ -488,10 +488,15 @@ export class Session {
     this.q = q;
     if (this.options.flags) q.applyFlagSettings(this.options.flags as any).catch(() => {});
     (async () => {
+      let refused = false;
       try {
-        for await (const msg of q) this.receive(msg);
+        for await (const msg of q) {
+          if (msg.type === "result" && (msg as any).startup_failure_reason) refused = true;
+          this.receive(msg);
+        }
       } catch (e) {
-        if (this.rested !== q) this.n.notice("error", String(e instanceof Error ? e.message : e));
+        // A refused start already said why; the exit that follows would only repeat it as an exit code.
+        if (this.rested !== q && !refused) this.n.notice("error", String(e instanceof Error ? e.message : e));
       } finally {
         if (this.q === q) { this.q = null; running.delete(this); }
         this.box.close();
@@ -553,6 +558,7 @@ export class Session {
     if (msg.type === "system" && msg.subtype === "background_tasks_changed") this.rest();
     if (this.state.session !== before) this.onSession(this);
     if (msg.type === "result") {
+      if (msg.startup_failure_reason === "resume_target_not_found") this.n.setState({ session: null });
       this.usage();
       if (this.q) refreshLimits(this.q);
       this.mcp();
