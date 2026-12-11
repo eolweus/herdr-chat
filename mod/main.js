@@ -759,10 +759,17 @@ export default class HerdrChat extends View {
     if (this.following && !r && this.olderAvailable && this.items.length) {
       // Nothing above is in view at the bottom, so the space kept for unloaded history can be resized there.
       const zoom = settings().zoom || 1, shown = this.lastShown ?? [];
-      let sum = 0;
-      for (const blk of shown) sum += (this.heights.get(blk.id) ?? 0) / zoom;
-      const want = Math.round(this.left * Math.max(20, sum / Math.max(1, this.items.length)) * 1.1);
-      if (sum && Math.abs(want - this.spacer) > Math.max(viewH, this.spacer * 0.2)) { this.spacer = want; this.stick = true; cx.notify(); }
+      // Averaged over measured rows only, so the estimate holds still as more rows get measured.
+      let sum = 0, n = 0;
+      for (const blk of shown) {
+        const h = this.heights.get(blk.id);
+        if (h == null) continue;
+        sum += h / zoom;
+        n += this.blockItems(blk).length;
+      }
+      const want = Math.round(this.left * Math.max(20, sum / Math.max(1, n)) * 1.1);
+      // Resizing mid-scroll would snap the view to the bottom during the overscroll bounce.
+      if (sum && Date.now() - (this.wheeledAt ?? 0) > 1000 && Math.abs(want - this.spacer) > Math.max(viewH, this.spacer * 0.2)) { this.spacer = want; this.stick = true; cx.notify(); }
     }
     if (this.olderAvailable && !this.loadingOlder && asked && this.items.length && y < this.spacer + viewH * 3) {
       this.loadingOlder = true;
@@ -1511,10 +1518,10 @@ export default class HerdrChat extends View {
       this.fromBottom = 0;
     }
     this.fromBottom = Math.min(max, Math.max(0, this.fromBottom + e.delta.y));
-    // The estimate drifts, so the real distance has to agree, and the stick lands the bottom in the same frame the slack goes.
+    // The estimate drifts, so the real distance has to agree. No stick here: snapping would cut the overscroll bounce short.
     const z = settings().zoom || 1;
     const gap = (this.scroll.content_size().height - this.scroll.offset().y - this.scroll.viewport_size().height) * z + e.delta.y;
-    if (this.fromBottom < 4 && gap < 4 && !this.newerLeft) { this.following = true; this.stick = true; }
+    if (this.fromBottom < 4 && gap < 4 && !this.newerLeft) this.following = true;
     cx.notify();
   }
 
@@ -1534,7 +1541,6 @@ export default class HerdrChat extends View {
     const y = this.scroll.offset().y, viewH = this.scroll.viewport_size().height;
     const view = viewH || 1000;
     const pad = Math.max(view, 400) * 1.5;
-    if (this.following) this.slack = 0;
     const slack = this.slack ?? 0;
     let lastUser, total = 10 + this.spacer + slack;
     for (const b of shown) {
@@ -1701,6 +1707,8 @@ export default class HerdrChat extends View {
     const mark = restore ? null : this.findMark;
     if (mark?.ready && !mark.done) { mark.done = true; this.scroll.scroll_to_item(2); }
     if (this.stick && shown.length && !restore) {
+      // Cleared only as the view lands on the bottom, so nothing on screen moves with it.
+      this.slack = 0;
       this.scroll.scroll_to_item(1);
       this.stick = false;
     }
