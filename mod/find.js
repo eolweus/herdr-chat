@@ -26,7 +26,7 @@ export class Find {
   show(cx) {
     if (!this.input) {
       this.input = InputState.new({ placeholder: "Find in chat" });
-      this.input.on("change", (_e, cx) => { this.q = this.input.value(); this.at = 0; this.whole = null; this.reveal(cx); });
+      this.input.on("change", (_e, cx) => { this.q = this.input.value(); this.at = 0; this.whole = null; this.askFull(cx); this.reveal(cx); });
       this.input.on("submit", (e, cx) => this.step(e.shift ? -1 : 1, cx));
     }
     // The box's Input takes Escape itself, so closing is bound beneath it; bound on every open, as a keys.json reload drops bindings.
@@ -38,12 +38,29 @@ export class Find {
     cx.timer.after(200, () => this.open && this.input.focus());
     const n = this.input.value().length;
     if (n) this.input.set_selected_range({ start: 0, end: n });
+    this.askFull(cx);
     this.reveal(cx);
+  }
+
+  // The engine searches the whole chat in the background, so the bar can say how much more there is than what's loaded.
+  askFull(cx) {
+    const q = this.q;
+    if (!q) return void (this.full = null);
+    if (this.full?.q === q) return;
+    this.full = { q, hits: null };
+    cx.timer.after(250, () => { if (this.open && this.q === q && this.full?.q === q && !this.full.asked) { this.full.asked = true; this.view.send({ type: "search", q }); } });
+  }
+
+  // Matches in messages that aren't loaded yet.
+  extra() {
+    const hits = this.full?.q === this.q ? this.full.hits : null;
+    return (hits ?? []).reduce((sum, h) => sum + (this.loaded(h.id) ? 0 : h.n), 0);
   }
 
   hide(cx) {
     this.open = false;
     this.whole = null;
+    this.full = null;
     this.view.target = null;
     this.view.input.focus();
     cx.notify();
@@ -83,11 +100,13 @@ export class Find {
   searchAll(cx) {
     if (!this.q) return;
     this.whole = { q: this.q, hits: null, i: 0, k: 0, pending: null };
+    if (this.full?.q === this.q && this.full.hits) return this.gotAll({ q: this.q, hits: this.full.hits }, cx);
     this.view.send({ type: "search", q: this.q });
     cx.notify();
   }
 
   gotAll(m, cx) {
+    if (this.full?.q === m.q && !this.full.hits) { this.full.hits = m.hits ?? []; cx.notify(); }
     const w = this.whole;
     if (!w || m.q !== w.q) return;
     w.hits = m.hits ?? [];
@@ -200,7 +219,7 @@ export class Find {
     const n = this.whole?.hits ? this.whole.hits.length : this.list.length;
     const btn = (id, label, tip, on) => div().id(id).px(6).py(1).rounded(5).text_size(12).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click((_e, cx) => on(cx)).child(label);
-    const more = this.q && !this.whole && (this.view.olderAvailable || this.view.newerLeft);
+    const extra = this.q && !this.whole ? this.extra() : 0;
     return v_flex().id("find-wrap").key_context("HerdrChatFind").absolute().top(8).right(16).w(320).gap(4).items_end()
       .on_key_down((e, cx) => this.key(e, cx))
       .on_action("herdr-chat-find-close", (_e, cx) => this.hide(cx))
@@ -210,9 +229,10 @@ export class Find {
         .child(btn("find-prev", "↑", "Previous · Shift-Enter", (cx) => this.step(-1, cx)))
         .child(btn("find-next", "↓", "Next · Enter", (cx) => this.step(1, cx)))
         .child(btn("find-close", "✕", "Close · Escape", (cx) => this.hide(cx))))
-      .when(Boolean(more), (el) => el.child(div().id("find-all").px(10).py(4).rounded(6).bg(t.raised).border_1().border_color(t.border)
+      .when(extra > 0, (el) => el.child(div().id("find-all").px(10).py(4).rounded(6).bg(t.raised).border_1().border_color(t.border)
         .text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
-        .tooltip("Only the loaded part of the chat was searched").on_click((_e, cx) => this.searchAll(cx)).child("Search whole chat")));
+        .tooltip("Step through every match in the chat, loading older messages as needed").on_click((_e, cx) => this.searchAll(cx))
+        .child(`Include ${extra} ${extra === 1 ? "result" : "results"} from full history`)));
   }
 }
 
