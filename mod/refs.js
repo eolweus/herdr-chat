@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, TextView } from "gpui-base";
+import { h_flex, v_flex, TextView } from "gpui-base";
 import { focused, panes, run, shared, spaces } from "herdr";
 import { openFile } from "./filelinks.js";
 
@@ -103,31 +103,44 @@ function goTo(r, cx) {
   return Boolean(pane);
 }
 
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// Markdown, every character escaped, in chunks: Herdr's text view blanks a long text on each redraw.
+const esc = (s) => s.replace(/[\\`*_{}\[\]()#+\-.!|<>~&]/g, "\\$&")
+  .replace(/\t/g, "    ").replace(/ {2,}/g, (m) => " " + "\u00a0".repeat(m.length - 1)).replace(/^ /gm, "\u00a0");
+const CHUNK = 1000;
 
-// A sent message as selectable rich text, where each reference is a link by its name.
-const userHtml = new Map();
+const userMd = new Map();
 
-function buildUserHtml(text) {
+function buildUserMd(text) {
   const found = findRefs(text);
-  let html = "", at = 0;
+  let md = "", at = 0;
   found.forEach((r, i) => {
-    html += esc(text.slice(at, r.at)) + `<a href="herdr-ref://${i}"><u>${esc(r.name)}</u></a>`;
+    md += esc(text.slice(at, r.at)) + `[${esc(r.name)}](herdr-ref://${i})`;
     at = r.at + r.full.length;
   });
-  html += esc(text.slice(at));
-  // HTML would fold runs of spaces and leading indentation.
-  html = html.replace(/\t/g, "    ").replace(/ {2,}/g, (s) => " " + "&nbsp;".repeat(s.length - 1)).replace(/^ /gm, "&nbsp;");
-  return { found, html: `<p>${html.replace(/\n/g, "<br>")}</p>` };
+  md += esc(text.slice(at));
+  const chunks = [];
+  for (const para of md.split(/\n{2,}/)) {
+    const last = chunks.at(-1);
+    if (last && last.md.length + para.length < CHUNK) { last.md += `\n\n${para.replace(/\n/g, "  \n")}`; continue; }
+    let gap = chunks.length > 0;
+    for (const line of para.split("\n")) {
+      const cur = chunks.at(-1);
+      if (!gap && cur && cur.md.length + line.length < CHUNK) cur.md += `  \n${line}`;
+      else chunks.push({ md: line, gap });
+      gap = false;
+    }
+  }
+  return { found, chunks };
 }
 
 export function userText(id, text) {
-  let hit = userHtml.get(id);
+  let hit = userMd.get(id);
   if (hit?.text !== text) {
-    hit = { text, ...buildUserHtml(text) };
-    userHtml.set(id, hit);
+    hit = { text, ...buildUserMd(text) };
+    userMd.set(id, hit);
   }
-  const { found, html } = hit;
-  return TextView.html(id, html).selectable(true).text_size(14)
-    .on_link_click((url, cx) => { const r = found[Number(url.replace(/^herdr-ref:\/*/, ""))]; if (r) goTo(r, cx); else cx.open_url(url); });
+  const { found, chunks } = hit;
+  const onLink = (url, cx) => { const r = found[Number(url.replace(/^herdr-ref:\/*/, ""))]; if (r) goTo(r, cx); else cx.open_url(url); };
+  return v_flex().children(chunks.map((c, k) => div().when(c.gap, (el) => el.mt(10))
+    .child(TextView.markdown(`${id}:${k}`, c.md).selectable(true).text_size(14).on_link_click(onLink))));
 }
