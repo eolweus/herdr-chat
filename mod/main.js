@@ -889,7 +889,9 @@ export default class HerdrChat extends View {
     const list = this.claudeOnly() ? all : all.filter((c) => !ours.includes(c.name) || (this.state.commands ?? []).some((x) => x.name === c.name));
     const starts = list.filter((c) => c.name.toLowerCase().startsWith(q));
     const contains = list.filter((c) => !c.name.toLowerCase().startsWith(q) && (c.name + " " + c.description).toLowerCase().includes(q));
-    return [...starts, ...contains].slice(0, 8);
+    // MCP servers' prompts all start "mcp__" and would bury /mcp and the rest unless asked for.
+    const rank = (c) => (c.name.toLowerCase() === q ? 0 : c.name.startsWith("mcp__") && !q.includes("__") ? 2 : 1);
+    return [...starts, ...contains].sort((a, b) => rank(a) - rank(b)).slice(0, 8);
   }
 
   setDraft(text) {
