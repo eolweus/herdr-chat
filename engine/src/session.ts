@@ -295,11 +295,6 @@ export class Session {
     return { type: "search", q, hits };
   }
 
-  async image(id: string, i: number) {
-    let img = (this.n.get(id) as { images?: Image[] } | undefined)?.images?.[i];
-    if (img && !img.data && this.state.session) img = (await savedImages(this.state.session, id).catch(() => null))?.[i] ?? img;
-    return { type: "image", item: id, i, mime: img?.type ?? null, data: img?.data || null };
-  }
   // A find jump: a page that ends a little after the message, with counts of what's unloaded on each side.
   around(id: string) {
     const at = this.n.items.findIndex((i) => i.id === id), len = this.n.items.length;
@@ -330,6 +325,11 @@ export class Session {
     return { type: "older", before, ...(end < 0 ? { items: [], older: false } : this.page(end)) };
   }
 
+  async image(id: string, i: number) {
+    let img = (this.n.get(id) as { images?: Image[] } | undefined)?.images?.[i];
+    if (img && !img.data && this.state.session) img = (await savedImages(this.state.session, id).catch(() => null))?.[i] ?? img;
+    return { type: "image", item: id, i, mime: img?.type ?? null, data: img?.data || null };
+  }
 
   // Image data is the bulk of a long chat; the transcript keeps it, so only the newest stay in memory.
   private dropImages(ids: Iterable<string>) {
