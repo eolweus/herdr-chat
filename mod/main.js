@@ -9,6 +9,7 @@ import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js
 import { tokenizeRefs, unflattenRefs } from "./refs.js";
 import { loadBox, saveBox } from "./boxdraft.js";
 import { stripTabDocs, tabDocs } from "./tabdocs.js";
+import { chatMenu, openChatMenu } from "./chatmenu.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -1751,6 +1752,7 @@ export default class HerdrChat extends View {
         .when(this.conn !== "connected", (el) => el.child(this.banner(t)))
         .when(Boolean(this.handoff), (el) => el.child(handoffStrip(this, t)))
         .child(shown.length ? div().relative().flex_1().min_h(0).flex().flex_col()
+          .on_mouse_down("right", (e, cx) => openChatMenu(this, e, cx))
           .child(transcript)
           .when(this.find.open, (el) => el.child(this.find.render(t)))
           .when(!this.following, (el) => el.child(v_flex().absolute().bottom(10).w_full().px(16).items_center()
@@ -1759,7 +1761,8 @@ export default class HerdrChat extends View {
           : this.empty(t))
         .child(h_flex().w_full().justify_center().flex_none().child(composer(this, t))))
       .when(Boolean(this.side?.open), (el) => el.child(this.side.render(t)))
-      .when(Boolean(this.selection && this.side), (el) => el.child(this.selectionBar(t)));
+      .when(Boolean(this.selection && this.side), (el) => el.child(this.selectionBar(t)))
+      .when(Boolean(this.chatMenu), (el) => el.child(chatMenu(this, t)));
   }
 }
 
