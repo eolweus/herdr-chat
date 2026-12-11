@@ -1546,13 +1546,15 @@ export default class HerdrChat extends View {
   dragMove(e, cx) {
     if (e.pressed_button !== "left") {
       this.pressed = false;
-      if (this.dragging) this.dragEnd(cx);
+      if (this.dragging || this.selecting) this.dragEnd(cx);
       return;
     }
     if (this.pressed) return;
     this.pressed = true;
     const p = e.local_position, b = e.bounds;
-    if (!p || !b || p.x < b.width - 16 || p.x > b.width || p.y < 0 || p.y > b.height) return;
+    if (!p || !b || p.x < 0 || p.x > b.width || p.y < 0 || p.y > b.height) return;
+    // Herdr drops a held text selection too when the rows under it re-render differently.
+    if (p.x < b.width - 16) return void (this.selecting = true);
     this.dragging = true;
     this.following = false;
     this.stick = false;
@@ -1560,6 +1562,12 @@ export default class HerdrChat extends View {
 
   dragEnd(cx) {
     this.pressed = false;
+    if (this.selecting) {
+      this.selecting = false;
+      for (const [id, m] of this.heldHeights ?? []) this.store(id, m.h, m.kind);
+      this.heldHeights = null;
+      return void cx.notify();
+    }
     if (!this.dragging) return;
     this.dragging = false;
     // A drag counts as scrolling, so reaching the top of what's loaded fetches the next older page.
@@ -1612,7 +1620,7 @@ export default class HerdrChat extends View {
     });
     // Rows above the view that changed height would push what's on screen. The slack above them takes up the change,
     // and only what it can't take, or clearing it when the top comes near, scrolls.
-    const quiet = viewH && !this.dragging && !this.following && !this.stick && !this.restore && !this.staged && !(this.findMark && !this.findMark.done);
+    const quiet = viewH && !this.dragging && !this.selecting && !this.following && !this.stick && !this.restore && !this.staged && !(this.findMark && !this.findMark.done);
     const d = quiet && prevTop != null ? prevTop - prev.top : 0;
     const absorbed = Math.min(d, slack);
     let next = slack - absorbed, by = d - absorbed;
@@ -1636,7 +1644,7 @@ export default class HerdrChat extends View {
   }
 
   measured(id, height, cx, kind) {
-    if (this.dragging) {
+    if (this.dragging || this.selecting) {
       (this.heldHeights ??= new Map()).set(id, { h: height, kind });
       return void cx.notify();
     }
@@ -1793,9 +1801,14 @@ export default class HerdrChat extends View {
     const zoom = settings().zoom || 1;
     // Herdr drops a scrollbar thumb drag when the transcript renders differently, so mid-drag it renders as it did before.
     let { live, measure, fix } = this.liveRows(shown, zoom);
-    if (this.dragging && this.dragFrame) ({ live, measure } = this.dragFrame);
-    const jumpShown = this.dragging && this.dragFrame ? this.dragFrame.jumpShown : !this.following;
-    if (!this.dragging) this.dragFrame = { live, measure, jumpShown };
+    const held = this.dragging || this.selecting;
+    if (held && this.dragFrame) {
+      const fresh = this.selecting ? shown.slice(-3).map((i) => i.id) : [];
+      ({ live, measure } = this.dragFrame);
+      live = new Set([...live, ...fresh]);
+    }
+    const jumpShown = held && this.dragFrame ? this.dragFrame.jumpShown : !this.following;
+    if (!held) this.dragFrame = { live, measure, jumpShown };
     const transcript = v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pt(10)
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .on_window_mouse_move((e, cx) => this.dragMove(e, cx))
