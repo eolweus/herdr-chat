@@ -1612,10 +1612,13 @@ export default class HerdrChat extends View {
     const old = this.heights.get(id);
     if (old === height) return;
     // Some rows, such as a wide Markdown table, flip between two heights on every render; following them loops re-anchoring forever.
+    // Of the two heights it keeps the taller: the shorter can be a view drawn blank for a frame.
     const f = (this.flips ??= new Map()).get(id), now = Date.now();
     const back = f?.from === height && now - f.at < 1000;
-    if (back && f.n >= 2) { f.at = now; return; }
-    this.flips.set(id, { from: old, at: now, n: back ? f.n + 1 : 1 });
+    if (back && f.n >= 2) {
+      Object.assign(f, { at: now, from: Math.min(old, height) });
+      if (height <= old) return;
+    } else this.flips.set(id, { from: old, at: now, n: back ? f.n + 1 : 1 });
     this.store(id, height, kind);
     if (!this.following) cx.notify();
   }
