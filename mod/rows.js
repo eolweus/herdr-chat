@@ -166,7 +166,34 @@ function stopButton(item, t, view) {
     .child("Stop");
 }
 
+const TASK = {
+  running: ["running", "Running in background"],
+  completed: ["ok", "Finished in background"],
+  failed: ["error", "Failed in background"],
+  stopped: ["error", "Stopped"],
+};
+
+// A tool call its MCP server took into the background: its status line now, the files it returned when done.
+function taskRow(item, t, view) {
+  const [status, verb] = TASK[item.task.status] ?? TASK.running;
+  const files = item.task.files ?? [];
+  return row().py(3).gap(4)
+    .child(h_flex().gap(8).items_center().text_size(13).min_w(0)
+      .child(dot(status, t))
+      .child(div().flex_none().font_semibold().text_color(t.foreground).child(verb))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(item.meta)))
+    .when(Boolean(item.task.line), (el) => el.child(div().ml(22).text_size(12.5).truncate()
+      .text_color(item.task.status === "failed" ? t.blocked : t.dim).child(item.task.line)))
+    .when(files.length > 0, (el) => el.child(h_flex().ml(22).gap(6).flex_wrap().children(files.map((f, i) =>
+      h_flex().id(`res-${item.id}-${i}`).gap(6).px(8).py(3).rounded(6).items_center().cursor_pointer()
+        .border_1().border_color(t.border).bg(t.surface).hover((s) => s.bg(t.hover))
+        .tooltip(f.uri).on_click((_e, cx) => view.openResource(f, cx))
+        .child(svg("mods/herdr-chat/icons/file.svg").size(13).text_color(t.dim))
+        .child(div().text_size(12.5).child(f.title || f.name))))));
+}
+
 export function toolRow(item, t, view, children) {
+  if (item.task) return taskRow(item, t, view);
   const open = view.expanded.has(item.id);
   const showResult = Boolean(item.result) && (item.status === "error" || !QUIET_TOOLS.includes(item.name));
   const canOpen = Boolean(item.detail || showResult || item.images?.length || children.length);

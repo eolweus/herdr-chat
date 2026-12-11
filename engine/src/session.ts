@@ -510,6 +510,7 @@ export class Session {
         this.box.close();
         this.box = inbox();
         this.denyAll("Claude stopped");
+        this.n.endTasks();
         const lost = [...this.waiting.values()];
         this.waiting.clear();
         this.pid = null;

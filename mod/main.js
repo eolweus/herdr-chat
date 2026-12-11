@@ -323,6 +323,10 @@ export default class HerdrChat extends View {
       if (isHandoffPost(item)) {
         group = null;
         out.push({ kind: "handoff", id: `ho:${item.id}`, item });
+      } else if (item.kind === "tool" && item.task && !item.parent) {
+        // It outlives the turn, so it gets its own row instead of folding into the group.
+        group = null;
+        out.push(item);
       } else if (item.kind === "tool" || item.kind === "thinking") {
         if (!group) {
           group = { kind: "group", id: `g:${item.id}`, items: [] };
@@ -836,6 +840,15 @@ export default class HerdrChat extends View {
     if (target) openFile(cx, target.path, this.machine, { line: target.line, beside: this.pane });
     else if (this.machine && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(href)) cx.spawn((cx) => openRemoteUrl(href, this.machine, cx));
     else if (/^https?:\/\//.test(href)) cx.open_url(href);
+  }
+
+  // A file an MCP server returned: local paths open like any file link, web links in the browser, anything else is copied.
+  openResource(link, cx) {
+    const { uri } = link;
+    if (uri.startsWith("file://")) return this.openLink(decodeURIComponent(uri.slice(7)), cx);
+    if (/^https?:\/\//.test(uri)) return this.openLink(uri, cx);
+    this.copyText(`res:${uri}`, uri, cx);
+    notify({ title: "Copied the file's link", body: uri, level: "info" });
   }
 
   visible() {

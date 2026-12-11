@@ -226,7 +226,7 @@ export class Panel {
           run("layout.show", { id: "panel" });
         })))) : null;
     const count = (n) => div().text_size(12).text_color(t.dim).child(String(n));
-    const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => row(k.type.includes("agent") ? "bot" : "terminal", k.description || k.type))),
+    const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => row(k.type.includes("agent") ? "bot" : k.type === "mcp_task" ? "server" : "terminal", k.description || k.type))),
       { extra: count(a.tasks.length) }) : null;
 
     const mcp = a.mcp?.length ? section("signin", "Needs sign-in", () => body().children(a.mcp.map((m) => h_flex().gap(10).items_center().min_w(0).text_size(12.5)

@@ -1,4 +1,4 @@
-import type { Image, Item, ItemOf, State } from "./items";
+import type { BackgroundTask, Image, Item, ItemOf, State } from "./items";
 import { describe } from "./tools";
 
 type Msg = Record<string, any>;
@@ -163,6 +163,25 @@ export class Normalizer {
         return this.notice("warning", `Your SessionStart hook "${msg.hook_name}" ${msg.outcome === "cancelled" ? "timed out" : "failed"}, so what it sets up may be missing${hookDetail(msg)}`);
       case "api_retry":
         return this.notice("warning", `API error, retrying (attempt ${msg.attempt ?? "?"})`);
+      case "task_started":
+        if (msg.task_type !== "mcp_task" || !msg.tool_use_id) return;
+        this.taskTools.set(msg.task_id, msg.tool_use_id);
+        return this.task(msg.task_id, { status: "running" });
+      case "task_progress":
+        return msg.summary ? this.task(msg.task_id, { line: msg.summary }) : undefined;
+      case "task_updated": {
+        const s = msg.patch?.status;
+        const status = s === "completed" ? "completed" : s === "failed" ? "failed" : s === "killed" ? "stopped" : null;
+        return status ? this.task(msg.task_id, { status, ...(msg.patch.error ? { line: msg.patch.error } : {}) }) : undefined;
+      }
+      case "task_notification": {
+        if (msg.tool_use_id && !this.taskTools.has(msg.task_id)) this.taskTools.set(msg.task_id, msg.tool_use_id);
+        const t = this.taskOf(msg.task_id);
+        if (!t) return;
+        const files = (msg.resource_links ?? []).map((l: Msg) => ({ uri: l.uri, name: l.name, title: l.title, mimeType: l.mimeType }));
+        const line = msg.status === "completed" ? t.task.line || msg.summary : msg.summary || t.task.line;
+        return this.task(msg.task_id, { status: msg.status, line: line || null, ...(files.length ? { files } : {}) });
+      }
       case "elicitation_complete": {
         const e = this.items.find((i) => i.kind === "elicitation" && i.elicitationId === msg.elicitation_id && i.server === msg.mcp_server_name);
         if (e?.kind !== "elicitation" || e.state === "completed") return;
@@ -170,6 +189,25 @@ export class Normalizer {
         return this.touch(e);
       }
     }
+  }
+
+  private taskTools = new Map<string, string>();
+
+  // Their CLI is gone, so no word on them will come.
+  endTasks() {
+    for (const id of this.taskTools.keys()) if (this.taskOf(id)?.task.status === "running") this.task(id, { status: "stopped", line: "Stopped when Claude stopped" });
+  }
+
+  private taskOf(taskId: string) {
+    const t = this.byId.get(this.taskTools.get(taskId) ?? "");
+    return t?.kind === "tool" && t.task ? (t as ItemOf<"tool"> & { task: BackgroundTask }) : null;
+  }
+
+  private task(taskId: string, patch: Partial<BackgroundTask>) {
+    const t = this.byId.get(this.taskTools.get(taskId) ?? "");
+    if (t?.kind !== "tool") return;
+    t.task = { id: taskId, status: "running", line: null, files: [], ...t.task, ...patch };
+    this.touch(t);
   }
 
   private context(usage: Msg | undefined) {

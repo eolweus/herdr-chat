@@ -221,6 +221,40 @@ group("MCP elicitation", () => {
   });
 });
 
+group("background MCP tasks", () => {
+  const started = () => {
+    const n = new Normalizer(cwd);
+    n.feed({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "u1", name: "mcp__atlas__export_dataset", input: {} }] } });
+    n.feed({ type: "system", subtype: "task_started", task_id: "tk", tool_use_id: "u1", task_type: "mcp_task", description: "export" });
+    n.feed({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "u1", content: "Running in the background" }] } });
+    return n;
+  };
+
+  test("the tool row carries the server's status line, then the files it returned", () => {
+    const n = started();
+    expect(n.get("u1")).toMatchObject({ status: "ok", task: { id: "tk", status: "running", line: null } });
+    n.feed({ type: "system", subtype: "task_progress", task_id: "tk", description: "export", usage: {}, summary: "Exporting 40%" });
+    expect(n.get("u1")).toMatchObject({ task: { line: "Exporting 40%" } });
+    n.feed({ type: "system", subtype: "task_notification", task_id: "tk", tool_use_id: "u1", status: "completed", output_file: "", summary: "done", resource_links: [{ uri: "file:///tmp/out.csv", name: "out.csv", mimeType: "text/csv" }] });
+    expect(n.get("u1")).toMatchObject({ task: { status: "completed", line: "Exporting 40%", files: [{ uri: "file:///tmp/out.csv", name: "out.csv" }] } });
+  });
+
+  test("a failure shows its reason, and other task types leave rows alone", () => {
+    const n = started();
+    n.feed({ type: "system", subtype: "task_notification", task_id: "tk", tool_use_id: "u1", status: "failed", output_file: "", summary: "Quota exceeded" });
+    expect(n.get("u1")).toMatchObject({ task: { status: "failed", line: "Quota exceeded" } });
+    n.feed({ type: "assistant", message: { id: "m2", content: [{ type: "tool_use", id: "b2", name: "Bash", input: { command: "x" } }] } });
+    n.feed({ type: "system", subtype: "task_started", task_id: "sh", tool_use_id: "b2", task_type: "local_bash", description: "x" });
+    expect((n.get("b2") as any).task).toBeUndefined();
+  });
+
+  test("tasks still running when the CLI stops end as stopped", () => {
+    const n = started();
+    n.endTasks();
+    expect(n.get("u1")).toMatchObject({ task: { status: "stopped" } });
+  });
+});
+
 test("a skill body Claude Code injects is not shown as a user message", () => {
   const n = new Normalizer(cwd);
   const body = { type: "user", message: { role: "user", content: [{ type: "text", text: "# Update Config Skill\n\n## User Request\n\nAdd a rule" }] } };

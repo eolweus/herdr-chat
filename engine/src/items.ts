@@ -27,6 +27,7 @@ export type Item =
       parent?: string;
       children?: number;
       progress?: Progress;
+      task?: BackgroundTask;
     }
   | {
       id: string;
@@ -65,6 +66,10 @@ export type Item =
 
 /** From the CLI's tool_progress heartbeats. since is the engine's clock; panes get elapsed ms instead, as their clock can differ. */
 export type Progress = { description: string | null; since: number; elapsed?: number };
+
+/** A tool call its MCP server runs in the background (task_type mcp_task); line is the server's own status. */
+export type BackgroundTask = { id: string; status: "running" | "completed" | "failed" | "stopped"; line: string | null; files: ResourceLink[] };
+export type ResourceLink = { uri: string; name: string; title?: string; mimeType?: string };
 
 /** One input of an MCP elicitation form, flattened from its JSON Schema. */
 export type Field = {
