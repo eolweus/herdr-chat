@@ -1511,7 +1511,10 @@ export default class HerdrChat extends View {
       this.fromBottom = 0;
     }
     this.fromBottom = Math.min(max, Math.max(0, this.fromBottom + e.delta.y));
-    if (this.fromBottom < 4 && !this.newerLeft) this.following = true;
+    // The estimate drifts, so the real distance has to agree, and the stick lands the bottom in the same frame the slack goes.
+    const z = settings().zoom || 1;
+    const gap = (this.scroll.content_size().height - this.scroll.offset().y - this.scroll.viewport_size().height) * z + e.delta.y;
+    if (this.fromBottom < 4 && gap < 4 && !this.newerLeft) { this.following = true; this.stick = true; }
     cx.notify();
   }
 
