@@ -1540,7 +1540,8 @@ export default class HerdrChat extends View {
     }
     // Before the first layout, or while following, the view is at the bottom whatever the last offset said.
     const at = viewH && !this.following ? y : Math.max(0, total - view);
-    const keep = new Set([lastUser, this.target, this.find.current()?.id]);
+    // The row at the top of the view stays live, so it never swaps to a blank of a stale height under the person.
+    const keep = new Set([lastUser, this.target, this.find.current()?.id, this.anchor?.id]);
     const live = new Set(), measure = [];
     const prev = this.anchor;
     let top = 10 + this.spacer + slack, anchor = null, prevTop = null;
@@ -1576,7 +1577,13 @@ export default class HerdrChat extends View {
   }
 
   measured(id, height, cx) {
-    if (this.heights.get(id) === height) return;
+    const old = this.heights.get(id);
+    if (old === height) return;
+    // Some rows, such as a wide Markdown table, flip between two heights on every render; following them loops re-anchoring forever.
+    const f = (this.flips ??= new Map()).get(id), now = Date.now();
+    const back = f?.from === height && now - f.at < 1000;
+    if (back && f.n >= 2) { f.at = now; return; }
+    this.flips.set(id, { from: old, at: now, n: back ? f.n + 1 : 1 });
     this.heights.set(id, height);
     if (!this.following) cx.notify();
   }
