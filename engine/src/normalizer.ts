@@ -163,6 +163,12 @@ export class Normalizer {
         return this.notice("warning", `Your SessionStart hook "${msg.hook_name}" ${msg.outcome === "cancelled" ? "timed out" : "failed"}, so what it sets up may be missing${hookDetail(msg)}`);
       case "api_retry":
         return this.notice("warning", `API error, retrying (attempt ${msg.attempt ?? "?"})`);
+      case "elicitation_complete": {
+        const e = this.items.find((i) => i.kind === "elicitation" && i.elicitationId === msg.elicitation_id && i.server === msg.mcp_server_name);
+        if (e?.kind !== "elicitation" || e.state === "completed") return;
+        e.state = "completed";
+        return this.touch(e);
+      }
     }
   }
 

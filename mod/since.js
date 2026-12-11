@@ -31,8 +31,9 @@ export function facts(fresh, busy) {
 
 // Pending cards anywhere in the chat, since one asked before the user left still waits for them.
 export function waiting(items) {
-  const p = items.find((i) => (i.kind === "permission" || i.kind === "question") && i.state === "pending");
+  const p = items.find((i) => (i.kind === "permission" || i.kind === "question" || i.kind === "elicitation") && i.state === "pending");
   if (!p) return null;
+  if (p.kind === "elicitation") return `${p.label}: ${p.title ?? p.message}`;
   return p.kind === "question" ? `a question: ${p.questions?.[0]?.question ?? ""}` : `permission to ${p.verb.toLowerCase()} ${p.meta}`.trim();
 }
 

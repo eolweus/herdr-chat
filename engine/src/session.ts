@@ -1,11 +1,12 @@
-import { forkSession, getSessionInfo, getSessionMessages, query, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { forkSession, getSessionInfo, getSessionMessages, query, type ElicitationRequest, type ElicitationResult, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
-import type { Image, Item, McpServer, McpTool, Output, State } from "./items";
+import type { Image, Item, ItemOf, McpServer, McpTool, Output, State } from "./items";
 import { Normalizer, commandsOf } from "./normalizer";
 import { beforeCompacts, prLinks, savedImages } from "./history";
 import { describe } from "./tools";
+import { contentOf, fieldsOf } from "./elicit";
 import { refreshLimits } from "./limits";
 import { prsOf, reposOf } from "./changes";
 import { memoryOf, type Proc, type Server } from "./memory";
@@ -24,6 +25,9 @@ export type Answer = {
   decision?: "once" | "session" | "deny";
   message?: string;
   answers?: Record<string, string> | null;
+  /** For an elicitation: what the person did, and the form's values when they accepted. */
+  action?: "accept" | "decline" | "cancel";
+  content?: Record<string, unknown>;
 };
 
 type Pending = {
@@ -135,6 +139,7 @@ export class Session {
   protected q: Query | null = null;
   protected box = inbox<SDKUserMessage>();
   protected pending = new Map<string, Pending>();
+  private elicits = new Map<string, (r: ElicitationResult) => void>();
   // Handed to the CLI while a turn ran, and not yet picked up by one.
   private waiting = new Map<string, Waiting>();
   private holding: string[] = [];
@@ -483,6 +488,7 @@ export class Session {
         askWhenAutoModeCannotCheck: true,
         includeHookEvents: true,
         canUseTool: (tool, input, opts) => this.ask(tool, input, opts.toolUseID, (opts as { autoModeUnchecked?: boolean }).autoModeUnchecked ? undefined : opts.suggestions, opts.signal),
+        onElicitation: (req, opts) => this.elicit(req, opts.requestId, opts.signal),
         // Not in the SDK's types, but its local spawn calls it.
         onProcessSpawned: (pid: number) => { this.pid = pid; },
       } as Options,
@@ -743,9 +749,40 @@ export class Session {
     this.schedule();
   }
 
+  // An MCP server asking for input mid-call: a form, or a link to open in the browser.
+  protected elicit(req: ElicitationRequest, requestId: string, signal: AbortSignal): Promise<ElicitationResult> {
+    return new Promise((resolve) => {
+      const id = `elicit:${requestId}`;
+      const url = req.mode === "url";
+      this.elicits.set(id, resolve);
+      this.n.upsert({
+        id, kind: "elicitation", server: req.serverName, label: req.displayName || label(req.serverName), title: req.title ?? null, message: req.message,
+        mode: url ? "url" : "form", url: req.url, elicitationId: req.elicitationId, fields: url ? [] : fieldsOf(req.requestedSchema), state: "pending",
+      });
+      this.flush();
+      signal.addEventListener("abort", () => this.settle(id, "withdrawn", { action: "cancel" }), { once: true });
+    });
+  }
+
+  private settle(id: string, state: ItemOf<"elicitation">["state"], result: ElicitationResult) {
+    const item = this.n.get(id);
+    const resolve = this.elicits.get(id);
+    if (item?.kind !== "elicitation" || item.state !== "pending") return;
+    this.elicits.delete(id);
+    item.state = resolve ? state : "withdrawn";
+    resolve?.(result);
+    this.n.touch(item);
+    this.schedule();
+  }
+
   answer(a: Answer) {
     const p = this.pending.get(a.item);
     const item = this.n.get(a.item);
+    if (item?.kind === "elicitation") {
+      const action = a.action ?? "cancel";
+      if (action !== "accept") return this.settle(item.id, action === "decline" ? "declined" : "cancelled", { action });
+      return this.settle(item.id, item.mode === "url" ? "opened" : "accepted", item.mode === "url" ? { action } : { action, content: contentOf(item.fields, a.content ?? {}) });
+    }
     // Nothing waits on a question from an ended turn: skipping clears it, and answers go to Claude as a message.
     if (!p && (item?.kind === "question" || item?.kind === "permission") && item.state === "pending") {
       if (item.kind === "question" && a.answers) {
@@ -788,6 +825,7 @@ export class Session {
       p.resolve({ behavior: "deny", message, interrupt: true });
     }
     this.pending.clear();
+    for (const id of [...this.elicits.keys()]) this.settle(id, "cancelled", { action: "cancel" });
   }
 
   // Kills one running Bash command; the turn goes on with it failed.

@@ -14,7 +14,7 @@ import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRo
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
 import { FileView } from "./fileview.js";
-import { permissionCard, questionCard, questionMethods } from "./cards.js";
+import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
 import { handoffCard, handoffStrip, isHandoffPost } from "./handoff.js";
 import { moveChat } from "./move.js";
@@ -101,6 +101,7 @@ export default class HerdrChat extends View {
     this.remotePending = false;
     this.picks = new Map();
     this.qPage = new Map();
+    this.forms = new Map();
     this.otherInputs = new Map();
     this.images = new Map();
     this.asked = new Set();
@@ -317,7 +318,7 @@ export default class HerdrChat extends View {
     const out = [];
     let group = null;
     for (const item of shown) {
-      if ((item.kind === "permission" || item.kind === "question") && item.state === "withdrawn") continue;
+      if ((item.kind === "permission" || item.kind === "question" || item.kind === "elicitation") && item.state === "withdrawn") continue;
       if (item.kind === "permission" && item.state === "allowed" && !item.plan) continue;
       if (isHandoffPost(item)) {
         group = null;
@@ -715,10 +716,12 @@ export default class HerdrChat extends View {
       if (item.plan) this.codes.prepareText(item.id, item.plan, t);
     }
     if (item.kind === "question" && item.state === "pending" && !this.otherInputs.has(item.id)) this.prepareQuestion(item);
+    if (item.kind === "elicitation" && item.state === "pending" && !this.forms.has(item.id)) this.prepareElicit(item);
     if (item.kind === "tool" && this.expanded.has(item.id) && item.detail) this.codes.prepare(`detail:${item.id}`, this.detailLang(item.name), item.detail, t);
     if (item.images?.some((img) => img.data)) await this.saveImages(item);
-    if (live && !prev && (item.kind === "permission" || item.kind === "question") && item.state === "pending") this.alert(item);
-    if (item.kind === "permission" || item.kind === "question") this.publishPane();
+    const card = item.kind === "permission" || item.kind === "question" || item.kind === "elicitation";
+    if (live && !prev && card && item.state === "pending") this.alert(item);
+    if (card) this.publishPane();
     if (this.following) this.stick = true;
     if (live && item.kind === "tool" && item.status === "ok" && item.path) this.publish();
   }
@@ -845,12 +848,13 @@ export default class HerdrChat extends View {
 
   alert(item) {
     if (this.visible()) return;
+    if (item.kind === "elicitation") return notify({ title: `${item.label} needs your input`, body: item.title ?? item.message, level: "warning", action: this.focusAction() });
     const body = item.kind === "question" ? item.questions[0]?.question ?? "" : `${item.tool}${item.meta ? ` · ${item.meta}` : ""}`;
     notify({ title: item.kind === "question" ? `${this.agent()} has a question` : `${this.agent()} needs permission`, body, level: "warning", action: this.focusAction() });
   }
 
   pending() {
-    return this.items.find((i) => (i.kind === "permission" || i.kind === "question") && i.state === "pending") ?? null;
+    return this.items.find((i) => (i.kind === "permission" || i.kind === "question" || i.kind === "elicitation") && i.state === "pending") ?? null;
   }
 
   hasDraft() {
@@ -986,7 +990,8 @@ export default class HerdrChat extends View {
     if (encoding.length) return void cx.spawn(async (cx) => { await Promise.all(encoding.map((a) => a.ready)); this.submit(cx, priority); });
     const waiting = this.pending();
     if (waiting && text && !this.attachments.length) {
-      if (waiting.kind === "permission") this.answer({ item: waiting.id, decision: "deny", message: text }, cx);
+      if (waiting.kind === "elicitation") this.answer({ item: waiting.id, action: "cancel" }, cx);
+      else if (waiting.kind === "permission") this.answer({ item: waiting.id, decision: "deny", message: text }, cx);
       else this.answer({ item: waiting.id, answers: null, message: `The user replied instead of picking: ${text}` }, cx);
     }
     this.prompt(withQuotes(this.quotesOut(), text) + tabDocs(this), this.attachments.filter((a) => a.data).map(({ type, data }) => ({ type, data })), priority);
@@ -1689,6 +1694,7 @@ export default class HerdrChat extends View {
       case "tool": return toolRow(item, t, this, children.get(item.id) ?? []);
       case "permission": return permissionCard(item, t, this);
       case "question": return questionCard(item, t, this);
+      case "elicitation": return elicitationCard(item, t, this);
       case "notice": return noticeRow(item, t);
       case "turn_end": return endRow(item, t, this);
       case "group": return groupRow(item, t, this, children);
@@ -1855,4 +1861,4 @@ export default class HerdrChat extends View {
   }
 }
 
-Object.assign(HerdrChat.prototype, questionMethods);
+Object.assign(HerdrChat.prototype, questionMethods, elicitMethods);

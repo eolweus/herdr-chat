@@ -289,10 +289,10 @@ function recent(items: Item[], upTo: number) {
   }).slice(-60);
 }
 
-// Each live session's open permission prompt or question, for the Needs you inbox.
+// Each live session's open permission prompt, question or MCP request, for the Needs you inbox.
 function pending() {
   return [...sessions.values()].flatMap((s) => {
-    const at = s.n.items.findIndex((i) => (i.kind === "permission" || i.kind === "question") && i.state === "pending");
+    const at = s.n.items.findIndex((i) => (i.kind === "permission" || i.kind === "question" || i.kind === "elicitation") && i.state === "pending");
     if (at < 0) return [];
     return [{ key: s.key, cwd: s.cwd, title: s.state.title ?? s.handoff?.title ?? s.state.first ?? null, backend: s.state.backend, handoff: Boolean(s.handoff), item: s.n.items[at], recent: recent(s.n.items, at) }];
   });
@@ -363,7 +363,7 @@ async function api(req: Request, path: string): Promise<Response> {
   const s = sessions.get(key) ?? (panes[key] && !panes[key]!.closed ? open(key, panes[key]!.cwd) : undefined);
   if (!s) return json({ error: `no session ${key}` }, 404);
   if (path === "/api/answer") {
-    s.answer({ item: String(b.item), decision: b.decision, answers: b.answers, message: b.message });
+    s.answer({ item: String(b.item), decision: b.decision, answers: b.answers, message: b.message, action: b.action, content: b.content });
     return json({ ok: true });
   }
   if (path === "/api/prompt") {

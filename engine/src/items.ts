@@ -46,11 +46,39 @@ export type Item =
       state: "pending" | "answered" | "skipped" | "withdrawn";
       answers?: Record<string, string>;
     }
+  | {
+      id: string;
+      kind: "elicitation";
+      server: string;
+      label: string;
+      title: string | null;
+      message: string;
+      mode: "form" | "url";
+      url?: string;
+      elicitationId?: string;
+      fields: Field[];
+      /** opened: a link the person opened, until its server says it's done. */
+      state: "pending" | "accepted" | "opened" | "completed" | "declined" | "cancelled" | "withdrawn";
+    }
   | { id: string; kind: "notice"; level: "info" | "warning" | "error"; text: string }
   | { id: string; kind: "turn_end"; ms?: number; at?: number; error?: string };
 
 /** From the CLI's tool_progress heartbeats. since is the engine's clock; panes get elapsed ms instead, as their clock can differ. */
 export type Progress = { description: string | null; since: number; elapsed?: number };
+
+/** One input of an MCP elicitation form, flattened from its JSON Schema. */
+export type Field = {
+  key: string;
+  label: string;
+  description?: string;
+  type: "string" | "number" | "integer" | "boolean" | "choice" | "multi";
+  required: boolean;
+  options?: { value: string; label: string }[];
+  format?: string;
+  min?: number;
+  max?: number;
+  default?: unknown;
+};
 
 export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 

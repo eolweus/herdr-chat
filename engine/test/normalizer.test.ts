@@ -168,6 +168,59 @@ group("tool progress", () => {
   });
 });
 
+group("MCP elicitation", () => {
+  const session = () => new Session("k", "/p", null, () => {});
+  const schema = {
+    type: "object",
+    required: ["name"],
+    properties: {
+      name: { type: "string", title: "Name" },
+      count: { type: "integer", minimum: 1 },
+      size: { type: "string", oneOf: [{ const: "s", title: "Small" }, { const: "l", title: "Large" }] },
+      tags: { type: "array", items: { type: "string", enum: ["a", "b"] } },
+      ok: { type: "boolean", default: true },
+    },
+  };
+
+  test("a form request becomes a card whose answer goes back as typed content", async () => {
+    const s = session();
+    const r = (s as any).elicit({ serverName: "plugin:x:atlas", message: "Pick a size", mode: "form", requestedSchema: schema }, "r1", new AbortController().signal);
+    const card = s.n.get("elicit:r1") as any;
+    expect(card).toMatchObject({ kind: "elicitation", label: "atlas", mode: "form", state: "pending" });
+    expect(card.fields.map((f: any) => f.type)).toEqual(["string", "integer", "choice", "multi", "boolean"]);
+    expect(card.fields[2].options).toEqual([{ value: "s", label: "Small" }, { value: "l", label: "Large" }]);
+    s.answer({ item: "elicit:r1", action: "accept", content: { name: "x", count: "3", size: "l", tags: ["a"], ok: false } });
+    expect(await r).toEqual({ action: "accept", content: { name: "x", count: 3, size: "l", tags: ["a"], ok: false } });
+    expect(s.n.get("elicit:r1")).toMatchObject({ state: "accepted" });
+  });
+
+  test("a link request is accepted when opened, and done when its server says so", async () => {
+    const s = session();
+    const r = (s as any).elicit({ serverName: "svc", message: "Sign in", mode: "url", url: "https://x.test/auth", elicitationId: "e1" }, "r2", new AbortController().signal);
+    s.answer({ item: "elicit:r2", action: "accept" });
+    expect(await r).toEqual({ action: "accept" });
+    expect(s.n.get("elicit:r2")).toMatchObject({ state: "opened" });
+    s.n.feed({ type: "system", subtype: "elicitation_complete", mcp_server_name: "svc", elicitation_id: "e1" });
+    expect(s.n.get("elicit:r2")).toMatchObject({ state: "completed" });
+  });
+
+  test("decline, abort and interrupt each settle it once", async () => {
+    const s = session();
+    const a = (s as any).elicit({ serverName: "svc", message: "?" }, "r3", new AbortController().signal);
+    s.answer({ item: "elicit:r3", action: "decline" });
+    expect(await a).toEqual({ action: "decline" });
+    const ctl = new AbortController();
+    const b = (s as any).elicit({ serverName: "svc", message: "?" }, "r4", ctl.signal);
+    ctl.abort();
+    expect(await b).toEqual({ action: "cancel" });
+    expect(s.n.get("elicit:r4")).toMatchObject({ state: "withdrawn" });
+    const c = (s as any).elicit({ serverName: "svc", message: "?" }, "r5", new AbortController().signal);
+    await s.interrupt();
+    expect(await c).toEqual({ action: "cancel" });
+    expect(s.n.get("elicit:r5")).toMatchObject({ state: "cancelled" });
+  });
+});
+
 test("a skill body Claude Code injects is not shown as a user message", () => {
   const n = new Normalizer(cwd);
   const body = { type: "user", message: { role: "user", content: [{ type: "text", text: "# Update Config Skill\n\n## User Request\n\nAdd a rule" }] } };

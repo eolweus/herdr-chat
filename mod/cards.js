@@ -145,3 +145,109 @@ export const questionMethods = {
     this.answer({ item: item.id, answers }, cx);
   },
 };
+
+const ELICIT_DONE = { accepted: ["✓", "Sent"], opened: ["↗", "Opened the link, waiting for it to finish"], completed: ["✓", "Done"], declined: ["✕", "Declined"], cancelled: ["✕", "Dismissed"] };
+
+function fieldInput(item, f, form, t, view) {
+  const val = form.values[f.key];
+  const set = (v) => (_e, cx) => { form.values[f.key] = v; form.error = null; cx.notify(); };
+  const option = (id, on, mark, text, fn) => h_flex().id(id).gap(8).px(10).py(5).rounded(8).cursor_pointer().items_center()
+    .border_1().border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background).hover((s) => s.bg(t.hover))
+    .on_click(fn).child(div().text_size(12).text_color(on ? t.accent : t.dim).child(mark)).child(div().text_size(13).child(text));
+  if (f.type === "boolean") return h_flex().child(option(`el-${item.id}-${f.key}`, val === true, val === true ? "☑" : "☐", val === true ? "Yes" : "No", set(val !== true)));
+  if (f.type === "choice") return h_flex().gap(6).flex_wrap().children(f.options.map((o, i) =>
+    option(`el-${item.id}-${f.key}-${i}`, val === o.value, val === o.value ? "◉" : "○", o.label, set(o.value))));
+  if (f.type === "multi") {
+    const picked = new Set(val ?? []);
+    return h_flex().gap(6).flex_wrap().children(f.options.map((o, i) => option(`el-${item.id}-${f.key}-${i}`, picked.has(o.value), picked.has(o.value) ? "☑" : "☐", o.label,
+      set(picked.has(o.value) ? [...picked].filter((v) => v !== o.value) : [...picked, o.value]))));
+  }
+  return h_flex().h(32).px(10).items_center().rounded(8).border_1().border_color(t.border).bg(t.background)
+    .child(Input.new(form.inputs[f.key]).flex_1().text_size(13));
+}
+
+export function elicitationCard(item, t, view) {
+  const pending = item.state === "pending";
+  if (!pending) {
+    const [mark, text] = ELICIT_DONE[item.state] ?? ["·", item.state];
+    return h_flex().w_full().px(22).py(4).gap(8).items_center().text_size(12.5).text_color(t.dim).min_w(0)
+      .child(div().flex_none().text_color(mark === "✕" ? t.blocked : t.done).child(mark))
+      .child(div().flex_none().child(`${text} · ${item.label}`))
+      .child(div().flex_1().min_w(0).truncate().child(item.title ?? item.message));
+  }
+  const form = view.forms.get(item.id);
+  const decline = (_e, cx) => view.answer({ item: item.id, action: "decline" }, cx);
+  return v_flex().w_full().px(22).py(6).child(card(t, true)
+    .child(h_flex().gap(8).items_baseline().min_w(0)
+      .child(div().flex_none().text_size(13.5).font_semibold().child(item.title ?? `${item.label} needs ${item.mode === "url" ? "you to open a link" : "some input"}`))
+      .when(Boolean(item.title), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(item.label))))
+    .when(Boolean(item.message), (el) => el.child(div().text_size(13).child(item.message)))
+    .when(item.mode === "url", (el) => el
+      .child(div().px(10).py(6).rounded(8).bg(t.background).border_1().border_color(t.border).font_family(view.mono).text_size(12).text_color(t.muted).child(item.url ?? ""))
+      .child(h_flex().gap(8)
+        .child(button(`elopen-${item.id}`, "Open link", t, "primary", (_e, cx) => { if (item.url) cx.open_url(item.url); view.answer({ item: item.id, action: "accept" }, cx); }))
+        .child(button(`eldecline-${item.id}`, "Decline", t, "danger", decline))))
+    .when(item.mode === "form" && Boolean(form), (el) => el
+      .children(item.fields.map((f) => v_flex().gap(4)
+        .child(h_flex().gap(6).items_baseline()
+          .child(div().text_size(12.5).font_semibold().child(f.label))
+          .when(f.required, (el) => el.child(div().text_size(11.5).text_color(t.dim).child("required"))))
+        .when(Boolean(f.description), (el) => el.child(div().text_size(12).text_color(t.dim).child(f.description)))
+        .child(fieldInput(item, f, form, t, view))))
+      .when(Boolean(form.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(form.error)))
+      .child(h_flex().gap(8)
+        .child(button(`elsend-${item.id}`, "Submit", t, "primary", (_e, cx) => view.submitElicit(item, cx)))
+        .child(button(`eldecline-${item.id}`, "Decline", t, "danger", decline))))
+    .child(div().text_size(11.5).text_color(t.dim).child(`Or type below to dismiss it and tell ${view.agent()} something else`)));
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function problem(f, v) {
+  const empty = v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length);
+  if (empty) return f.required && f.type !== "boolean" ? `${f.label} is required` : null;
+  if (f.type === "number" || f.type === "integer") {
+    const n = Number(v);
+    if (!Number.isFinite(n) || (f.type === "integer" && !Number.isInteger(n))) return `${f.label} must be ${f.type === "integer" ? "a whole number" : "a number"}`;
+    if (f.min !== undefined && n < f.min) return `${f.label} must be at least ${f.min}`;
+    if (f.max !== undefined && n > f.max) return `${f.label} must be at most ${f.max}`;
+  }
+  if (f.type === "string") {
+    if (f.min !== undefined && v.length < f.min) return `${f.label} needs at least ${f.min} characters`;
+    if (f.max !== undefined && v.length > f.max) return `${f.label} takes at most ${f.max} characters`;
+    if (f.format === "email" && !EMAIL.test(v)) return `${f.label} must be an email address`;
+    if (f.format === "uri" && !/^[a-z][a-z0-9+.-]*:/i.test(v)) return `${f.label} must be a link`;
+  }
+  if (f.type === "multi") {
+    if (f.min !== undefined && v.length < f.min) return `Pick at least ${f.min} for ${f.label}`;
+    if (f.max !== undefined && v.length > f.max) return `Pick at most ${f.max} for ${f.label}`;
+  }
+  return null;
+}
+
+// Filling in elicitation forms; hosts provide answer(a, cx) and a forms map.
+export const elicitMethods = {
+  prepareElicit(item) {
+    const form = { inputs: {}, values: {}, error: null };
+    for (const f of item.fields) {
+      if (f.default !== undefined) form.values[f.key] = f.type === "choice" ? String(f.default) : f.default;
+      if (["string", "number", "integer"].includes(f.type)) {
+        const s = InputState.new({ placeholder: f.format === "email" ? "name@example.com" : f.format === "date" ? "YYYY-MM-DD" : "" });
+        if (f.default !== undefined) s.set_value(String(f.default));
+        s.on("submit", (_e, cx) => this.submitElicit(item, cx));
+        form.inputs[f.key] = s;
+      }
+    }
+    this.forms.set(item.id, form);
+  },
+
+  submitElicit(item, cx) {
+    const form = this.forms.get(item.id);
+    if (!form) return;
+    const values = { ...form.values };
+    for (const [key, s] of Object.entries(form.inputs)) values[key] = s.value().trim();
+    form.error = item.fields.map((f) => problem(f, values[f.key])).find(Boolean) ?? null;
+    if (form.error) return cx.notify();
+    this.answer({ item: item.id, action: "accept", content: values }, cx);
+  },
+};

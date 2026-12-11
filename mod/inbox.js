@@ -4,7 +4,7 @@ import { home, machines, panes, props, run, settings, shared, spaces, theme } fr
 import { CodeCache, markdown } from "./markdown.js";
 import { agentMessages } from "./rows.js";
 import { FileLinks } from "./filelinks.js";
-import { permissionCard, questionCard, questionMethods } from "./cards.js";
+import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { AGENTS, agentIcon } from "./composer.js";
 import { endpoint } from "./engine.js";
 
@@ -29,6 +29,7 @@ export class Inbox {
     this.picks = new Map();
     this.qPage = new Map();
     this.otherInputs = new Map();
+    this.forms = new Map();
     this.home = home();
     this.scroll = ScrollHandle.new();
     this.shown = null;
@@ -62,6 +63,7 @@ export class Inbox {
     for (const m of this.byMachine.values()) for (const { item } of m.list) {
       if (item.kind === "permission" && item.detail) this.codes.prepare(`detail:${item.id}`, lang(item.tool), item.detail, theme());
       if (item.kind === "question" && !this.otherInputs.has(item.id)) this.prepareQuestion(item);
+      if (item.kind === "elicitation" && !this.forms.has(item.id)) this.prepareElicit(item);
     }
     this.cx.notify();
   }
@@ -172,7 +174,7 @@ export class Inbox {
         .child(div().size(8).flex_none().rounded(4).bg(t.blocked));
     };
     const detail = item
-      ? (item.kind === "question" ? questionCard(item, t, this) : permissionCard(item, t, this))
+      ? (item.kind === "question" ? questionCard(item, t, this) : item.kind === "elicitation" ? elicitationCard(item, t, this) : permissionCard(item, t, this))
       : div().px(22).text_size(13).text_color(t.muted).child(cur.kind === "terminal" ? "It's waiting in its terminal. Open it to answer." : "Its engine can't show the card here yet. Open the chat to answer.");
     const recent = cur.chat?.recent ?? [];
     if (this.shown !== cur.id) { this.shown = cur.id; this.scroll.scroll_to_item(recent.length ? 2 : 0); }
@@ -193,4 +195,4 @@ export class Inbox {
   }
 }
 
-Object.assign(Inbox.prototype, questionMethods);
+Object.assign(Inbox.prototype, questionMethods, elicitMethods);

@@ -27,6 +27,7 @@ export function excerpt(items: Item[]): string {
     else if (i.kind === "tool" && !i.parent) lines.push(`TOOL ${i.name} ${i.meta}${i.status === "error" ? " (failed)" : ""}`);
     else if (i.kind === "permission" && i.state === "pending") lines.push(`WAITING FOR PERMISSION: ${i.tool} ${i.meta}`);
     else if (i.kind === "question" && i.state === "pending") lines.push(`WAITING FOR AN ANSWER: ${i.questions.map((q) => q.question).join(" / ")}`);
+    else if (i.kind === "elicitation" && i.state === "pending") lines.push(`WAITING FOR INPUT FOR ${i.label}: ${i.message}`);
     else if (i.kind === "notice" && i.level !== "info") lines.push(`${i.level.toUpperCase()}: ${i.text}`);
     else if (i.kind === "turn_end" && i.error) lines.push(`TURN FAILED: ${i.error}`);
   }
