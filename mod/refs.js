@@ -10,6 +10,12 @@ export function findRefs(text) {
   return [...(text ?? "").matchAll(REF)].map((m) => {
     const [, kind, name, where, cmd, space, place] = m;
     if (space !== undefined) {
+      const chats = [...m[0].matchAll(/^- chat "((?:[^"\\]|\\.)*)" \(([^)]*)\).*herdr-ref chat (\S+)$/gm)];
+      if (chats.length === 1) {
+        const [, chat, at, target] = chats[0];
+        const [machine, id] = target.split(":");
+        return { full: m[0], at: m.index, kind: "chat", name: chat || "untitled", where: at, machine: machine === "mac" ? null : machine, id };
+      }
       const [machine] = place.split(" · ");
       return { full: m[0], at: m.index, kind: "space", name: space || "untitled", where: place, machine: machine === "mac" ? null : machine };
     }
