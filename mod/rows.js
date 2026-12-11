@@ -46,8 +46,7 @@ function messageActions(item, t, view) {
     .when(view.hoverUser === item.id, (el) => el
       .when(saved, (el) => el.child(iconButton(`fork-${item.id}`, "split", "Fork from here: a new chat beside this one, from just before this message", t, (_e, cx) => view.fork(item, cx))))
       .when(saved && idle, (el) => el
-        .child(iconButton(`rewind-${item.id}`, "rotate-ccw", "Rewind: remove this message and everything after it", t, (_e, cx) => view.askRewind(item, false, cx)))
-        .child(iconButton(`edit-${item.id}`, "pencil", "Edit: rewind to before this message and put it back in the box", t, (_e, cx) => view.askRewind(item, true, cx))))
+        .child(iconButton(`rewind-${item.id}`, "rotate-ccw", "Rewind: remove this message and everything after it, and put it back in the box", t, (_e, cx) => view.askRewind(item, cx))))
       .when(Boolean(item.text), (el) => el.child(iconButton(`quoteu-${item.id}`, "text-quote", "Quote in your next message", t, (_e, cx) => view.addQuote(splitQuotes(item.text).body, cx))))
       .when(Boolean(item.text), (el) => el.child(iconButton(`copyu-${item.id}`, "copy", view.copied === item.id ? "Copied" : "Copy", t,
         (_e, cx) => view.copyText(item.id, item.text, cx), view.copied === item.id))));
@@ -59,7 +58,7 @@ function rewindConfirm(c, t, view) {
     .bg(primary ? t.foreground : t.raised).text_color(primary ? t.background : t.foreground).border_1().border_color(primary ? t.foreground : t.border)
     .hover((s) => s.opacity(0.85)).on_click(onClick).child(label);
   return v_flex().mt(6).gap(8).max_w(420).px(12).py(10).rounded(10).border_1().border_color(t.border).bg(t.surface).text_size(12.5)
-    .child(div().child(c.edit ? "Edit this message? This message and everything after it are removed, and it goes back in the box." : "Rewind to before this message? It and everything after it are removed."))
+    .child(div().child("Rewind to before this message? It and everything after it are removed, and it goes back in the box."))
     .child(files === undefined ? div().text_color(t.dim).child("Checking changed files…")
       : files === null ? div().text_color(t.dim).child("Files can't be put back for this message; they stay as they are.")
       : !files.length ? div().text_color(t.dim).child("No file edits to put back. Changes made by shell commands aren't tracked.")
@@ -69,7 +68,7 @@ function rewindConfirm(c, t, view) {
         .tooltip(files.join("\n")))
     .child(h_flex().gap(8).justify_end()
       .child(btn("rewind-cancel", "Cancel", false, (_e, cx) => { view.confirm = null; cx.notify(); }))
-      .child(btn("rewind-go", c.edit ? "Edit" : "Rewind", true, (_e, cx) => view.rewind(cx))));
+      .child(btn("rewind-go", "Rewind", true, (_e, cx) => view.rewind(cx))));
 }
 
 const AGENT_MSG = /<agent-message from="([^"]*)">\n?([\s\S]*?)(?:<\/agent-message>|$)/g;

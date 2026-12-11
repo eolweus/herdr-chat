@@ -1109,8 +1109,8 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  askRewind(item, edit, cx) {
-    this.confirm = { id: item.id, text: item.text, edit, files: undefined, restore: true };
+  askRewind(item, cx) {
+    this.confirm = { id: item.id, text: item.text, files: undefined, restore: true };
     this.send({ type: "rewind_check", id: item.id });
     cx.notify();
   }
@@ -1120,11 +1120,11 @@ export default class HerdrChat extends View {
     if (!c) return;
     this.confirm = null;
     this.send({ type: "rewind", id: c.id, files: Boolean(c.restore && c.files?.length) });
-    if (c.edit) {
-      const { quotes, body } = splitQuotes(c.text);
-      this.quotes = quotes.map((q) => ({ text: q.text, input: this.quoteInput(q.comment) }));
-      this.setDraft(body);
-    }
+    const { quotes, body } = splitQuotes(c.text ?? "");
+    this.quotes = [...quotes.map((q) => ({ text: q.text, input: this.quoteInput(q.comment) })), ...this.quotes];
+    const draft = this.input.value();
+    this.setDraft(draft && body ? `${body}\n\n${draft}` : body || draft);
+    tokenizeRefs(this.input);
     cx.notify();
   }
 
