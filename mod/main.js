@@ -448,7 +448,7 @@ export default class HerdrChat extends View {
         const { url, token } = await endpoint(this.machine);
         this.ws = await WebSocket.connect(url);
         await this.ws.write(JSON.stringify({ type: "hello", v: PROTOCOL, token }));
-        await this.ws.write(JSON.stringify({ type: "open", key: this.key, cwd: this.cwd, ...(this.backend ? { backend: this.backend } : {}), ...(this.reopenHandoff ? { reopen: true } : {}) }));
+        await this.ws.write(JSON.stringify({ type: "open", key: this.key, cwd: this.cwd, machine: this.machine ?? "mac", ...(this.backend ? { backend: this.backend } : {}), ...(this.reopenHandoff ? { reopen: true } : {}) }));
         this.reopenHandoff = false;
         if (this.viewing) this.send({ type: "view", on: true });
         this.conn = "connected";

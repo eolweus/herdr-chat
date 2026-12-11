@@ -20,6 +20,16 @@ const PORT = Number(process.env.HERDR_CHAT_PORT ?? 7777);
 const HOSTS = (process.env.HERDR_CHAT_HOSTS ?? "127.0.0.1").split(",").filter(Boolean);
 const TOKEN_FILE = `${HOME}/.config/herdr-chat/token`;
 const PANES_FILE = process.env.HERDR_CHAT_PANES ?? `${HOME}/.local/state/herdr-chat/panes.json`;
+const MACHINE_FILE = `${HOME}/.local/state/herdr-chat/machine`;
+if (!process.env.HERDR_MACHINE && existsSync(MACHINE_FILE)) process.env.HERDR_MACHINE = readFileSync(MACHINE_FILE, "utf8").trim() || undefined;
+
+// Only the app knows what it calls this machine, so panes tell the engine, and sessions and tools read it from there.
+function nameMachine(name: string) {
+  if (!/^[\w.-]{1,64}$/.test(name) || process.env.HERDR_MACHINE === name || replay >= 0) return;
+  process.env.HERDR_MACHINE = name;
+  mkdirSync(dirname(MACHINE_FILE), { recursive: true });
+  writeFileSync(MACHINE_FILE, name + "\n");
+}
 
 for (const level of ["log", "warn", "error"] as const) {
   const out = console[level].bind(console);
@@ -127,6 +137,7 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
   }
   if (!d.authed) return ws.close(4001, "unauthorized");
   if (m.type === "open") {
+    if (m.machine) nameMachine(String(m.machine));
     d.session?.detach(d.client);
     const was = panes[String(m.key)];
     if (m.reopen && was?.handoff && was.closed) {

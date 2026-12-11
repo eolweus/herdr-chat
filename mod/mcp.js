@@ -52,7 +52,7 @@ export class McpDialog {
       const { url, token } = await endpoint(this.p.machine, this.p.engine);
       this.ws = await WebSocket.connect(url);
       await this.ws.write(JSON.stringify({ type: "hello", v: PROTOCOL, token }));
-      await this.ws.write(JSON.stringify({ type: "open", key: this.p.key, cwd: this.p.cwd }));
+      await this.ws.write(JSON.stringify({ type: "open", key: this.p.key, cwd: this.p.cwd, machine: this.p.machine ?? "mac" }));
       this.send({ type: "mcp_list" });
       for (;;) {
         const raw = await this.ws.read();
