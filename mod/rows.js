@@ -2,7 +2,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
 import { markdown, codeBlock, diffBlock } from "./markdown.js";
 import { quoteBlock, splitQuotes } from "./quote.js";
-import { userText } from "./refs.js";
+import { refPills, userText } from "./refs.js";
 import { referencesRow } from "./docmark.js";
 
 const DIFF_TOOLS = ["Edit", "MultiEdit", "Write"];
@@ -122,7 +122,8 @@ export function userRow(item, t, view) {
             : div().w(160).h(100).rounded(8).bg(t.surface);
         }))))
       .children(quotes.map((q) => quoteBlock(q, t)))
-      .when(Boolean(body), (el) => el.child(view.find.userBody(item.id, body, t) ?? userText(`utext-${item.id}`, body))))
+      .when(Boolean(body), (el) => el.child(view.find.userBody(item.id, body, t) ?? userText(`utext-${item.id}`, body)))
+      .children(body ? [refPills(body, t, `ref-${item.id}`)].filter(Boolean) : []))
     .child(c ? rewindConfirm(c, t, view) : messageActions(item, t, view));
 }
 

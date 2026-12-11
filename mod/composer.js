@@ -2,7 +2,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea, Popover } from "gpui-base";
 import { shared } from "herdr";
 import { bodyOf, quoteChips } from "./quote.js";
-import { shortRefs } from "./refs.js";
+import { openRefToken, refToken, shortRefs } from "./refs.js";
 
 // Run output goes to Claude as a message, but it already shows under its block, so the chat hides it.
 export const RUN_TAG = "<!-- herdr-chat:run -->";
@@ -109,7 +109,8 @@ export function composer(view, t) {
         .child(div().id("attach").mb(4).w(30).h(30).rounded(15).flex().items_center().justify_center().cursor_pointer()
           .text_size(18).text_color(t.muted).hover((s) => s.bg(t.hover)).tooltip("Attach files")
           .on_click((_e, cx) => cx.spawn(async (cx) => view.attach(cx))).child("+"))
-        .child(div().flex_1().min_w(0).child(Textarea.new(view.input).w_full().px(10).py(7).text_size(14).bg(t.surface)))
+        .child(div().flex_1().min_w(0).child(Textarea.new(view.input).w_full().px(10).py(7).text_size(14).bg(t.surface)
+          .token((tok) => refToken(tok, t)).on_token_click((e) => openRefToken(e))))
         .child(div().id("send").mb(4).w(30).h(30).rounded(15).flex().items_center().justify_center().cursor_pointer()
           .bg(stop ? t.raised : t.solid).text_color(stop ? t.foreground : t.solid_foreground).text_size(13)
           .tooltip(stop ? "Stop (Ctrl-C)" : s.busy ? "Steer (Enter) · Queue for later (Cmd-Enter)" : "Send (Enter)")

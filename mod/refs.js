@@ -1,4 +1,5 @@
-import { TextView } from "gpui-base";
+import { div, svg } from "gpui-kit";
+import { h_flex, TextView } from "gpui-base";
 import { panes, run, shared, spaces } from "herdr";
 
 // What "Copy reference" in the sidebar menu (herdr-mods' space-sections) puts on the clipboard.
@@ -18,40 +19,11 @@ export function findRefs(text) {
   });
 }
 
-// The box shows a reference as ⟪name⟫; `refs` maps each token back to its full text.
-export function compact(value, refs) {
-  const found = findRefs(value);
-  if (!found.length) return null;
-  let out = value;
-  for (const r of found) {
-    let token = `${OPEN}${r.name}${CLOSE}`;
-    for (let n = 2; refs.has(token) && refs.get(token) !== r.full; n++) token = `${OPEN}${r.name} ${n}${CLOSE}`;
-    refs.set(token, r.full);
-    out = out.replace(r.full, token);
-  }
-  return out;
-}
-
-// An edit that cut into a token takes the whole token out.
-export function broken(prev, value, refs) {
-  if (value.length >= prev.length) return null;
-  for (const token of refs.keys()) {
-    const at = prev.indexOf(token);
-    if (at < 0 || value.includes(token)) continue;
-    let a = 0;
-    while (a < value.length && prev[a] === value[a]) a++;
-    if (a < at || a >= at + token.length) continue;
-    refs.delete(token);
-    const cut = prev.length - value.length;
-    return prev.slice(0, at) + prev.slice(Math.max(at + token.length, a + cut));
-  }
-  return null;
-}
-
-export function expand(text, refs) {
-  let out = text;
-  for (const [token, full] of refs) out = out.split(token).join(full);
-  return out;
+// A pasted reference becomes one token in the box: it shows as a pill, and the box's value keeps the full text.
+export function tokenizeRefs(input) {
+  const taken = input.tokens().map((x) => x.range);
+  const found = findRefs(input.value()).filter((r) => !taken.some((x) => r.at < x.end && x.start < r.at + r.full.length));
+  for (const r of found.reverse()) input.replace_range_with_token({ start: r.at, end: r.at + r.full.length }, { id: `ref-${r.at}-${r.name}`, text: r.full, label: r.name });
 }
 
 // Queued messages show references as ⟪name⟫.
@@ -59,6 +31,37 @@ export function shortRefs(text) {
   let out = text;
   for (const r of findRefs(text)) out = out.replace(r.full, `${OPEN}${r.name}${CLOSE}`);
   return out;
+}
+
+const KIND = { chat: ["bot", "Chat"], terminal: ["terminal", "Terminal"], space: ["folder", "Space"] };
+
+function pill(r, t) {
+  const [icon] = KIND[r.kind];
+  return h_flex().gap(5).items_center().px(8).h(20).rounded(10).border_1().border_color(t.border).bg(t.raised)
+    .text_size(12).text_color(t.foreground)
+    .child(svg(`mods/herdr-chat/icons/${icon}.svg`).size(11).text_color(t.muted))
+    .child(div().max_w(220).truncate().child(r.name));
+}
+
+// How the box draws a reference token.
+export function refToken(token, t) {
+  const r = findRefs(token.token.text)[0];
+  return r ? pill(r, t) : null;
+}
+
+export function openRefToken(event) {
+  const r = findRefs(event.token.text)[0];
+  if (r) goTo(r);
+}
+
+// The references a sent message carries, as pills under it.
+export function refPills(text, t, idPrefix) {
+  const found = findRefs(text);
+  if (!found.length) return null;
+  return h_flex().gap(6).flex_wrap().justify_end().children(found.map((r, i) => div().id(`${idPrefix}-${i}`).cursor_pointer()
+    .hover((s) => s.opacity(0.8)).tooltip(`${KIND[r.kind][1]} on ${r.where}. Click to go to it if it's open.`)
+    .on_click((_e, cx) => { cx.stop_propagation(); goTo(r); })
+    .child(pill(r, t))));
 }
 
 function goTo(r) {
