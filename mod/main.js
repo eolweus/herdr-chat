@@ -1551,8 +1551,8 @@ export default class HerdrChat extends View {
     if (!this.dragging) return;
     this.dragging = false;
     // Heights measured off-screen during the drag land now; the quiet path keeps what's on screen still.
-    for (const [id, m] of this.pending ?? []) this.store(id, m.h, m.kind);
-    this.pending = null;
+    for (const [id, m] of this.heldHeights ?? []) this.store(id, m.h, m.kind);
+    this.heldHeights = null;
     const z = settings().zoom || 1;
     this.fromBottom = Math.max(0, (this.scroll.content_size().height - this.scroll.offset().y - this.scroll.viewport_size().height) * z);
     if (this.fromBottom < 4 && !this.newerLeft) this.following = true;
@@ -1597,7 +1597,7 @@ export default class HerdrChat extends View {
         // Measured unseen first, so the row lands at its real height in the same frame the slack absorbs it.
         if (this.heights.has(b.id) || this.following || n >= shown.length - 3) live.add(b.id);
         // Mid-drag a row is measured unseen but keeps its blank, so the content's height holds still under the thumb.
-        else if (!this.pending?.has(b.id) && measure.length < MEASURE_PER_FRAME) measure.push(b);
+        else if (!this.heldHeights?.has(b.id) && measure.length < MEASURE_PER_FRAME) measure.push(b);
       }
       if (this.dragging && !live.has(b.id) && top < y + view && top + h > y) loading.set(b.id, (Math.max(top, y) + Math.min(top + h, y + view)) / 2 - top);
       top += h;
@@ -1633,7 +1633,7 @@ export default class HerdrChat extends View {
 
   measured(id, height, cx, kind) {
     if (this.dragging) {
-      (this.pending ??= new Map()).set(id, { h: height, kind });
+      (this.heldHeights ??= new Map()).set(id, { h: height, kind });
       return void cx.notify();
     }
     const old = this.heights.get(id);
