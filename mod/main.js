@@ -1553,10 +1553,11 @@ export default class HerdrChat extends View {
     const keep = new Set([lastUser, this.target, this.find.current()?.id, this.anchor?.id]);
     const live = new Set(), measure = [];
     const prev = this.anchor;
-    let top = 10 + this.spacer + slack, anchor = null, prevTop = null;
+    let top = 10 + this.spacer + slack, prevTop = null;
+    const tops = [];
     shown.forEach((b, n) => {
       const h = this.rowHeight(b.id, zoom);
-      if (!anchor && top + h > y) anchor = { id: b.id, top };
+      tops.push(top);
       if (b.id === prev?.id) prevTop = top;
       if (n >= shown.length - 3 || keep.has(b.id) || ALWAYS_LIVE.has(b.kind) || (top + h >= at - pad && top <= at + view + pad)) {
         // Measured unseen first, so the row lands at its real height in the same frame the slack absorbs it.
@@ -1573,7 +1574,12 @@ export default class HerdrChat extends View {
     let next = slack - absorbed, by = d - absorbed;
     if (quiet && next > 0 && y + by < 10 + this.spacer + next + view) { by -= next; next = 0; }
     this.slack = next;
-    this.anchor = anchor && { id: anchor.id, top: anchor.top - (slack - next) };
+    // The first row starting in view, where the view lands after this frame: a long row straddling the top edge then grows
+    // or shrinks above it, so what's on screen holds still instead of the long row's top.
+    const shift = next - slack, landed = y + by;
+    let k = tops.findIndex((tp) => tp + shift >= landed);
+    if (k < 0) k = shown.length - 1;
+    this.anchor = k >= 0 ? { id: shown[k].id, top: tops[k] + shift } : null;
     let fix = null;
     if (Math.abs(by) >= 1) {
       const target = Math.max(0, y + by);
@@ -1738,7 +1744,10 @@ export default class HerdrChat extends View {
           }))))
         .when(Boolean(staged), (el) => el.child(v_flex().id("staged").absolute().top(0).left(0).right(0).items_center().invisible()
           .on_size_change((size, cx) => this.commitOlder(size.height, cx))
-          .children((staged ?? []).map((i) => this.renderItem(i, t, children).max_w(880))))))
+          // Each row's height is kept, so the merged page doesn't stand in at the unmeasured guess and push the view.
+          .children((staged ?? []).map((i) => v_flex().id(`staged-${i.id}`).w_full().items_center()
+            .on_size_change((size) => this.heights.set(i.id, size.height))
+            .child(this.renderItem(i, t, children).max_w(880)))))))
       .child(div().h(8))
       .when(Boolean(mark), (el) => el.child(div().id(`find-mark-${mark.n}`).absolute().top(mark.top).left(0).w(1).h(mark.h)
         .on_size_change((_s, cx) => { if (!mark.ready) { mark.ready = true; cx.notify(); } })))
