@@ -12,6 +12,58 @@ const LINE = 20;
 
 export const language = (lang) => LANG[lang] ?? lang ?? "";
 
+const ROW = /^\s*\|.*\|\s*$/;
+const RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+
+// Tables come out of prose as their own parts; `code` keeps the source so find searches it like a code block.
+function proseParts(text) {
+  const out = [], lines = text.split("\n");
+  let prose = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? "")) {
+      let j = i + 2;
+      while (j < lines.length && ROW.test(lines[j])) j++;
+      if (prose.join("").trim()) out.push({ kind: "md", text: prose.join("\n") });
+      prose = [];
+      out.push({ kind: "table", code: lines.slice(i, j).join("\n") });
+      i = j - 1;
+    } else prose.push(lines[i]);
+  }
+  if (prose.length) out.push({ kind: "md", text: prose.join("\n") });
+  return out;
+}
+
+const cells = (line) => {
+  const row = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const out = [];
+  let cur = "", tick = false;
+  for (let i = 0; i < row.length; i++) {
+    const c = row[i];
+    if (c === "\\" && row[i + 1] === "|") { cur += "|"; i++; }
+    else if (c === "`") { tick = !tick; cur += c; }
+    else if (c === "|" && !tick) { out.push(cur.trim()); cur = ""; }
+    else cur += c;
+  }
+  out.push(cur.trim());
+  return out;
+};
+
+// Herdr's native Markdown table changes height from one render to the next, which made the chat re-anchor its scroll forever.
+function table(id, src, t, size, onLink) {
+  const [head, , ...body] = src.split("\n").map(cells);
+  const n = head.length;
+  const rows = [head, ...body].map((r) => Array.from({ length: n }, (_, k) => r[k] ?? ""));
+  const weight = Array.from({ length: n }, (_, k) => Math.min(60, Math.max(6, ...rows.map((r) => r[k].length))));
+  return v_flex().id(id).w_full().rounded(8).border_1().border_color(t.border).overflow_hidden()
+    .children(rows.map((r, ri) => h_flex().w_full().items_start()
+      .when(ri > 0, (el) => el.border_t_1().border_color(t.border))
+      .when(ri === 0, (el) => el.bg(t.raised).font_semibold())
+      .children(r.map((c, k) => div().flex_basis(0).flex_grow(weight[k]).min_w(0).px(10).py(6)
+        .when(k > 0, (el) => el.border_l_1().border_color(t.border))
+        .child(TextView.markdown(`${id}:${ri}:${k}`, c || " ").selectable(true).text_size(size - 1).w_full()
+          .map((el) => onLink ? el.on_link_click(onLink) : el))))));
+}
+
 // Splits fenced code out of markdown; an unclosed fence (still streaming) is marked open.
 export function split(text) {
   const parts = [];
@@ -25,14 +77,14 @@ export function split(text) {
         code = null;
       } else code.lines.push(line);
     } else if (fence) {
-      if (prose.length) parts.push({ kind: "md", text: prose.join("\n") });
+      if (prose.length) parts.push(...proseParts(prose.join("\n")));
       prose = [];
       code = { mark: fence[1], lang: fence[2].toLowerCase(), lines: [] };
     } else prose.push(line);
   }
   if (code) parts.push({ kind: "code", lang: code.lang, code: code.lines.join("\n"), open: true });
-  else if (prose.length) parts.push({ kind: "md", text: prose.join("\n") });
-  return parts.filter((p) => p.kind === "code" || p.text.trim());
+  else if (prose.length) parts.push(...proseParts(prose.join("\n")));
+  return parts.filter((p) => p.kind !== "md" || p.text.trim());
 }
 
 // Keys past the documented ones (property, tag, attribute…) are passed through in case the highlighter takes them.
@@ -133,8 +185,11 @@ export function markdown(id, text, t, codes, { size = 14, onRun, runs, links, on
       .map((el) => onLink ? el.on_link_click(onLink) : el)
       .map((el) => onSelect ? el.on_selection_change((sel, cx) => onSelect(`${id}:${i}`, sel, cx)) : el)
       .map((el) => (highlight?.(`${id}:${i}`) ?? []).reduce((e, [a, b, c]) => e.highlight_range(a, b, c), el));
-    const state = p.open ? null : codes.peek(`${id}:${i}`);
     const hits = highlight?.(`${id}:${i}`) ?? [];
+    if (p.kind === "table") return hits.length
+      ? hits.reduce((e, [a, b, c]) => e.highlight_range(a, b, c), TextView.markdown(`${id}:${i}:find`, p.code).selectable(true).text_size(size).w_full())
+      : table(`${id}:${i}`, p.code, t, size, onLink);
+    const state = p.open ? null : codes.peek(`${id}:${i}`);
     if (!state || hits.length) {
       const fence = "```" + p.lang + "\n";
       return hits.reduce((e, [a, b, c]) => e.highlight_range(fence.length + a, fence.length + b, c),
