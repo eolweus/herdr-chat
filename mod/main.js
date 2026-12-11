@@ -7,6 +7,7 @@ import { Buffer } from "buffer";
 import { CodeCache } from "./markdown.js";
 import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js";
 import { tokenizeRefs, unflattenRefs } from "./refs.js";
+import { loadBox, saveBox } from "./boxdraft.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -112,6 +113,13 @@ export default class HerdrChat extends View {
     this.scroll = ScrollHandle.new();
     this.makeInput(`Ask ${p.backend === "agy" ? "Antigravity" : "Claude"}…`);
     if (p.draft) this.setDraft(p.draft);
+    else cx.spawn(async (cx) => {
+      const text = await loadBox(this.key);
+      if (!text || this.input.value()) return;
+      this.setDraft(text);
+      tokenizeRefs(this.input);
+      cx.notify();
+    });
     this.pickId = null;
     this.resumeId = p.resume ?? null;
     this.reopenHandoff = p.reopen === true;
@@ -1204,12 +1212,14 @@ export default class HerdrChat extends View {
   // A sent or consumed message starts vim afresh; the person emptying the input is just an edit.
   clearInput() {
     this.input.set_value("");
+    saveBox(this.key, "");
     this.vim.reset();
   }
 
   onChange(cx) {
     tokenizeRefs(this.input);
     const value = this.input.value();
+    saveBox(this.key, value, cx);
     if (this.vimOn() && this.vimSeen !== undefined) this.vim.bigEdit(this.vimSeen, value);
     this.vimSeen = value;
     this.pastedPath(cx);
