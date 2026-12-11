@@ -167,6 +167,6 @@ export class AcpFeed {
     }
     if (stopReason === "cancelled") this.nz.notice("info", "Interrupted");
     const reason = error ?? (stopReason && !["end_turn", "cancelled"].includes(stopReason) ? stopReason.replace(/_/g, " ") : undefined);
-    this.nz.upsert({ id: this.id(), kind: "turn_end", ms, error: reason });
+    this.nz.upsert({ id: this.id(), kind: "turn_end", ms, at: Date.now(), error: reason });
   }
 }

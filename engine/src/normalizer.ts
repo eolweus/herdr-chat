@@ -77,6 +77,7 @@ export class Normalizer {
   private thinkingStart = new Map<string, number>();
   private hidden = new Set<string>();
   private n = 0;
+  private turn: { id: string; reply: boolean; at: number } | null = null;
 
   constructor(public cwd: string) {}
 
@@ -104,6 +105,13 @@ export class Normalizer {
 
   notice(level: ItemOf<"notice">["level"], text: string) {
     this.upsert({ id: `notice:${++this.n}`, kind: "notice", level, text });
+  }
+
+  // History keeps no result messages, so a replayed turn ends where the next prompt starts, or where the history does.
+  endTurn() {
+    const t = this.turn;
+    this.turn = null;
+    if (t?.reply && !this.byId.has(`end:${t.id}`)) this.upsert({ id: `end:${t.id}`, kind: "turn_end", at: t.at });
   }
 
   feed(msg: Msg) {
@@ -248,6 +256,7 @@ export class Normalizer {
       return;
     }
     if (!msg.isReplay) this.context(m.usage);
+    if (this.turn) Object.assign(this.turn, { reply: true, at: Date.parse(msg.timestamp) || Date.now() });
     const list = this.streamed.get(m.id) ?? [];
     for (const b of m.content ?? []) {
       if (b.type === "tool_use") {
@@ -314,7 +323,10 @@ export class Normalizer {
     if (text === null && !images.length) return;
     if (msg.uuid && this.byId.has(msg.uuid)) return;
     if (!msg.isReplay) this.setState({ busy: true });
-    this.upsert({ id: msg.uuid ?? `user:${++this.n}`, kind: "user", text: text ?? "", images });
+    this.endTurn();
+    const id = msg.uuid ?? `user:${++this.n}`;
+    this.turn = { id, reply: false, at: 0 };
+    this.upsert({ id, kind: "user", text: text ?? "", images });
   }
 
   private result(msg: Msg) {
@@ -328,6 +340,7 @@ export class Normalizer {
       }
     }
     const error = msg.startup_failure_reason ? startupError(msg) : msg.subtype === "success" ? (msg.is_error ? textOf(msg.result) || "Error" : undefined) : msg.subtype.replace(/_/g, " ");
-    this.upsert({ id: `end:${msg.uuid ?? ++this.n}`, kind: "turn_end", ms: msg.duration_ms ?? 0, error });
+    this.turn = null;
+    this.upsert({ id: `end:${msg.uuid ?? ++this.n}`, kind: "turn_end", ms: msg.duration_ms ?? 0, at: Date.now(), error });
   }
 }

@@ -175,3 +175,19 @@ test("a skill body Claude Code injects is not shown as a user message", () => {
   n.feed({ ...body, uuid: "b", isMeta: true });
   expect(n.items.filter((i) => i.kind === "user")).toEqual([]);
 });
+
+test("replayed history ends each answered turn with an end row dated by its last reply", () => {
+  const n = new Normalizer(cwd);
+  const user = (uuid: string, text: string) => ({ type: "user", uuid, isReplay: true, message: { role: "user", content: text } });
+  const reply = (id: string, timestamp: string) => ({ type: "assistant", isReplay: true, timestamp, message: { id, content: [{ type: "text", text: "ok" }] } });
+  n.feed(user("u1", "first"));
+  n.feed(reply("m1", "2026-12-01T10:00:00.000Z"));
+  n.feed(reply("m2", "2026-12-01T10:05:00.000Z"));
+  n.feed(user("u2", "second"));
+  n.feed(user("u3", "third"));
+  n.feed(reply("m3", "2026-12-02T09:00:00.000Z"));
+  n.endTurn();
+  expect(n.items.map((i) => i.kind)).toEqual(["user", "text", "text", "turn_end", "user", "user", "text", "turn_end"]);
+  const ends = n.items.filter((i) => i.kind === "turn_end");
+  expect(ends.map((e) => e.at)).toEqual([Date.parse("2026-12-01T10:05:00.000Z"), Date.parse("2026-12-02T09:00:00.000Z")]);
+});

@@ -174,6 +174,7 @@ export class Session {
     try {
       const later = await getSessionMessages(id, { dir: this.cwd, includeSystemMessages: true });
       for (const m of [...await beforeCompacts(id, later).catch(() => []), ...later]) this.n.feed({ ...m, isReplay: true });
+      this.n.endTurn();
       this.n.setState({ ...changesOf(this.n.items, this.linked), first: firstOf(this.n.items) });
       this.linkPrs();
       this.dropImages(this.n.items.map((i) => i.id));
