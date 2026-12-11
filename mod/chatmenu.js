@@ -7,7 +7,7 @@ function chatRef(view) {
   const m = view.machine ?? "mac";
   const info = view.pane ? shared(`herdr-chat:info:${view.pane}`) : null;
   const title = (view.state.title ?? info?.title ?? "untitled").replace(/["\\]/g, "\\$&");
-  return `Herdr chat "${title}" (${m} · ${info?.folder || view.cwd || "?"}). Read it with: ~/dotfiles/bin/herdr-ref chat ${m}:${view.key}`;
+  return `Herdr chat "${title}" (${m} · ${info?.folder || view.cwd || "?"}). Read it with: herdr-ref chat ${m}:${view.key}`;
 }
 
 export function openChatMenu(view, e, cx) {

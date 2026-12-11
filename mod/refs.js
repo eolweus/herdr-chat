@@ -11,7 +11,7 @@ const OPEN = "⟪", CLOSE = "⟫";
 export function docRef(path, machine, line) {
   const m = machine ?? "mac", name = path.split("/").pop().replace(/["\\]/g, "\\$&");
   const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
-  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: ~/dotfiles/bin/herdr-ref doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
+  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: herdr-ref doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
 }
 
 export function findRefs(text) {
