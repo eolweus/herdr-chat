@@ -43,25 +43,29 @@ export async function beforeCompacts(id: string, later: { type: string; uuid?: s
   if (!boundary) return [];
   const text = await transcript(id);
   if (!text) return [];
-  const byUuid = new Map<string, any>();
-  let lastBefore: any = null, reached = false;
+  const byUuid = new Map<string, any>(), lastBefore = new Map<string, any>();
+  let prev: any = null;
   for (const line of text.split("\n")) {
     if (!line) continue;
     try {
       const e = JSON.parse(line);
       if (!e.uuid) continue;
       byUuid.set(e.uuid, e);
-      if (e.uuid === boundary) reached = true;
-      else if (!reached && (e.type === "user" || e.type === "assistant" || e.type === "system") && !e.isSidechain) lastBefore = e;
+      if (e.type === "system" && e.subtype === "compact_boundary") lastBefore.set(e.uuid, prev);
+      if ((e.type === "user" || e.type === "assistant" || e.type === "system") && !e.isSidechain) prev = e;
     } catch {}
   }
+  // A compact's logical parent isn't always written to the transcript, so at any compact the chain picks up at what came before it.
+  const up = (x: any): string | undefined => {
+    const parent = x?.parentUuid ?? x?.logicalParentUuid;
+    if (!parent || byUuid.has(parent) || x?.subtype !== "compact_boundary") return parent;
+    const tail = x.compactMetadata?.preservedSegment?.tailUuid;
+    return byUuid.has(tail) ? tail : lastBefore.get(x.uuid)?.uuid;
+  };
   const seen = new Set(later.map((m) => m.uuid));
   const out: any[] = [], walked = new Set<string>();
   let e = byUuid.get(boundary);
-  // A compact's logical parent isn't always written to the transcript, so the chain picks up at what came before it.
-  let start = e?.parentUuid ?? e?.logicalParentUuid;
-  if (start && !byUuid.has(start)) start = byUuid.has(e?.compactMetadata?.preservedSegment?.tailUuid) ? e.compactMetadata.preservedSegment.tailUuid : lastBefore?.uuid;
-  for (let cur = start; cur && !walked.has(cur) && (e = byUuid.get(cur)); cur = e.parentUuid ?? e.logicalParentUuid) {
+  for (let cur = up(e); cur && !walked.has(cur) && (e = byUuid.get(cur)); cur = up(e)) {
     walked.add(cur);
     if (seen.has(e.uuid) || e.isSidechain || (e.type !== "user" && e.type !== "assistant")) continue;
     seen.add(e.uuid);
