@@ -58,7 +58,9 @@ export async function beforeCompacts(id: string, later: { type: string; uuid?: s
   // A compact's logical parent isn't always written to the transcript, so at any compact the chain picks up at what came before it.
   const up = (x: any): string | undefined => {
     const parent = x?.parentUuid ?? x?.logicalParentUuid;
-    if (!parent || byUuid.has(parent) || x?.subtype !== "compact_boundary") return parent;
+    if (x?.subtype !== "compact_boundary" || byUuid.has(parent)) return parent;
+    // forkSession (rewind, fork) drops the logical parent of compacts it copies.
+    if (!parent) return lastBefore.get(x.uuid)?.uuid;
     const tail = x.compactMetadata?.preservedSegment?.tailUuid;
     return byUuid.has(tail) ? tail : lastBefore.get(x.uuid)?.uuid;
   };
