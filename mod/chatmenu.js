@@ -10,10 +10,27 @@ function chatRef(view) {
   return `Herdr chat "${title}" (${m} · ${info?.folder || view.cwd || "?"}). Read it with: herdr-ref chat ${m}:${view.key}`;
 }
 
-export function openChatMenu(view, e, cx) {
+// TextView opens links on any button's release, so a right press is noted here and the link click that follows becomes a link menu.
+export function noteRightPress(view, e) {
   const o = view.origin ?? { x: 0, y: 0 };
-  view.chatMenu = { x: e.position.x - o.x, y: e.position.y - o.y };
+  view.rightPress = { x: e.position.x - o.x, y: e.position.y - o.y, at: Date.now() };
+}
+
+export function takeRightPress(view) {
+  const p = view.rightPress;
+  view.rightPress = null;
+  return p && Date.now() - p.at < 1500 ? p : null;
+}
+
+export function openChatMenu(view, e, cx) {
+  noteRightPress(view, e);
+  view.chatMenu = { x: view.rightPress.x, y: view.rightPress.y };
   cx.notify();
+}
+
+function item(id, label, t, fn) {
+  return div().id(id).px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
+    .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); cx.notify(); }).child(label);
 }
 
 export function chatMenu(view, t) {
@@ -21,8 +38,15 @@ export function chatMenu(view, t) {
   const left = Math.max(8, Math.min(m.x, (view.width ?? 400) - 150));
   return h_flex().id("chat-menu").absolute().left(left).top(m.y).p(3).rounded(8).border_1().border_color(t.border).bg(t.surface).shadow_lg()
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_mouse_down_out((_e, cx) => { if (view.chatMenu === m) { view.chatMenu = null; cx.notify(); } })
-    .child(div().id("chat-menu-ref").px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
+    .on_mouse_down_out((_e, cx) => { view.rightPress = null; if (view.chatMenu === m) { view.chatMenu = null; cx.notify(); } })
+    .when(Boolean(m.link), (el) => el
+      .child(item("chat-menu-copy-link", "Copy link", t, (cx) => {
+        view.chatMenu = null;
+        cx.write_to_clipboard(m.link);
+        notify({ title: "Link copied", body: m.link, level: "success" });
+      }))
+      .child(item("chat-menu-open-link", "Open link", t, (cx) => { view.chatMenu = null; view.openLink(m.link, cx); })))
+    .when(!m.link, (el) => el.child(div().id("chat-menu-ref").px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
       .hover((s) => s.bg(t.hover)).tooltip("Copy a reference to this chat that another chat can read; it pastes as a pill")
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -31,5 +55,5 @@ export function chatMenu(view, t) {
         notify({ title: "Reference copied", body: view.state.title ?? "This chat", level: "success" });
         cx.notify();
       })
-      .child("Copy reference"));
+      .child("Copy reference")));
 }

@@ -9,7 +9,7 @@ import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js
 import { tokenizeRefs, unflattenRefs } from "./refs.js";
 import { loadBox, saveBox } from "./boxdraft.js";
 import { stripTabDocs, tabDocs } from "./tabdocs.js";
-import { chatMenu, openChatMenu } from "./chatmenu.js";
+import { chatMenu, noteRightPress, openChatMenu, takeRightPress } from "./chatmenu.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -832,6 +832,11 @@ export default class HerdrChat extends View {
   }
 
   openLink(href, cx) {
+    const press = takeRightPress(this);
+    if (press) {
+      this.chatMenu = { x: press.x, y: press.y, link: href };
+      return void cx.notify();
+    }
     if (href.startsWith("docmark:")) {
       const ref = findRef(this.items, href.slice(8));
       return void (ref && openCompanion(this, ref, href.slice(8), cx));
@@ -1853,6 +1858,8 @@ export default class HerdrChat extends View {
     return h_flex().id("root").track_focus(this.handle).size_full().relative().bg(t.background).text_color(t.foreground)
       .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
       .on_size_change((size) => { this.width = size.width; })
+      .on_window_mouse_up("left", () => { this.rightPress = null; })
+      .on_mouse_down("right", (e) => noteRightPress(this, e))
       .when(this.commandMatches().length > 0, (el) => el.key_context("HerdrChatCommands"))
       .when(Boolean(this.vimContext()), (el) => el.key_context(this.vimContext()))
       .on_action("herdr-chat-vim-escape", (_e, cx) => this.vimAction("escape", cx))
