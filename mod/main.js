@@ -1092,7 +1092,9 @@ export default class HerdrChat extends View {
   }
 
   // Moving between rows reports the new row's enter before the old row's leave, so only leaving the last row entered clears it.
+  // Leaving for the selection bar must not redraw: a redraw then drops the text's selection.
   hoverTurn(id, end, hovered, cx) {
+    if (!hovered && this.selection) return;
     if (hovered) this.hoverAt = id;
     else if (this.hoverAt === id) this.hoverAt = null;
     else return;
@@ -1371,7 +1373,7 @@ export default class HerdrChat extends View {
   }
 
   // A settled selection in a reply offers to quote it; a selection cleared elsewhere doesn't hide another's bar.
-  // Pressing the bar clears the text's selection first, so the bar outlives it briefly, and for good once pressed.
+  // Pressing the bar clears the text's selection first, so the bar outlives it briefly, and for good once pressed or clicked away from.
   selected(key, sel, cx) {
     this.ensure();
     if (sel?.text && sel.position) {
@@ -1397,7 +1399,7 @@ export default class HerdrChat extends View {
     const left = Math.max(8, Math.min(s.x - 90, (this.width ?? 0) - 220));
     return h_flex().id("selection-bar").absolute().left(left).top(s.y + 10).p(3).gap(2).rounded(8).border_1().border_color(t.border).bg(t.surface).shadow_lg()
       .on_mouse_down("left", (_e, cx) => { s.pressed = true; cx.stop_propagation(); })
-      .on_mouse_down_out((_e, cx) => { if (this.selection === s && s.pressed) { this.selection = null; cx.notify(); } })
+      .on_mouse_down_out((_e, cx) => { if (this.selection === s) { this.selection = null; cx.notify(); } })
       .child(btn("sel-quote", "Quote", "Quote this in your message, with a reply of its own", (cx) => this.addQuote(s.text, cx)))
       .when(this.claudeOnly(), (el) => el.child(btn("sel-side", "Ask aside", "Ask about this in the side chat", (cx) => { this.selection = null; this.side.quote(s.text, cx); })));
   }
