@@ -771,14 +771,14 @@ export default class HerdrChat extends View {
       // Resizing mid-scroll would snap the view to the bottom during the overscroll bounce.
       if (sum && Date.now() - (this.wheeledAt ?? 0) > 1000 && Math.abs(want - this.spacer) > Math.max(viewH, this.spacer * 0.2)) { this.spacer = want; this.stick = true; cx.notify(); }
     }
-    if (this.olderAvailable && !this.loadingOlder && asked && this.items.length && y < this.spacer + viewH * 3) {
+    if (this.olderAvailable && !this.dragging && !this.loadingOlder && asked && this.items.length && y < this.spacer + viewH * 3) {
       this.loadingOlder = true;
       this.send({ type: "older", before: this.items[0].id });
     }
     const zoom = settings().zoom || 1;
     let top = 10 + this.spacer + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
-    if (this.newerLeft && !this.loadingNewer && this.items.length && y + viewH * 4 > this.scroll.content_size().height - this.below) {
+    if (this.newerLeft && !this.dragging && !this.loadingNewer && this.items.length && y + viewH * 4 > this.scroll.content_size().height - this.below) {
       this.loadingNewer = true;
       this.send({ type: "newer", after: this.items.at(-1).id });
     }
@@ -1525,10 +1525,37 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
+  // A thumb drag is told apart from a text selection by where the held pointer first moves: on the bar at the right edge.
+  dragMove(e, cx) {
+    if (e.pressed_button !== "left") {
+      this.pressed = false;
+      if (this.dragging) this.dragEnd(cx);
+      return;
+    }
+    if (this.pressed) return;
+    this.pressed = true;
+    const p = e.local_position, b = e.bounds;
+    if (!p || !b || p.x < b.width - 16 || p.x > b.width || p.y < 0 || p.y > b.height) return;
+    this.dragging = true;
+    this.following = false;
+    this.stick = false;
+    cx.notify();
+  }
+
+  dragEnd(cx) {
+    this.pressed = false;
+    if (!this.dragging) return;
+    this.dragging = false;
+    const z = settings().zoom || 1;
+    this.fromBottom = Math.max(0, (this.scroll.content_size().height - this.scroll.offset().y - this.scroll.viewport_size().height) * z);
+    if (this.fromBottom < 4 && !this.newerLeft) this.following = true;
+    cx.notify();
+  }
+
   grew(h, cx) {
     // A page measured alone can lay out a little differently once joined to the rows below; the kept space absorbs that.
     const s = this.settle;
-    if (s?.h && s.until > Date.now() && !this.following && (this.liveAt ?? 0) < this.committedAt) {
+    if (s?.h && s.until > Date.now() && !this.following && !this.dragging && (this.liveAt ?? 0) < this.committedAt) {
       const d = (h - s.h) / (settings().zoom || 1);
       if (Math.abs(d) >= 1 && this.spacer >= d) { this.spacer -= d; cx.notify(); return; }
     }
@@ -1562,13 +1589,14 @@ export default class HerdrChat extends View {
       if (n >= shown.length - 3 || keep.has(b.id) || ALWAYS_LIVE.has(b.kind) || (top + h >= at - pad && top <= at + view + pad)) {
         // Measured unseen first, so the row lands at its real height in the same frame the slack absorbs it.
         if (this.heights.has(b.id) || this.following || n >= shown.length - 3) live.add(b.id);
-        else if (measure.length < MEASURE_PER_FRAME) measure.push(b);
+        // A row measured mid-drag would change the content's height under the thumb, so it waits for the release.
+        else if (!this.dragging && measure.length < MEASURE_PER_FRAME) measure.push(b);
       }
       top += h;
     });
     // Rows above the view that changed height would push what's on screen. The slack above them takes up the change,
     // and only what it can't take, or clearing it when the top comes near, scrolls.
-    const quiet = viewH && !this.following && !this.stick && !this.restore && !this.staged && !(this.findMark && !this.findMark.done);
+    const quiet = viewH && !this.dragging && !this.following && !this.stick && !this.restore && !this.staged && !(this.findMark && !this.findMark.done);
     const d = quiet && prevTop != null ? prevTop - prev.top : 0;
     const absorbed = Math.min(d, slack);
     let next = slack - absorbed, by = d - absorbed;
@@ -1722,6 +1750,8 @@ export default class HerdrChat extends View {
     const { live, measure, fix } = this.liveRows(shown, zoom);
     const transcript = v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pt(10)
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
+      .on_window_mouse_move((e, cx) => this.dragMove(e, cx))
+      .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx))
       .on_size_change((size) => { this.viewH = size.height; })
       .child(v_flex().id("transcript-content").relative().w_full().items_center()
         .on_size_change((size, cx) => this.grew(size.height, cx))
