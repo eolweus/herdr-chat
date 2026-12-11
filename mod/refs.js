@@ -26,10 +26,14 @@ export function findRefs(text) {
 }
 
 // A pasted reference becomes one token in the box: it shows as a pill, and the box's value keeps the full text.
+// A token can't hold a line break, so a multi-line reference keeps a stand-in until it is sent.
+const NL = "\uE000";
+export const unflattenRefs = (text) => text.replaceAll(NL, "\n");
+
 export function tokenizeRefs(input) {
   const taken = input.tokens().map((x) => x.range);
-  const found = findRefs(input.value()).filter((r) => !taken.some((x) => r.at < x.end && x.start < r.at + r.full.length));
-  for (const r of found.reverse()) input.replace_range_with_token({ start: r.at, end: r.at + r.full.length }, { id: `ref-${r.at}-${r.name}`, text: r.full, label: r.name });
+  const found = findRefs(unflattenRefs(input.value())).filter((r) => !taken.some((x) => r.at < x.end && x.start < r.at + r.full.length));
+  for (const r of found.reverse()) input.replace_range_with_token({ start: r.at, end: r.at + r.full.length }, { id: `ref-${r.at}-${r.name}`, text: r.full.replaceAll("\n", NL), label: r.name });
 }
 
 // Queued messages show references as ⟪name⟫.
@@ -51,12 +55,12 @@ function pill(r, t) {
 
 // How the box draws a reference token.
 export function refToken(token, t) {
-  const r = findRefs(token.token.text)[0];
+  const r = findRefs(unflattenRefs(token.token.text))[0];
   return r ? pill(r, t) : null;
 }
 
 export function openRefToken(event) {
-  const r = findRefs(event.token.text)[0];
+  const r = findRefs(unflattenRefs(event.token.text))[0];
   if (r) goTo(r);
 }
 

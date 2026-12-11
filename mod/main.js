@@ -6,7 +6,7 @@ import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { CodeCache } from "./markdown.js";
 import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js";
-import { tokenizeRefs } from "./refs.js";
+import { tokenizeRefs, unflattenRefs } from "./refs.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -910,7 +910,7 @@ export default class HerdrChat extends View {
   }
 
   submit(cx, priority) {
-    const text = this.input.value().trim();
+    const text = unflattenRefs(this.input.value()).trim();
     if (!this.claudeOnly() && /^\/(mcp|move|btw)\b/.test(text) && !(this.state.commands ?? []).some((c) => text.startsWith(`/${c.name}`))) {
       return notify({ title: `${text.split(/\s/)[0]} isn't available in Antigravity chats`, level: "warning" });
     }
