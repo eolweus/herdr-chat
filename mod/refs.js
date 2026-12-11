@@ -1,13 +1,17 @@
 import { TextView } from "gpui-base";
-import { panes, run, shared } from "herdr";
+import { panes, run, shared, spaces } from "herdr";
 
 // What "Copy reference" in the sidebar menu (herdr-mods' space-sections) puts on the clipboard.
-const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)/g;
+const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*/g;
 const OPEN = "⟪", CLOSE = "⟫";
 
 export function findRefs(text) {
   return [...(text ?? "").matchAll(REF)].map((m) => {
-    const [, kind, name, where, cmd] = m;
+    const [, kind, name, where, cmd, space, place] = m;
+    if (space !== undefined) {
+      const [machine] = place.split(" · ");
+      return { full: m[0], at: m.index, kind: "space", name: space || "untitled", where: place, machine: machine === "mac" ? null : machine };
+    }
     const target = cmd.split(" ").pop();
     const [machine, id] = kind === "chat" ? target.split(":") : target.split("/");
     return { full: m[0], at: m.index, kind, name: name || "untitled", where, cmd, machine: machine === "mac" ? null : machine, id };
@@ -58,6 +62,11 @@ export function shortRefs(text) {
 }
 
 function goTo(r) {
+  if (r.kind === "space") {
+    const s = spaces().find((x) => x.name === r.name && (x.machine ?? null) === r.machine);
+    if (s) run("space.select", { id: s.id });
+    return Boolean(s);
+  }
   const pane = r.kind === "chat"
     ? panes().find((p) => p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`)?.key === r.id && (shared(`herdr-chat:info:${p.pane}`)?.machine ?? null) === r.machine)
     : panes().find((p) => p.terminal && p.terminal.split("/").pop() === r.id && (p.terminal.includes("/") ? p.terminal.split("/")[0] : null) === r.machine);
