@@ -42,7 +42,7 @@ A single store interface, implemented by an engine:
 | `watch(since)` | Streams changes after a cursor |
 | `put_blob(bytes)` / `get_blob(hash)` | Attachments, addressed by content hash |
 
-Signing (HMAC over the same fields as today), and starting a chat when a handoff for this machine arrives, stay in `board` and the engine on top of the store. The store only keeps things.
+Signing (each machine with its own key, see [Security](#security)), and starting a chat when a handoff for this machine arrives, stay in `board` and the engine on top of the store. The store only keeps things.
 
 ## The hub, opt-in
 
@@ -74,7 +74,7 @@ Signing (HMAC over the same fields as today), and starting a chat when a handoff
 
 A hub-only node is the same engine with sessions switched off (`HERDR_CHAT_ROLE=hub`). It stores the board, relays reads and tracks members, in about 50 MB of memory. It listens on an address the workers can reach (`HERDR_CHAT_HOSTS`). Over WireGuard or Tailscale, plain `ws://` is fine. On the open internet it needs `wss://`.
 
-The hub sees what it relays: transcripts, terminal output and files. On your own machine on your VPN that's fine. For a hub you don't fully trust, workers can encrypt reads to each other with keys exchanged through the app, so the hub only forwards bytes it can't read. That's optional, for later.
+Reads and handoffs are encrypted between the two workers, so the hub forwards bytes it can't read. This is on by default for a hub-only node and optional for a worker hub, which already holds its own chats and files. See [Security](#security).
 
 ### Backends
 
@@ -147,10 +147,80 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | Token | Where | Used for |
 |---|---|---|
 | Engine token | `~/.config/herdr-chat/token`, one per machine (exists today) | Local clients: the mod, `herdr-ref`, `board` |
-| Hub join token | Made by the hub. The app gets it through the chat connection it already has to a worker hub, or through the pairing code for a hub-only node, and sends it to each worker over its chat connection. | A member engine's `/hub` socket |
-| Board signing key | `~/.config/herdr-chat/board-key` (today `~/.config/agent-board/key`). The app sends it to the workers the same way. A hub-only node never gets it, so it can't sign handoffs. | Signing handoffs, so a relay can't forge them |
+| App key | Ed25519, on the Mac only, in the Keychain (hardware-backed if possible) | Signing the member list. The only authority in the system. |
+| Machine key | Ed25519, `~/.config/herdr-chat/machine-key`, made on each machine. The private half never leaves it; the app collects the public half over the chat connection. | Signing handoffs, replies and read requests; encryption between workers |
+| Member list | Signed by the app key, pushed to every engine and the hub | Who is a member, their public keys, their read and handoff policies |
+| Hub token | One per member, made by the hub and handed out by the app (through the pairing code for a hub-only node) | That member's `/hub` socket. Revoking one leaves the others alone. |
 
-Read requests through the hub carry the asking engine's machine name. The target engine answers only `herdr-ref`-style reads (transcript, terminal, file under the user's home) and never runs commands.
+There is no shared board key and no shared join token: a stolen secret lets the thief act only as the one machine it came from.
+
+Read requests through the hub are signed by the asking machine. The target engine answers only `herdr-ref`-style reads (transcript, terminal, file), only within its read policy, and never runs commands.
+
+## Security
+
+The aims, in order:
+
+1. **Nothing can run anything on the Mac without you approving it there.**
+2. A compromised machine can only act as itself, only do what the others allow it, and can be cut off with one click.
+3. The process isn't slowed down: handoffs between workers start and run exactly as they do today.
+
+### The Mac
+
+| Path in | Rule |
+|---|---|
+| Network | The Mac's engine listens on 127.0.0.1 only. Its hub socket is outgoing. Nothing on the network can connect to it. |
+| Handoffs to the Mac | Always wait for approval in the app, showing the sender, the full text, the folder and every attachment. No setting, policy or member can turn this off. If the app is closed, they wait. |
+| Messages over the hub socket | The Mac's engine accepts only replies, read requests and handoffs for approval. There is no message type that runs a command, starts a session or changes config. |
+| Reads of the Mac | Off by default. When allowed, the engine returns text and never executes anything to produce it. |
+| Code and config | Flow only out of the Mac (`sync.sh`, `/restart-engine`), never in. |
+| ssh | Only from the Mac to the workers. No worker gets a key that reaches the Mac. |
+| Text from other machines | The one indirect path: a Mac chat that reads a munin transcript, doc or reply with `herdr-ref` could be talked into something by text planted there. Content from another machine is wrapped and labelled with its source when given to a Mac chat, and the chat's own permission mode and auto-mode checks still apply. This is the residual risk, and the reason Mac chats never run with permissions skipped. |
+
+### Root of trust
+
+| Principle | How |
+|---|---|
+| The Mac running the app is the only authority | It already has ssh to every machine. Its app key signs the member list. A hub or a worker can't add a member. |
+| One key per machine, made on that machine | Every handoff, reply and read request is signed by the sender's own key and checked against the member list. |
+| The hub is a relay, not a member | A hub-only node has its socket but no machine key. It can drop or delay messages, but not read or forge them. |
+| Code only flows from the Mac | `sync.sh` and `/restart-engine`. Engines never take code or config from another engine or from the hub. |
+
+### Handoffs
+
+| Rule | Default |
+|---|---|
+| **Handoffs to the Mac** | Always wait for approval in the app (see [The Mac](#the-mac)), with Approve and Reject. |
+| **Handoffs between other machines** | Start right away, as today, from any member the receiving machine accepts handoffs from. The chat's opening note names the machine it came from. |
+| **Screening** | On arrival, the receiving engine asks Haiku whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. No flag means nothing changes. The check can only hold a handoff, never clear one, because whoever wrote the handoff also wrote what the checker reads. |
+| **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count. This stops a compromised machine from chaining through every machine on its own. |
+| **Approvals** | All go to the Mac app, whichever machine the handoff was for. One place to look. |
+
+### Reads
+
+Each machine has a read policy per member, edited in the side pane: which kinds (chats, terminals, docs) and which folders, checked after resolving symlinks. Reads of the Mac are off by default. Keys, tokens, `.env` files and `~/.ssh` are never served, whatever the policy says. Reads are rate-limited and logged on the machine being read.
+
+### The hub
+
+| Threat | Limit |
+|---|---|
+| Snooping | Encrypted between workers; the hub sees only who talks to whom, when, and how much |
+| Forging a member | It has no machine key, and members check signatures against the app-signed list |
+| Replaying or reordering | Messages carry ids and timestamps; receivers drop repeats and stale ones |
+| Dropping | Can't be prevented, only noticed: senders track acknowledgements, and the graph marks lines with unacknowledged messages |
+
+The hub also watches the metadata with fixed rules, no model: bursts of handoffs or reads, a pair of machines that has never talked before, reads outside the usual folders, repeated refusals, and A→B→C chains within minutes. A match puts a warning badge on the node in the graph and can pause that sender until you look. It has no model on purpose: that would put an API key on the hub, and content checks belong on the machine that can decrypt the message.
+
+### When a machine is compromised
+
+- **Isolate** in the graph's side pane: revokes the machine's key and hub token. The app pushes a new member list, the hub drops the socket, and every other machine stops accepting its handoffs and reads.
+- **Audit log** on every machine: every relayed read and handoff, with sender, kind and whether it was allowed. Refusals show as the warning badge.
+- **Afterwards:** everything it sent is still verifiable as coming from it, so its past handoffs can be listed and reviewed.
+
+### What this can't protect
+
+- **The Mac itself.** It has ssh to everything and signs the member list. Keep it the best-protected machine.
+- **What's already on a compromised machine:** its repos, credentials and sessions. This design stops the spread, not the first breach.
+- **Credentials on workers.** A worker that takes handoffs and holds production credentials is a risk no hub design fixes. Keep those credentials off it, or behind approval.
 
 ## Moving the tools into herdr-chat
 
@@ -169,7 +239,7 @@ Read requests through the hub carry the asking engine's machine name. The target
 3. Set the hub to munin in the Machines tab. With no hub set, each machine keeps working on its own, so nothing breaks before this step.
 4. One-time import: `board import <vault board folder>` verifies each message's signature and posts it into the hub's store, keeping ids. Closed handoffs go to the archive.
 5. Stop writing to the vault folder. Leave it in place, read-only, until you're satisfied, then delete it.
-6. Copy `~/.config/agent-board/key` to `~/.config/herdr-chat/board-key`, so old signatures still verify.
+6. Keep `~/.config/agent-board/key` on the Mac only, to verify the imported messages' old signatures. New messages are signed with machine keys, and the shared key is deleted from the workers.
 
 ## Open questions
 
@@ -179,6 +249,8 @@ Read requests through the hub carry the asking engine's machine name. The target
 - Should reads relayed through the hub be limited to the user's home, or to the folders open in Herdr?
 - Does the Antigravity backend take part (naming, reading its transcripts), or only Claude chats?
 - Can people other than you join a hub? Today everything assumes one person.
+- Should the hop limit be 2, or configurable per machine?
+- Which model and prompt for screening handoffs, and what does it cost per handoff?
 
 ## Build order
 
@@ -187,11 +259,15 @@ Read requests through the hub carry the asking engine's machine name. The target
 | 1 | Naming: `machine` in `open`, `HERDR_MACHINE`, the state file, `herdr-ref` reads them | Makes the public repos work for other people |
 | 2 | Move `herdr-ref` into `bin/`, `install.sh` puts it on `PATH`, references say `herdr-ref` | Same; today every reference points into a private repo |
 | 3 | `POST /api/read` with local reads only | Same entry point before the hub exists |
-| 4 | Hub socket, membership, heartbeats, Machines tab status | The connection everything else rides on |
+| 4 | Machine keys, the app key and the signed member list; per-member hub tokens | Nothing rides on the hub before it can tell members apart |
+| 4a | Hub socket, membership, heartbeats, Machines tab status; encryption between workers | The connection everything else rides on |
 | 4b | Hub-only mode (`HERDR_CHAT_ROLE=hub`, `install.sh --hub`), pairing code, "Add a hub by address…" | So a dedicated hub works from the start, not as an afterthought |
+| 5a | Read policies, the never-served list, the audit log | Before any read crosses machines |
 | 5 | Relayed reads through the hub | Fixes munin reading the Mac |
 | 6 | Store interface and `EngineStore`; move `board` into `bin/` on top of it | The board without the vault |
+| 6a | Approval in the app for handoffs to the Mac, the Haiku screen, the hop limit | Before handoffs run through the hub |
 | 7 | Hub picker with the typed confirmation and copying handoffs, workers' local copies, the "moved to X" redirect | Changing the hub safely, even when the old one is gone |
 | 7b | Graph view with the side pane, reusing the machine page | Once there's real status to show |
+| 7c | Metadata rules on the hub, warning badges, **Isolate** | Once there's a graph to show them in |
 | 8 | Import from the vault folder, then retire `FolderStore` | Migration |
 | 9 | Slack mirror | Only if wanted |
