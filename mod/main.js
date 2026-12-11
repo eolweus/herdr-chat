@@ -63,7 +63,8 @@ const MEASURE_PER_FRAME = 16;
 // Pages a chat loads when it opens: the snapshot and as many older pages right after it.
 const INITIAL_PAGES = 2;
 const windowActive = () => { try { return window.is_window_active(); } catch { return true; } };
-const olderCount = (older) => (typeof older === "number" ? older : older ? 100 : 0);
+// The row at the top that stands for history not loaded yet; the scroll area holds only what's loaded.
+const OLDER_ROW_H = 36;
 const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
 const tilde = (path, h) => (h && path?.startsWith(h) ? `~${path.slice(h.length)}` : path ?? "");
 
@@ -499,8 +500,6 @@ export default class HerdrChat extends View {
     this.loadingOlder = false;
     this.loadingNewer = false;
     this.olderAvailable = Boolean(m.older);
-    this.left = olderCount(m.older);
-    this.spacer = this.left * ROW_GUESS;
     this.slack = 0;
     for (const item of m.items) await this.upsert(item, false);
     this.newerLeft = m.newer;
@@ -538,8 +537,6 @@ export default class HerdrChat extends View {
       this.restore = null;
       this.loadingOlder = false;
       this.olderAvailable = Boolean(m.older);
-      this.left = olderCount(m.older);
-      this.spacer = this.left * ROW_GUESS;
       this.prefetch = INITIAL_PAGES - 1;
       this.asked.clear();
       for (const item of m.items) await this.upsert(item, false);
@@ -552,14 +549,14 @@ export default class HerdrChat extends View {
       if (!this.items.length && this.resumeId) { this.send({ type: "resume", id: this.resumeId, ...(this.backend ? { backend: this.backend } : {}) }); this.resumeId = null; }
       else if (!this.items.length) this.send({ type: "sessions" });
     } else if (m.type === "older") {
-      this.loadingOlder = false;
-      if (m.before !== this.items[0]?.id) return;
+      if (m.before !== this.items[0]?.id) { this.loadingOlder = false; return; }
       this.olderAvailable = Boolean(m.older);
-      this.left = olderCount(m.older);
       const n = this.items.length;
       for (const item of m.items) await this.upsert(item, false);
       const older = this.items.splice(n);
-      if (older.length) { this.staged = older; this.loadingOlder = true; }
+      // Still loading until the page is merged, so the loading row stays put meanwhile.
+      if (older.length) this.staged = older;
+      else this.loadingOlder = false;
     } else if (m.type === "image") {
       if (!m.data) return;
       const rel = imageRel(m.item, m.i, m.mime);
@@ -581,7 +578,6 @@ export default class HerdrChat extends View {
       run("pane.split", { direction: "right", mod: "herdr-chat", props: { key: m.key, machine: this.machine, cwd: m.cwd, draft, ...(props()?.engine ? { engine: props().engine } : {}) } });
     }
     else if (m.type === "upsert") {
-      this.liveAt = Date.now();
       const i = m.item, card = (i.kind === "permission" || i.kind === "question" || i.kind === "elicitation") && i.state === "pending";
       // After a find jump, new messages wait in the unloaded part below, except a card waiting for an answer.
       if (this.newerLeft && !this.byId.has(i.id)) {
@@ -759,28 +755,13 @@ export default class HerdrChat extends View {
     }
     // Without a scroll since the last page, a page that failed to keep the view in place would pull in the next one.
     const asked = this.following || (this.wheeledAt ?? 0) > (this.committedAt ?? 0);
-    if (this.following && !r && this.olderAvailable && this.items.length) {
-      // Nothing above is in view at the bottom, so the space kept for unloaded history can be resized there.
-      const zoom = settings().zoom || 1, shown = this.lastShown ?? [];
-      // Averaged over measured rows only, so the estimate holds still as more rows get measured.
-      let sum = 0, n = 0;
-      for (const blk of shown) {
-        const h = this.heights.get(blk.id);
-        if (h == null) continue;
-        sum += h / zoom;
-        n += this.blockItems(blk).length;
-      }
-      const want = Math.round(this.left * Math.max(20, sum / Math.max(1, n)) * 1.1);
-      // Resizing mid-scroll would snap the view to the bottom during the overscroll bounce.
-      if (sum && Date.now() - (this.wheeledAt ?? 0) > 1000 && Math.abs(want - this.spacer) > Math.max(viewH, this.spacer * 0.2)) { this.spacer = want; this.stick = true; cx.notify(); }
-    }
-    if (this.olderAvailable && !this.dragging && !this.loadingOlder && this.items.length && ((asked && y < this.spacer + viewH * 3) || this.prefetch > 0)) {
+    if (this.olderAvailable && !this.dragging && !this.loadingOlder && this.items.length && ((asked && y < this.headH() + (this.slack ?? 0) + viewH) || this.prefetch > 0)) {
       if (this.prefetch > 0) this.prefetch--;
       this.loadingOlder = true;
       this.send({ type: "older", before: this.items[0].id });
     }
     const zoom = settings().zoom || 1;
-    let top = 10 + this.spacer + (this.slack ?? 0);
+    let top = 10 + this.headH() + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
     if (this.newerLeft && !this.dragging && !this.loadingNewer && this.items.length && y + viewH * 4 > this.scroll.content_size().height - this.below) {
       this.loadingNewer = true;
@@ -811,20 +792,21 @@ export default class HerdrChat extends View {
     }
   }
 
-  // A measured page replaces as much of the space kept above, so nothing below moves; only a shortfall or leftover needs a scroll.
+  // A measured page goes in above what's loaded, and the view moves down by its height in the same frame, so nothing on screen moves.
   commitOlder(height, cx) {
     if (!this.staged || this.restore) return;
     const zoom = settings().zoom || 1, h = height / zoom;
-    const spacer = this.olderAvailable ? Math.max(0, this.spacer - h) : 0;
-    const shift = h + spacer - this.spacer;
-    if (Math.abs(shift) < 1 || this.following) {
-      this.spacer = spacer;
+    if (h < 1 || this.following) {
       if (this.following) this.stick = true;
       return this.mergeOlder(cx);
     }
-    const y = this.scroll.offset().y, viewH = this.scroll.viewport_size().height, target = Math.max(0, y + shift);
-    this.restore = { at: shift > 0 ? target + viewH : target + 1, target, spacer, merged: false, tries: 0, n: (this.restores = (this.restores ?? 0) + 1) };
+    const y = this.scroll.offset().y, viewH = this.scroll.viewport_size().height, target = y + h;
+    this.restore = { at: target + viewH, target, merged: false, tries: 0, n: (this.restores = (this.restores ?? 0) + 1) };
     cx.notify();
+  }
+
+  headH() {
+    return this.olderAvailable || this.loadingOlder || this.staged ? OLDER_ROW_H : 0;
   }
 
   mergeOlder(cx) {
@@ -833,8 +815,8 @@ export default class HerdrChat extends View {
     this.items = [...this.staged, ...this.items];
     this.staged = null;
     this.committedAt = Date.now();
-    if (r) { r.merged = true; this.spacer = r.spacer; }
-    else { this.loadingOlder = false; this.settle = { until: Date.now() + 1500, h: this.contentH }; }
+    if (r) r.merged = true;
+    else this.loadingOlder = false;
     cx.notify();
   }
 
@@ -1550,6 +1532,8 @@ export default class HerdrChat extends View {
     this.pressed = false;
     if (!this.dragging) return;
     this.dragging = false;
+    // A drag counts as scrolling, so reaching the top of what's loaded fetches the next older page.
+    this.wheeledAt = Date.now();
     // Heights measured off-screen during the drag land now; the quiet path keeps what's on screen still.
     for (const [id, m] of this.heldHeights ?? []) this.store(id, m.h, m.kind);
     this.heldHeights = null;
@@ -1559,13 +1543,7 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  grew(h, cx) {
-    // A page measured alone can lay out a little differently once joined to the rows below; the kept space absorbs that.
-    const s = this.settle;
-    if (s?.h && s.until > Date.now() && !this.following && !this.dragging && (this.liveAt ?? 0) < this.committedAt) {
-      const d = (h - s.h) / (settings().zoom || 1);
-      if (Math.abs(d) >= 1 && this.spacer >= d) { this.spacer -= d; cx.notify(); return; }
-    }
+  grew(h) {
     if (!this.following && this.contentH) this.fromBottom += h - this.contentH;
     this.contentH = h;
   }
@@ -1576,7 +1554,8 @@ export default class HerdrChat extends View {
     const view = viewH || 1000;
     const pad = Math.max(view, 400) * 2.5;
     const slack = this.slack ?? 0;
-    let lastUser, total = 10 + this.spacer + slack;
+    const head = this.headH();
+    let lastUser, total = 10 + head + slack;
     for (const b of shown) {
       if (b.kind === "user") lastUser = b.id;
       total += this.rowHeight(b.id, zoom, b.kind);
@@ -1587,7 +1566,7 @@ export default class HerdrChat extends View {
     const keep = new Set([lastUser, this.target, this.find.current()?.id, this.anchor?.id]);
     const live = new Set(), measure = [], loading = new Map();
     const prev = this.anchor;
-    let top = 10 + this.spacer + slack, prevTop = null;
+    let top = 10 + head + slack, prevTop = null;
     const tops = [];
     shown.forEach((b, n) => {
       const h = this.rowHeight(b.id, zoom, b.kind);
@@ -1599,7 +1578,7 @@ export default class HerdrChat extends View {
         // Mid-drag a row is measured unseen but keeps its blank, so the content's height holds still under the thumb.
         else if (!this.heldHeights?.has(b.id) && measure.length < MEASURE_PER_FRAME) measure.push(b);
       }
-      if (this.dragging && !live.has(b.id) && top < y + view && top + h > y) loading.set(b.id, (Math.max(top, y) + Math.min(top + h, y + view)) / 2 - top);
+      if (!live.has(b.id) && top < y + view && top + h > y) loading.set(b.id, (Math.max(top, y) + Math.min(top + h, y + view)) / 2 - top);
       top += h;
     });
     // Rows above the view that changed height would push what's on screen. The slack above them takes up the change,
@@ -1608,15 +1587,11 @@ export default class HerdrChat extends View {
     const d = quiet && prevTop != null ? prevTop - prev.top : 0;
     const absorbed = Math.min(d, slack);
     let next = slack - absorbed, by = d - absorbed;
-    // Growth the slack can't take comes out of the space kept for unloaded history, which is a guess anyway, before any scroll.
-    const took = by > 0 ? Math.min(by, this.spacer) : 0;
-    by -= took;
-    if (quiet && next > 0 && y + by < 10 + this.spacer - took + next + view) { by -= next; next = 0; }
+    if (quiet && next > 0 && y + by < 10 + head + next + view) { by -= next; next = 0; }
     this.slack = next;
-    if (took) this.spacer -= took;
     // The first row starting in view, where the view lands after this frame: a long row straddling the top edge then grows
     // or shrinks above it, so what's on screen holds still instead of the long row's top.
-    const shift = next - slack - took, landed = y + by;
+    const shift = next - slack, landed = y + by;
     let k = tops.findIndex((tp) => tp + shift >= landed);
     if (k < 0) k = shown.length - 1;
     this.anchor = k >= 0 ? { id: shown[k].id, top: tops[k] + shift } : null;
@@ -1667,7 +1642,7 @@ export default class HerdrChat extends View {
   // Scrolls a row near the top: a viewport-tall marker placed there is revealed exactly.
   scrollToRow(id) {
     const zoom = settings().zoom || 1;
-    let top = 10 + this.spacer + (this.slack ?? 0);
+    let top = 10 + this.headH() + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
       if (b.id === id) break;
       top += this.rowHeight(b.id, zoom, b.kind);
@@ -1782,8 +1757,9 @@ export default class HerdrChat extends View {
       .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx))
       .on_size_change((size) => { this.viewH = size.height; })
       .child(v_flex().id("transcript-content").relative().w_full().items_center()
-        .on_size_change((size, cx) => this.grew(size.height, cx))
-        .when(this.spacer > 0, (el) => el.child(div().flex_none().h(this.spacer)))
+        .on_size_change((size) => this.grew(size.height))
+        .when(this.headH() > 0, (el) => el.child(div().id("older-row").flex_none().w_full().h(OLDER_ROW_H).flex().items_center().justify_center()
+          .text_size(12).text_color(t.dim).child("Loading older messages…")))
         .when((this.slack ?? 0) > 0, (el) => el.child(div().id("slack").flex_none().h(this.slack)))
         .children(shown.map((i) => !live.has(i.id)
           ? div().id(`row-${i.id}`).relative().w_full().flex_none().h(this.rowHeight(i.id, zoom, i.kind))
