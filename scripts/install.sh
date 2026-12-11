@@ -56,6 +56,11 @@ EOF
   echo "engine: systemd herdr-chat.service, log: journalctl --user -u herdr-chat"
 fi
 
+mkdir -p ~/.local/bin
+for tool in $root/bin/*(N); do ln -sfn $tool ~/.local/bin/${tool:t}; done
+echo "tools: linked $root/bin/* into ~/.local/bin"
+[[ :$PATH: == *:$HOME/.local/bin:* ]] || echo "tools: ~/.local/bin isn't on PATH; add it to use herdr-ref in your own shell (chats get it from the engine)"
+
 mods=~/.config/herdr-app/mods
 if [[ -d $mods ]]; then
   ln -sfn $root/mod $mods/herdr-chat

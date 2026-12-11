@@ -6,7 +6,7 @@ Claude Code as a chat pane in the Herdr app, run by an engine on each machine th
 
 - `engine/`: the Bun server that runs Claude sessions and keeps them going while no pane is open.
 - `mod/`: the Herdr mod, linked as `~/.config/herdr-app/mods/herdr-chat`.
-- `scripts/install.sh`: installs the engine as a launchd or systemd service on a machine.
+- `scripts/install.sh`: installs the engine as a launchd or systemd service on a machine, and links `bin/` tools (`herdr-ref`) into `~/.local/bin`.
 
 ## Install
 

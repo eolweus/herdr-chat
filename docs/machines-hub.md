@@ -19,7 +19,7 @@ Machine names are the app's names: "munin" is what the Mac's Herdr app calls tha
 1. The chat pane already knows which machine each engine is on. It adds `machine` to the `open` message when it connects.
 2. The engine sets `HERDR_MACHINE=<name>` in every Claude session's environment, next to `HERDR_CHAT_KEY`.
 3. The engine writes the name to `~/.local/state/herdr-chat/machine`, for terminals and tools that aren't Claude sessions.
-4. `herdr-ref` and `board` read `$HERDR_MACHINE`, then that file, then fall back to `mac`. They stop reading `~/.config/agent-board/machine`.
+4. `herdr-ref` and `board` read `$HERDR_MACHINE`, then that file, then `~/.config/agent-board/machine` until the migration is done, then fall back to `mac`.
 
 ### Reading
 

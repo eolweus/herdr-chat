@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Read a Herdr chat, terminal or doc from a reference copied out of Herdr.
+
+  herdr-ref chat <machine>:<key> [--tail N | --all]   the chat's transcript (last 80 messages by default)
+  herdr-ref term <machine>/<terminal> [--lines N]     the terminal's screen and history (2000 lines by default)
+  herdr-ref doc <machine>:<path>[:<line>] [--lines N | --all]   the file, numbered, from a little above <line> (400 lines by default)
+
+<machine> is a Herdr machine name; "mac" is the Mac running the Herdr app.
+"""
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+from urllib.parse import unquote
+from pathlib import Path
+
+PANES = "~/.local/state/herdr-chat/panes.json"
+
+
+def fail(msg):
+    sys.exit(f"herdr-ref: {msg}")
+
+
+def remotes():
+    try:
+        out = subprocess.run(["hc", "machine", "ls", "--json"], capture_output=True, text=True, timeout=20).stdout
+        return {m["name"] for m in json.loads(out).get("machines", [])}
+    except Exception:
+        return set()
+
+
+def me():
+    if os.environ.get("HERDR_MACHINE"):
+        return os.environ["HERDR_MACHINE"]
+    for f in ("~/.local/state/herdr-chat/machine", "~/.config/agent-board/machine"):
+        p = Path(os.path.expanduser(f))
+        if p.exists() and p.read_text().strip():
+            return p.read_text().strip()
+    return "mac"
+
+
+def route(machine):
+    if machine == me():
+        return None
+    if machine in remotes():
+        return machine
+    fail(f"{machine} isn't reachable from here (hc machine ls doesn't list it)")
+
+
+def sh(machine, script):
+    argv = ["sh", "-c", script]
+    if machine:
+        argv = ["hc", "exec", "--on", machine, "--timeout", "120", *argv]
+    r = subprocess.run(argv, capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
+def cut(s, n):
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def blocks(content):
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return content or []
+
+
+def render(lines):
+    out = []
+    for raw in lines:
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if e.get("isSidechain") or e.get("isMeta") or e.get("type") not in ("user", "assistant"):
+            continue
+        who = e["type"]
+        for b in blocks((e.get("message") or {}).get("content")):
+            kind = b.get("type")
+            if kind == "text" and b.get("text", "").strip():
+                text = b["text"].strip()
+                if who == "user" and text.startswith("<") and "command-name" in text[:200]:
+                    continue
+                out.append(f"## {'User' if who == 'user' else 'Assistant'}\n{text}")
+            elif kind == "tool_use":
+                out.append(f"[tool {b.get('name')}: {cut(json.dumps(b.get('input', {})), 240)}]")
+            elif kind == "tool_result":
+                body = b.get("content")
+                if isinstance(body, list):
+                    body = " ".join(x.get("text", "") for x in body if isinstance(x, dict))
+                out.append(f"[result: {cut(body or '', 240)}]")
+    return out
+
+
+def chat(ref, tail):
+    machine, _, key = ref.partition(":")
+    if not key:
+        fail("a chat reference looks like munin:<key>")
+    local = json.loads(Path(os.path.expanduser(PANES)).read_text()) if Path(os.path.expanduser(PANES)).exists() else {}
+    where = None if key in local else route(machine)
+    panes = local if where is None else json.loads(sh(where, f"cat {PANES}")[1] or "{}")
+    p = panes.get(key)
+    if not p:
+        fail(f"no chat {key} on {machine}")
+    if not p.get("session"):
+        fail("that chat hasn't started a session yet")
+    code, path = sh(where, f"ls ~/.claude/projects/*/{p['session']}.jsonl 2>/dev/null | head -1")
+    if not path.strip():
+        fail(f"no transcript for session {p['session']} on {machine} (only Claude chats keep one)")
+    _, text = sh(where, f"cat '{path.strip()}'")
+    msgs = render(text.splitlines())
+    print(f"# Herdr chat {key} on {machine} · {p.get('cwd', '?')}")
+    if p.get("closed"):
+        print(f"(closed {p['closed']})")
+    if tail and len(msgs) > tail:
+        print(f"({len(msgs) - tail} earlier entries left out; --all shows them)")
+        msgs = msgs[-tail:]
+    print("\n\n".join(msgs))
+
+
+def term(ref, lines):
+    machine, _, t = ref.rpartition("/")
+    if not t or not machine:
+        fail("a terminal reference looks like munin/t7")
+    where = route(machine)
+    addr = f"{where}/{t}" if where else t
+    sys.exit(subprocess.run(["hc", "read", "--lines", str(lines), addr]).returncode)
+
+
+def doc(ref, lines):
+    machine, _, rest = ref.partition(":")
+    path, _, line = rest.rpartition(":")
+    if not line.isdigit():
+        path, line = rest, ""
+    if not path:
+        fail("a doc reference looks like munin:/path/to/file[:line]")
+    path = unquote(path)
+    where = route(machine)
+    q = '"$HOME"/' + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+    start = max(1, int(line) - 10) if line else 1
+    end = f"{start + lines - 1}" if lines else "$"
+    code, out = sh(where, f"test -f {q} || exit 3; case {q} in *.pdf|*.PDF) pdftotext -layout {q} - ;; *) cat {q} ;; esac | awk 'NR>={start} && NR<={end} {{printf \"%6d  %s\\n\", NR, $0}} END {{print \"#total \" NR}}'")
+    if code == 3:
+        fail(f"no file {path} on {machine}")
+    body, _, total = out.rstrip("\n").rpartition("#total ")
+    print(f"# {path} on {machine}" + (f", from line {start}" if start > 1 else ""))
+    print(body.rstrip("\n"))
+    if total.strip().isdigit() and lines and start + lines - 1 < int(total):
+        print(f"(lines {start + lines}-{total} left out; --all or --lines N shows more)")
+
+
+a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+a.add_argument("kind", choices=["chat", "term", "doc"])
+a.add_argument("ref")
+a.add_argument("--tail", type=int, default=80)
+a.add_argument("--all", action="store_true")
+a.add_argument("--lines", type=int, default=None)
+o = a.parse_args()
+if o.kind == "chat":
+    chat(o.ref, 0 if o.all else o.tail)
+elif o.kind == "term":
+    term(o.ref, o.lines or 2000)
+else:
+    doc(o.ref, 0 if o.all else o.lines or 400)
