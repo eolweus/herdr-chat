@@ -119,7 +119,18 @@ export class SidePanel {
     else this.items.push(item);
     this.byId.set(item.id, item);
     if (item.kind === "text") this.view.codes.prepareText(`side:${item.id}`, item.text, theme());
+    if (this.atEnd()) this.stick = true;
+  }
+
+  // Read from the last layout, so it says where the view was before this item grew the content.
+  atEnd() {
+    const viewH = this.scroll.viewport_size().height;
+    return !viewH || this.scroll.offset().y + viewH >= this.scroll.content_size().height - 4;
+  }
+
+  latest(cx) {
     this.stick = true;
+    cx.notify();
   }
 
   row(item, t) {
@@ -140,8 +151,9 @@ export class SidePanel {
   }
 
   render(t) {
-    if (this.stick && this.items.length) { this.scroll.scroll_to_item(this.items.length - 1); this.stick = false; }
     const rows = this.items.map((i) => this.row(i, t)).filter(Boolean);
+    // One past the last row lands at the bottom; the last row itself would land at its top.
+    if (this.stick && rows.length) { this.scroll.scroll_to_item(rows.length); this.stick = false; }
     const btn = (id, label, tip, fn) => div().id(id).px(6).py(2).rounded(5).cursor_pointer().text_size(12).text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(fn).child(label);
     return v_flex().w(380).flex_none().h_full().border_l_1().border_color(t.border).bg(t.background)
@@ -151,7 +163,12 @@ export class SidePanel {
         .child(btn("side-new", "New", "Start over with a fresh fork", (_e, cx) => this.fresh(cx)))
         .child(btn("side-close", "✕", "Close the side chat (Cmd-;)", (_e, cx) => this.close(cx))))
       .child(rows.length
-        ? v_flex().id("side-transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8).children(rows)
+        ? div().relative().flex_1().min_h(0).flex().flex_col()
+          .child(v_flex().id("side-transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
+            .on_scroll_wheel((_e, cx) => cx.notify()).children(rows))
+          .when(!this.atEnd(), (el) => el.child(v_flex().absolute().bottom(10).w_full().px(16).items_center()
+            .child(div().id("side-jump").px(12).py(5).rounded(14).bg(t.raised).border_1().border_color(t.border)
+              .text_size(12).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.latest(cx)).child("↓ Latest"))))
         : v_flex().flex_1().items_center().justify_center().px(24).gap(6).text_size(12.5).text_color(t.dim)
           .child(div().text_center().child("Ask about this chat without interrupting it."))
           .child(div().text_center().child("Claude can read files here but not change anything.")))
