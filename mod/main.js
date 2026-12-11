@@ -1525,7 +1525,6 @@ export default class HerdrChat extends View {
     this.dragging = true;
     this.following = false;
     this.stick = false;
-    cx.notify();
   }
 
   dragEnd(cx) {
@@ -1564,7 +1563,7 @@ export default class HerdrChat extends View {
     const at = viewH && !this.following ? y : Math.max(0, total - view);
     // The row at the top of the view stays live, so it never swaps to a blank of a stale height under the person.
     const keep = new Set([lastUser, this.target, this.find.current()?.id, this.anchor?.id]);
-    const live = new Set(), measure = [], loading = new Map();
+    const live = new Set(), measure = [];
     const prev = this.anchor;
     let top = 10 + head + slack, prevTop = null;
     const tops = [];
@@ -1578,7 +1577,6 @@ export default class HerdrChat extends View {
         // Mid-drag a row is measured unseen but keeps its blank, so the content's height holds still under the thumb.
         else if (!this.heldHeights?.has(b.id) && measure.length < MEASURE_PER_FRAME) measure.push(b);
       }
-      if (!live.has(b.id) && top < y + view && top + h > y) loading.set(b.id, (Math.max(top, y) + Math.min(top + h, y + view)) / 2 - top);
       top += h;
     });
     // Rows above the view that changed height would push what's on screen. The slack above them takes up the change,
@@ -1603,7 +1601,7 @@ export default class HerdrChat extends View {
       this.scroll.scroll_to_item(this.findMark ? 3 : 2);
     }
     this.liveY = y;
-    return { live, measure, fix, loading };
+    return { live, measure, fix };
   }
 
   measured(id, height, cx, kind) {
@@ -1750,7 +1748,11 @@ export default class HerdrChat extends View {
       this.stick = false;
     }
     const zoom = settings().zoom || 1;
-    const { live, measure, fix, loading } = this.liveRows(shown, zoom);
+    // Herdr drops a scrollbar thumb drag when the transcript renders differently, so mid-drag it renders as it did before.
+    let { live, measure, fix } = this.liveRows(shown, zoom);
+    if (this.dragging && this.dragFrame) ({ live, measure } = this.dragFrame);
+    const jumpShown = this.dragging && this.dragFrame ? this.dragFrame.jumpShown : !this.following;
+    if (!this.dragging) this.dragFrame = { live, measure, jumpShown };
     const transcript = v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pt(10)
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .on_window_mouse_move((e, cx) => this.dragMove(e, cx))
@@ -1763,8 +1765,7 @@ export default class HerdrChat extends View {
         .when((this.slack ?? 0) > 0, (el) => el.child(div().id("slack").flex_none().h(this.slack)))
         .children(shown.map((i) => !live.has(i.id)
           ? div().id(`row-${i.id}`).relative().w_full().flex_none().h(this.rowHeight(i.id, zoom, i.kind))
-            .when(loading.has(i.id), (el) => el.child(div().absolute().top(loading.get(i.id) - 9).left(0).right(0).flex().justify_center()
-              .text_size(12).text_color(t.dim).child("Loading…")))
+            .flex().items_center().justify_center().text_size(12).text_color(t.dim).child("Loading…")
           : v_flex().id(`row-${i.id}`).w_full().items_center()
             .on_size_change((size, cx) => this.measured(i.id, size.height, cx, i.kind))
             .child(this.renderItem(i, t, children).max_w(880))))
@@ -1818,7 +1819,7 @@ export default class HerdrChat extends View {
           .on_mouse_down("right", (e, cx) => openChatMenu(this, e, cx))
           .child(transcript)
           .when(this.find.open, (el) => el.child(this.find.render(t)))
-          .when(!this.following, (el) => el.child(v_flex().absolute().bottom(10).w_full().px(16).items_center()
+          .when(jumpShown, (el) => el.child(v_flex().absolute().bottom(10).w_full().px(16).items_center()
             .child(div().id("jump").px(12).py(5).rounded(14).bg(t.raised).border_1().border_color(t.border)
               .text_size(12).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.jump(cx)).child("↓ Latest"))))
           : this.empty(t))
