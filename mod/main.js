@@ -473,16 +473,11 @@ export default class HerdrChat extends View {
   }
 
   send(o) {
+    // A message sent from a find jump goes to the end of the chat, where its reply will be.
+    if (o.type === "prompt" && this.newerLeft) this.goLatest();
     this.ws?.write(JSON.stringify(o)).catch(() => {});
   }
 
-  moveTo(cwd, cx) {
-    if (!cwd || cwd === this.cwd) return;
-    // A message sent from a find jump goes to the end of the chat, where its reply will be.
-    if (o.type === "prompt" && this.newerLeft) this.goLatest();
-    this.cwd = cwd;
-    this.branch = null;
-    this.links = new FileLinks();
   goLatest() {
     this.newerLeft = 0;
     this.below = 0;
@@ -512,6 +507,11 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
+  moveTo(cwd, cx) {
+    if (!cwd || cwd === this.cwd) return;
+    this.cwd = cwd;
+    this.branch = null;
+    this.links = new FileLinks();
     this.readFolder(cx);
     this.publish();
     cx.notify();
@@ -525,24 +525,24 @@ export default class HerdrChat extends View {
     else if (m.type === "auth") await this.openAuth(m.server, m.url);
     else if (m.type === "show_file") openFile(cx, m.path, this.machine, { line: m.line ?? null, beside: this.pane, mark: m.mark ?? null });
     else if (m.type === "state") this.setState(m.state);
+    else if (m.type === "search") this.find?.gotAll(m, cx);
     else if (m.type === "cwd") this.moveTo(m.cwd, cx);
     else if (m.type === "snapshot") {
       this.moveTo(m.cwd, cx);
       this.handoff = m.handoff ?? null;
       this.side.restore(m.side);
-    else if (m.type === "search") this.find?.gotAll(m, cx);
       this.items = [];
       this.byId.clear();
       this.staged = null;
       this.restore = null;
       this.loadingOlder = false;
+      this.loadingNewer = false;
+      this.newerLeft = 0;
+      this.below = 0;
       this.olderAvailable = Boolean(m.older);
       this.prefetch = INITIAL_PAGES - 1;
       this.asked.clear();
       for (const item of m.items) await this.upsert(item, false);
-      this.loadingNewer = false;
-      this.newerLeft = 0;
-      this.below = 0;
       this.setState(m.state);
       this.stick = true;
       this.recent = null;
@@ -557,11 +557,6 @@ export default class HerdrChat extends View {
       // Still loading until the page is merged, so the loading row stays put meanwhile.
       if (older.length) this.staged = older;
       else this.loadingOlder = false;
-    } else if (m.type === "image") {
-      if (!m.data) return;
-      const rel = imageRel(m.item, m.i, m.mime);
-      await fs.writeFile(`${appHome()}/${rel}`, Buffer.from(m.data, "base64")).then(() => this.images.set(`${m.item}:${m.i}`, rel), () => {});
-    } else if (m.type === "sessions") this.recent = m.sessions;
     } else if (m.type === "around") await this.jumpTo(m, cx);
     else if (m.type === "newer") {
       this.loadingNewer = false;
@@ -569,6 +564,11 @@ export default class HerdrChat extends View {
       for (const item of m.items) await this.upsert(item, false);
       this.newerLeft = m.newer;
       this.below = m.newer * ROW_GUESS;
+    } else if (m.type === "image") {
+      if (!m.data) return;
+      const rel = imageRel(m.item, m.i, m.mime);
+      await fs.writeFile(`${appHome()}/${rel}`, Buffer.from(m.data, "base64")).then(() => this.images.set(`${m.item}:${m.i}`, rel), () => {});
+    } else if (m.type === "sessions") this.recent = m.sessions;
     else if (m.type === "rewind_check" && this.confirm?.id === m.id) this.confirm.files = m.files;
     else if (m.type === "summary" && this.since.card?.asked === m.id) Object.assign(this.since.card, m.error ? { error: m.error } : { summary: m.text || null });
     else if (m.type === "forked" && this.forking?.id === m.id) {
@@ -590,12 +590,12 @@ export default class HerdrChat extends View {
 
   tick(cx) {
     if (this.gone) return;
+    this.find?.pump(cx);
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
     if (!this.pane || (shared(`herdr-chat:owner:${this.pane}`) ?? this.key) !== this.key) this.findPane();
     // A tab's chat count changes without any message, so its name is checked now and then.
     if (this.pane && Date.now() - (this.tabCheckedAt ?? 0) > 2000) {
       this.tabCheckedAt = Date.now();
-    this.find?.pump(cx);
       const first = this.firstLine();
       this.nameTab(this.handoff?.title ?? this.state.title ?? first, first);
     }
@@ -641,11 +641,6 @@ export default class HerdrChat extends View {
     else if (c === "signin" && shared("herdr-chat:signin")?.key === this.key) this.signIn(shared("herdr-chat:signin").server);
   }
 
-  checkReload() {
-    const r = shared("herdr-chat:reload");
-    if (!(r?.at > (this.born ?? 0)) || this.reloading || (r.machine !== "all" && r.machine !== (this.machine ?? null))) return;
-    if (this.pane) { this.reloading = true; return this.reload(false); }
-    this.softReload();
   // Whether a command for the focused pane is for this chat; one whose pane isn't known yet goes by its box having focus.
   mineFocused() {
     if (!this.pane && this.focusedInput) this.findPane(true);
@@ -653,6 +648,11 @@ export default class HerdrChat extends View {
     return Boolean(this.pane) && focused()?.pane === this.pane;
   }
 
+  checkReload() {
+    const r = shared("herdr-chat:reload");
+    if (!(r?.at > (this.born ?? 0)) || this.reloading || (r.machine !== "all" && r.machine !== (this.machine ?? null))) return;
+    if (this.pane) { this.reloading = true; return this.reload(false); }
+    this.softReload();
   }
 
   // A chat that was never focused doesn't know its pane, so it can't be replaced; this redoes what init set up instead.
@@ -755,6 +755,10 @@ export default class HerdrChat extends View {
     }
     // Without a scroll since the last page, a page that failed to keep the view in place would pull in the next one.
     const asked = this.following || (this.wheeledAt ?? 0) > (this.committedAt ?? 0);
+    if (this.newerLeft && !this.dragging && !this.loadingNewer && this.items.length && y + viewH * 4 > this.scroll.content_size().height - this.below) {
+      this.loadingNewer = true;
+      this.send({ type: "newer", after: this.items.at(-1).id });
+    }
     if (this.olderAvailable && !this.dragging && !this.loadingOlder && this.items.length && ((asked && y < this.headH() + (this.slack ?? 0) + viewH) || this.prefetch > 0)) {
       if (this.prefetch > 0) this.prefetch--;
       this.loadingOlder = true;
@@ -763,10 +767,6 @@ export default class HerdrChat extends View {
     const zoom = settings().zoom || 1;
     let top = 10 + this.headH() + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
-    if (this.newerLeft && !this.dragging && !this.loadingNewer && this.items.length && y + viewH * 4 > this.scroll.content_size().height - this.below) {
-      this.loadingNewer = true;
-      this.send({ type: "newer", after: this.items.at(-1).id });
-    }
       const h = this.rowHeight(b.id, zoom, b.kind);
       if (top > y + 2 * viewH) break;
       if (top + h >= y - viewH) for (const item of this.blockItems(b)) this.fetchImages(item, cx);
@@ -1659,6 +1659,7 @@ export default class HerdrChat extends View {
   }
 
   jump(cx) {
+    if (this.newerLeft) this.goLatest();
     this.following = true;
     this.stick = true;
     cx.notify();
@@ -1677,7 +1678,6 @@ export default class HerdrChat extends View {
       case "group": return groupRow(item, t, this, children);
       case "handoff": return handoffCard(item.item, t, this);
     }
-    if (this.newerLeft) this.goLatest();
     return div();
   }
 
@@ -1769,6 +1769,7 @@ export default class HerdrChat extends View {
           : v_flex().id(`row-${i.id}`).w_full().items_center()
             .on_size_change((size, cx) => this.measured(i.id, size.height, cx, i.kind))
             .child(this.renderItem(i, t, children).max_w(880))))
+        .when((this.below ?? 0) > 0, (el) => el.child(div().id("below").flex_none().h(this.below)))
         .when(measure.length > 0, (el) => el.child(v_flex().id("measure").absolute().top(0).left(0).right(0).invisible()
           .children(measure.map((i) => v_flex().id(`measure-${i.id}`).w_full().items_center()
             .on_size_change((size, cx) => this.measured(i.id, size.height, cx, i.kind))
@@ -1791,7 +1792,6 @@ export default class HerdrChat extends View {
       // Revealing this marker scrolls by exactly the height the content above changed by.
       .when(Boolean(restore), (el) => el.child(div().id(`restore-${restore.n}`).absolute().top(restore.at - 1).left(0).w(1).h(1)
         .on_size_change((_s, cx) => this.mergeOlder(cx))))
-        .when((this.below ?? 0) > 0, (el) => el.child(div().id("below").flex_none().h(this.below)))
       .when(Boolean(fix), (el) => el.child(div().id(`anchor-${fix.n}`).absolute().top(fix.at - 1).left(0).w(1).h(1)));
     return h_flex().id("root").track_focus(this.handle).size_full().relative().bg(t.background).text_color(t.foreground)
       .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
