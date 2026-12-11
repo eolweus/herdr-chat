@@ -59,7 +59,9 @@ const ROW_GUESS = 60;
 const UNMEASURED_H = 400;
 // Cards holding input state lose it if blanked.
 const ALWAYS_LIVE = new Set(["permission", "question", "elicitation", "handoff"]);
-const MEASURE_PER_FRAME = 8;
+const MEASURE_PER_FRAME = 16;
+// Pages a chat loads when it opens: the snapshot and as many older pages right after it.
+const INITIAL_PAGES = 2;
 const windowActive = () => { try { return window.is_window_active(); } catch { return true; } };
 const olderCount = (older) => (typeof older === "number" ? older : older ? 100 : 0);
 const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -538,6 +540,7 @@ export default class HerdrChat extends View {
       this.olderAvailable = Boolean(m.older);
       this.left = olderCount(m.older);
       this.spacer = this.left * ROW_GUESS;
+      this.prefetch = INITIAL_PAGES - 1;
       this.asked.clear();
       for (const item of m.items) await this.upsert(item, false);
       this.loadingNewer = false;
@@ -771,7 +774,8 @@ export default class HerdrChat extends View {
       // Resizing mid-scroll would snap the view to the bottom during the overscroll bounce.
       if (sum && Date.now() - (this.wheeledAt ?? 0) > 1000 && Math.abs(want - this.spacer) > Math.max(viewH, this.spacer * 0.2)) { this.spacer = want; this.stick = true; cx.notify(); }
     }
-    if (this.olderAvailable && !this.dragging && !this.loadingOlder && asked && this.items.length && y < this.spacer + viewH * 3) {
+    if (this.olderAvailable && !this.dragging && !this.loadingOlder && this.items.length && ((asked && y < this.spacer + viewH * 3) || this.prefetch > 0)) {
+      if (this.prefetch > 0) this.prefetch--;
       this.loadingOlder = true;
       this.send({ type: "older", before: this.items[0].id });
     }
@@ -782,7 +786,7 @@ export default class HerdrChat extends View {
       this.loadingNewer = true;
       this.send({ type: "newer", after: this.items.at(-1).id });
     }
-      const h = this.rowHeight(b.id, zoom);
+      const h = this.rowHeight(b.id, zoom, b.kind);
       if (top > y + 2 * viewH) break;
       if (top + h >= y - viewH) for (const item of this.blockItems(b)) this.fetchImages(item, cx);
       top += h;
@@ -1546,6 +1550,9 @@ export default class HerdrChat extends View {
     this.pressed = false;
     if (!this.dragging) return;
     this.dragging = false;
+    // Heights measured off-screen during the drag land now; the quiet path keeps what's on screen still.
+    for (const [id, m] of this.pending ?? []) this.store(id, m.h, m.kind);
+    this.pending = null;
     const z = settings().zoom || 1;
     this.fromBottom = Math.max(0, (this.scroll.content_size().height - this.scroll.offset().y - this.scroll.viewport_size().height) * z);
     if (this.fromBottom < 4 && !this.newerLeft) this.following = true;
@@ -1567,31 +1574,32 @@ export default class HerdrChat extends View {
   liveRows(shown, zoom) {
     const y = this.scroll.offset().y, viewH = this.scroll.viewport_size().height;
     const view = viewH || 1000;
-    const pad = Math.max(view, 400) * 1.5;
+    const pad = Math.max(view, 400) * 2.5;
     const slack = this.slack ?? 0;
     let lastUser, total = 10 + this.spacer + slack;
     for (const b of shown) {
       if (b.kind === "user") lastUser = b.id;
-      total += this.rowHeight(b.id, zoom);
+      total += this.rowHeight(b.id, zoom, b.kind);
     }
     // Before the first layout, or while following, the view is at the bottom whatever the last offset said.
     const at = viewH && !this.following ? y : Math.max(0, total - view);
     // The row at the top of the view stays live, so it never swaps to a blank of a stale height under the person.
     const keep = new Set([lastUser, this.target, this.find.current()?.id, this.anchor?.id]);
-    const live = new Set(), measure = [];
+    const live = new Set(), measure = [], loading = new Map();
     const prev = this.anchor;
     let top = 10 + this.spacer + slack, prevTop = null;
     const tops = [];
     shown.forEach((b, n) => {
-      const h = this.rowHeight(b.id, zoom);
+      const h = this.rowHeight(b.id, zoom, b.kind);
       tops.push(top);
       if (b.id === prev?.id) prevTop = top;
       if (n >= shown.length - 3 || keep.has(b.id) || ALWAYS_LIVE.has(b.kind) || (top + h >= at - pad && top <= at + view + pad)) {
         // Measured unseen first, so the row lands at its real height in the same frame the slack absorbs it.
         if (this.heights.has(b.id) || this.following || n >= shown.length - 3) live.add(b.id);
-        // A row measured mid-drag would change the content's height under the thumb, so it waits for the release.
-        else if (!this.dragging && measure.length < MEASURE_PER_FRAME) measure.push(b);
+        // Mid-drag a row is measured unseen but keeps its blank, so the content's height holds still under the thumb.
+        else if (!this.pending?.has(b.id) && measure.length < MEASURE_PER_FRAME) measure.push(b);
       }
+      if (this.dragging && !live.has(b.id) && top < y + view && top + h > y) loading.set(b.id, (Math.max(top, y) + Math.min(top + h, y + view)) / 2 - top);
       top += h;
     });
     // Rows above the view that changed height would push what's on screen. The slack above them takes up the change,
@@ -1600,11 +1608,15 @@ export default class HerdrChat extends View {
     const d = quiet && prevTop != null ? prevTop - prev.top : 0;
     const absorbed = Math.min(d, slack);
     let next = slack - absorbed, by = d - absorbed;
-    if (quiet && next > 0 && y + by < 10 + this.spacer + next + view) { by -= next; next = 0; }
+    // Growth the slack can't take comes out of the space kept for unloaded history, which is a guess anyway, before any scroll.
+    const took = by > 0 ? Math.min(by, this.spacer) : 0;
+    by -= took;
+    if (quiet && next > 0 && y + by < 10 + this.spacer - took + next + view) { by -= next; next = 0; }
     this.slack = next;
+    if (took) this.spacer -= took;
     // The first row starting in view, where the view lands after this frame: a long row straddling the top edge then grows
     // or shrinks above it, so what's on screen holds still instead of the long row's top.
-    const shift = next - slack, landed = y + by;
+    const shift = next - slack - took, landed = y + by;
     let k = tops.findIndex((tp) => tp + shift >= landed);
     if (k < 0) k = shown.length - 1;
     this.anchor = k >= 0 ? { id: shown[k].id, top: tops[k] + shift } : null;
@@ -1616,10 +1628,14 @@ export default class HerdrChat extends View {
       this.scroll.scroll_to_item(this.findMark ? 3 : 2);
     }
     this.liveY = y;
-    return { live, measure, fix };
+    return { live, measure, fix, loading };
   }
 
-  measured(id, height, cx) {
+  measured(id, height, cx, kind) {
+    if (this.dragging) {
+      (this.pending ??= new Map()).set(id, { h: height, kind });
+      return void cx.notify();
+    }
     const old = this.heights.get(id);
     if (old === height) return;
     // Some rows, such as a wide Markdown table, flip between two heights on every render; following them loops re-anchoring forever.
@@ -1627,12 +1643,24 @@ export default class HerdrChat extends View {
     const back = f?.from === height && now - f.at < 1000;
     if (back && f.n >= 2) { f.at = now; return; }
     this.flips.set(id, { from: old, at: now, n: back ? f.n + 1 : 1 });
-    this.heights.set(id, height);
+    this.store(id, height, kind);
     if (!this.following) cx.notify();
   }
 
-  rowHeight(id, zoom) {
-    const h = this.heights.get(id);
+  // A row's first height also feeds the median for its kind, which unmeasured rows of that kind stand in at.
+  store(id, height, kind) {
+    if (!this.heights.has(id) && kind) {
+      const s = (this.samples ??= new Map()).get(kind) ?? { hs: [], n: 0 };
+      s.hs.push(height);
+      if (s.hs.length > 99) s.hs.shift();
+      this.samples.set(kind, s);
+      if (s.n++ % 8 === 0) (this.medians ??= new Map()).set(kind, [...s.hs].sort((x, y) => x - y)[s.hs.length >> 1]);
+    }
+    this.heights.set(id, height);
+  }
+
+  rowHeight(id, zoom, kind) {
+    const h = this.heights.get(id) ?? (kind ? this.medians?.get(kind) : null);
     return h == null ? UNMEASURED_H : h / zoom;
   }
 
@@ -1642,7 +1670,7 @@ export default class HerdrChat extends View {
     let top = 10 + this.spacer + (this.slack ?? 0);
     for (const b of this.lastShown ?? []) {
       if (b.id === id) break;
-      top += this.rowHeight(b.id, zoom);
+      top += this.rowHeight(b.id, zoom, b.kind);
     }
     this.following = false;
     this.stick = false;
@@ -1747,7 +1775,7 @@ export default class HerdrChat extends View {
       this.stick = false;
     }
     const zoom = settings().zoom || 1;
-    const { live, measure, fix } = this.liveRows(shown, zoom);
+    const { live, measure, fix, loading } = this.liveRows(shown, zoom);
     const transcript = v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pt(10)
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .on_window_mouse_move((e, cx) => this.dragMove(e, cx))
@@ -1758,13 +1786,15 @@ export default class HerdrChat extends View {
         .when(this.spacer > 0, (el) => el.child(div().flex_none().h(this.spacer)))
         .when((this.slack ?? 0) > 0, (el) => el.child(div().id("slack").flex_none().h(this.slack)))
         .children(shown.map((i) => !live.has(i.id)
-          ? div().id(`row-${i.id}`).w_full().flex_none().h(this.rowHeight(i.id, zoom))
+          ? div().id(`row-${i.id}`).relative().w_full().flex_none().h(this.rowHeight(i.id, zoom, i.kind))
+            .when(loading.has(i.id), (el) => el.child(div().absolute().top(loading.get(i.id) - 9).left(0).right(0).flex().justify_center()
+              .text_size(12).text_color(t.dim).child("Loading…")))
           : v_flex().id(`row-${i.id}`).w_full().items_center()
-            .on_size_change((size, cx) => this.measured(i.id, size.height, cx))
+            .on_size_change((size, cx) => this.measured(i.id, size.height, cx, i.kind))
             .child(this.renderItem(i, t, children).max_w(880))))
         .when(measure.length > 0, (el) => el.child(v_flex().id("measure").absolute().top(0).left(0).right(0).invisible()
           .children(measure.map((i) => v_flex().id(`measure-${i.id}`).w_full().items_center()
-            .on_size_change((size, cx) => this.measured(i.id, size.height, cx))
+            .on_size_change((size, cx) => this.measured(i.id, size.height, cx, i.kind))
             .child(this.renderItem(i, t, children).max_w(880))))))
         .when(Boolean(this.since.card), (el) => el.child(v_flex().id("since-row").w_full().items_center().px(16).pt(4).pb(12)
           .child(sinceCard(this.since.card, this.items, this.state.busy, t, {
