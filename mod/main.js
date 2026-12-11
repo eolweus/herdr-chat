@@ -1818,7 +1818,7 @@ export default class HerdrChat extends View {
       .child(v_flex().flex_1().min_w(0).h_full()
         .when(this.conn !== "connected", (el) => el.child(this.banner(t)))
         .when(Boolean(this.handoff), (el) => el.child(handoffStrip(this, t)))
-        .child(shown.length ? div().relative().flex_1().min_h(0).flex().flex_col()
+        .child(shown.length ? div().id("transcript-area").relative().flex_1().min_h(0).flex().flex_col()
           .on_mouse_down("right", (e, cx) => openChatMenu(this, e, cx))
           .child(transcript)
           .when(this.find.open, (el) => el.child(this.find.render(t)))
