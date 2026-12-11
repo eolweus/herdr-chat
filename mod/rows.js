@@ -220,15 +220,14 @@ export function endRow(item, t, view) {
   const copied = view.copied === item.id;
   // Laid out always and only faded in, so hovering never changes the row's height.
   const shown = view.hoverEnd === item.id || copied;
-  return row().pt(2).pb(12).child(h_flex().gap(10).items_center().text_size(11.5).opacity(shown ? 1 : 0)
-    .child(div().text_color(item.error ? t.blocked : t.dim).child(item.error ? `Stopped: ${item.error}` : item.ms ? `Done in ${seconds(item.ms)}` : "Done"))
-    .when(Boolean(item.at), (el) => el.child(div().id(`at-${item.id}`).text_color(t.dim).tooltip(new Date(item.at).toLocaleString()).child(ago(item.at))))
-    .when(Boolean(view.replyFor(item.id)), (el) => el.child(div().id(`copy-${item.id}`).text_color(copied ? t.done : t.dim).cursor_pointer()
-      .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => view.copyReply(item.id, cx)).child(copied ? "Copied" : "Copy"))
-      .child(div().id(`quote-${item.id}`).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .tooltip("Quote this reply in your next message").on_click((_e, cx) => view.addQuote(view.replyFor(item.id), cx)).child("Quote"))
-      .child(div().id(`aside-${item.id}`).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .tooltip("Ask about this reply in a side chat").on_click((_e, cx) => view.side.quote(view.replyFor(item.id), cx)).child("Ask on the side"))))
+  const reply = Boolean(view.replyFor(item.id));
+  return row().pb(8).child(h_flex().gap(2).items_center().text_size(11.5).opacity(shown ? 1 : 0)
+    .when(reply, (el) => el
+      .child(iconButton(`copy-${item.id}`, copied ? "check" : "copy", copied ? "Copied" : "Copy this reply", t, (_e, cx) => view.copyReply(item.id, cx), copied))
+      .child(iconButton(`aside-${item.id}`, "message-circle-question", "Ask about this reply in a side chat", t,
+        (_e, cx) => view.side.quote(view.replyFor(item.id), cx))))
+    .child(div().ml(reply ? 6 : 0).text_color(item.error ? t.blocked : t.dim).child(item.error ? `Stopped: ${item.error}` : item.ms ? `Done in ${seconds(item.ms)}` : "Done"))
+    .when(Boolean(item.at), (el) => el.child(div().id(`at-${item.id}`).ml(8).text_color(t.dim).tooltip(new Date(item.at).toLocaleString()).child(ago(item.at)))))
     .children(referencesRow(view.docRefsFor(item.id), t, view))
     .children(view.authFor(item.id).map((m) => signInRow(m, t, view)));
 }
