@@ -1091,6 +1091,17 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
+  // Moving between rows reports the new row's enter before the old row's leave, so only leaving the last row entered clears it.
+  hoverTurn(id, end, hovered, cx) {
+    if (hovered) this.hoverAt = id;
+    else if (this.hoverAt === id) this.hoverAt = null;
+    else return;
+    const next = hovered ? end ?? null : null;
+    if (next === this.hoverEnd) return;
+    this.hoverEnd = next;
+    cx.notify();
+  }
+
   hoverRow(id, hovered, cx) {
     if (hovered && this.hoverUser !== id) this.hoverUser = id;
     else if (!hovered && this.hoverUser === id) this.hoverUser = null;
@@ -1750,6 +1761,14 @@ export default class HerdrChat extends View {
       this.scroll.scroll_to_item(1);
       this.stick = false;
     }
+    // Each row's turn is named by its end row, which shows while the pointer is anywhere on the turn.
+    const turnOf = new Map();
+    for (let k = shown.length - 1, end = null; k >= 0; k--) {
+      const b = shown[k];
+      if (b.kind === "turn_end") end = b.id;
+      else if (b.kind === "user") end = null;
+      if (end) turnOf.set(b.id, end);
+    }
     const zoom = settings().zoom || 1;
     // Herdr drops a scrollbar thumb drag when the transcript renders differently, so mid-drag it renders as it did before.
     let { live, measure, fix } = this.liveRows(shown, zoom);
@@ -1771,6 +1790,7 @@ export default class HerdrChat extends View {
             .flex().items_center().justify_center().text_size(12).text_color(t.dim).child("Loading…")
           : v_flex().id(`row-${i.id}`).w_full().items_center()
             .on_size_change((size, cx) => this.measured(i.id, size.height, cx, i.kind))
+            .on_hover((hovered, cx) => this.hoverTurn(i.id, turnOf.get(i.id), hovered, cx))
             .child(this.renderItem(i, t, children).max_w(880))))
         .when((this.below ?? 0) > 0, (el) => el.child(div().id("below").flex_none().h(this.below)))
         .when(measure.length > 0, (el) => el.child(v_flex().id("measure").absolute().top(0).left(0).right(0).invisible()

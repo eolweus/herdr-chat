@@ -13,6 +13,19 @@ const SPIN = ["◐", "◓", "◑", "◒"];
 
 export const seconds = (ms) => (ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`);
 
+// "6 min ago", "2 days ago", "1 week ago".
+export function ago(at) {
+  const s = Math.max(0, (Date.now() - at) / 1000);
+  const n = (v, unit) => `${v} ${unit}${v === 1 ? "" : "s"} ago`;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return n(Math.floor(s / 3600), "hour");
+  if (s < 604800) return n(Math.floor(s / 86400), "day");
+  if (s < 2629800) return n(Math.floor(s / 604800), "week");
+  if (s < 31557600) return n(Math.floor(s / 2629800), "month");
+  return n(Math.floor(s / 31557600), "year");
+}
+
 const row = () => v_flex().w_full().px(22).py(5);
 
 const clock = (ms) => {
@@ -205,8 +218,11 @@ export function noticeRow(item, t) {
 
 export function endRow(item, t, view) {
   const copied = view.copied === item.id;
-  return row().pt(2).pb(12).child(h_flex().gap(10).items_center().text_size(11.5)
-    .child(div().text_color(item.error ? t.blocked : t.dim).child(item.error ? `Stopped: ${item.error}` : `Done in ${seconds(item.ms)}`))
+  // Laid out always and only faded in, so hovering never changes the row's height.
+  const shown = view.hoverEnd === item.id || copied;
+  return row().pt(2).pb(12).child(h_flex().gap(10).items_center().text_size(11.5).opacity(shown ? 1 : 0)
+    .child(div().text_color(item.error ? t.blocked : t.dim).child(item.error ? `Stopped: ${item.error}` : item.ms ? `Done in ${seconds(item.ms)}` : "Done"))
+    .when(Boolean(item.at), (el) => el.child(div().id(`at-${item.id}`).text_color(t.dim).tooltip(new Date(item.at).toLocaleString()).child(ago(item.at))))
     .when(Boolean(view.replyFor(item.id)), (el) => el.child(div().id(`copy-${item.id}`).text_color(copied ? t.done : t.dim).cursor_pointer()
       .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => view.copyReply(item.id, cx)).child(copied ? "Copied" : "Copy"))
       .child(div().id(`quote-${item.id}`).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
