@@ -8,6 +8,7 @@ import { CodeCache } from "./markdown.js";
 import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js";
 import { tokenizeRefs, unflattenRefs } from "./refs.js";
 import { loadBox, saveBox } from "./boxdraft.js";
+import { stripTabDocs, tabDocs } from "./tabdocs.js";
 import { agentMessages, userRow, textRow, thinkingRow, toolRow, noticeRow, endRow, groupRow } from "./rows.js";
 import { Viewer } from "./viewer.js";
 import { Panel } from "./panel.js";
@@ -994,7 +995,7 @@ export default class HerdrChat extends View {
       if (waiting.kind === "permission") this.answer({ item: waiting.id, decision: "deny", message: text }, cx);
       else this.answer({ item: waiting.id, answers: null, message: `The user replied instead of picking: ${text}` }, cx);
     }
-    this.prompt(withQuotes(this.quotesOut(), text), this.attachments.filter((a) => a.data).map(({ type, data }) => ({ type, data })), priority);
+    this.prompt(withQuotes(this.quotesOut(), text) + tabDocs(this), this.attachments.filter((a) => a.data).map(({ type, data }) => ({ type, data })), priority);
     this.clearInput();
     this.attachments = [];
     this.quotes = [];
@@ -1120,7 +1121,7 @@ export default class HerdrChat extends View {
     if (!c) return;
     this.confirm = null;
     this.send({ type: "rewind", id: c.id, files: Boolean(c.restore && c.files?.length) });
-    const { quotes, body } = splitQuotes(c.text ?? "");
+    const { quotes, body } = splitQuotes(stripTabDocs(c.text));
     this.quotes = [...quotes.map((q) => ({ text: q.text, input: this.quoteInput(q.comment) })), ...this.quotes];
     const draft = this.input.value();
     this.setDraft(draft && body ? `${body}\n\n${draft}` : body || draft);

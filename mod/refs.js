@@ -7,6 +7,13 @@ import { openFile } from "./filelinks.js";
 const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)/g;
 const OPEN = "⟪", CLOSE = "⟫";
 
+// Same format as files-work's Copy reference (herdr-mods files-work/tab.js).
+export function docRef(path, machine, line) {
+  const m = machine ?? "mac", name = path.split("/").pop().replace(/["\\]/g, "\\$&");
+  const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: ~/dotfiles/bin/herdr-ref doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
+}
+
 export function findRefs(text) {
   return [...(text ?? "").matchAll(REF)].map((m) => {
     const [, kind, name, where, cmd, space, place, doc, docAt, docTarget] = m;

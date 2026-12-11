@@ -3,6 +3,7 @@ import { v_flex, h_flex, Input } from "gpui-base";
 import { markdown, codeBlock, diffBlock } from "./markdown.js";
 import { quoteBlock, splitQuotes } from "./quote.js";
 import { refPills, userText } from "./refs.js";
+import { stripTabDocs } from "./tabdocs.js";
 import { referencesRow } from "./docmark.js";
 
 const DIFF_TOOLS = ["Edit", "MultiEdit", "Write"];
@@ -105,7 +106,8 @@ export function userRow(item, t, view) {
   const msgs = agentMessages(item.text);
   if (msgs?.length) return agentRow(item, msgs, t, view);
   const c = view.confirm?.id === item.id ? view.confirm : null;
-  const { quotes, body } = splitQuotes(item.text);
+  const { quotes, body: full } = splitQuotes(item.text);
+  const body = stripTabDocs(full);
   return row().id(`user-${item.id}`).items_end().pt(10).pb(2)
     .on_hover((hovered, cx) => view.hoverRow(item.id, hovered, cx))
     .child(
@@ -122,7 +124,7 @@ export function userRow(item, t, view) {
         }))))
       .children(quotes.map((q) => quoteBlock(q, t)))
       .when(Boolean(body), (el) => el.child(view.find.userBody(item.id, body, t) ?? userText(`utext-${item.id}`, body)))
-      .children(body ? [refPills(body, t, `ref-${item.id}`)].filter(Boolean) : []))
+      .children([refPills(full, t, `ref-${item.id}`)].filter(Boolean)))
     .child(c ? rewindConfirm(c, t, view) : messageActions(item, t, view));
 }
 
