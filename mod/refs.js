@@ -1,14 +1,19 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
-import { panes, run, shared, spaces } from "herdr";
+import { focused, panes, run, shared, spaces } from "herdr";
+import { openFile } from "./filelinks.js";
 
 // What "Copy reference" in the sidebar menu (herdr-mods' space-sections) puts on the clipboard.
-const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*/g;
+const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)/g;
 const OPEN = "⟪", CLOSE = "⟫";
 
 export function findRefs(text) {
   return [...(text ?? "").matchAll(REF)].map((m) => {
-    const [, kind, name, where, cmd, space, place] = m;
+    const [, kind, name, where, cmd, space, place, doc, docAt, docTarget] = m;
+    if (doc !== undefined) {
+      const [, machine, path, line] = docTarget.match(/^([^:]+):(.*?)(?::(\d+))?$/);
+      return { full: m[0], at: m.index, kind: "doc", name: doc || "untitled", where: docAt, machine: machine === "mac" ? null : machine, path: decodeURIComponent(path), line: line ? Number(line) : null };
+    }
     if (space !== undefined) {
       const chats = [...m[0].matchAll(/^- chat "((?:[^"\\]|\\.)*)" \(([^)]*)\).*herdr-ref chat (\S+)$/gm)];
       if (chats.length === 1) {
@@ -43,7 +48,7 @@ export function shortRefs(text) {
   return out;
 }
 
-const KIND = { chat: ["bot", "Chat"], terminal: ["terminal", "Terminal"], space: ["folder", "Space"] };
+const KIND = { chat: ["bot", "Chat"], terminal: ["terminal", "Terminal"], space: ["folder", "Space"], doc: ["file", "Doc"] };
 
 function pill(r, t) {
   const [icon] = KIND[r.kind];
@@ -59,9 +64,9 @@ export function refToken(token, t) {
   return r ? pill(r, t) : null;
 }
 
-export function openRefToken(event) {
+export function openRefToken(event, cx) {
   const r = findRefs(unflattenRefs(event.token.text))[0];
-  if (r) goTo(r);
+  if (r) goTo(r, cx);
 }
 
 // The references a sent message carries, as pills under it.
@@ -70,11 +75,15 @@ export function refPills(text, t, idPrefix) {
   if (!found.length) return null;
   return h_flex().gap(6).flex_wrap().justify_end().children(found.map((r, i) => div().id(`${idPrefix}-${i}`).cursor_pointer()
     .hover((s) => s.opacity(0.8)).tooltip(`${KIND[r.kind][1]} on ${r.where}. Click to go to it if it's open.`)
-    .on_click((_e, cx) => { cx.stop_propagation(); goTo(r); })
+    .on_click((_e, cx) => { cx.stop_propagation(); goTo(r, cx); })
     .child(pill(r, t))));
 }
 
-function goTo(r) {
+function goTo(r, cx) {
+  if (r.kind === "doc") {
+    openFile(cx, r.path, r.machine, { line: r.line, beside: focused()?.pane ?? null });
+    return true;
+  }
   if (r.kind === "space") {
     const s = spaces().find((x) => x.name === r.name && (x.machine ?? null) === r.machine);
     if (s) run("space.select", { id: s.id });
@@ -113,5 +122,5 @@ export function userText(id, text) {
   }
   const { found, html } = hit;
   return TextView.html(id, html).selectable(true).text_size(14)
-    .on_link_click((url, cx) => { const r = found[Number(url.replace(/^herdr-ref:\/*/, ""))]; if (r) goTo(r); else cx.open_url(url); });
+    .on_link_click((url, cx) => { const r = found[Number(url.replace(/^herdr-ref:\/*/, ""))]; if (r) goTo(r, cx); else cx.open_url(url); });
 }
