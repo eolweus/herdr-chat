@@ -114,7 +114,17 @@ A **List / Graph** toggle at the top of the Machines tab. The graph shows the se
 | Activity | A small count on each line of the reads relayed and handoffs passed in the last hour |
 | No hub | Every machine standing alone, with a "Set a hub" button in the middle |
 
-Clicking a machine opens its row in the list. Clicking the hub opens the hub setting.
+The graph view has a **side pane** on the right, and the graph stays visible on the left. Clicking a node selects it, outlined in the accent colour, and the pane shows that node. Nothing selected shows the whole setup. The pane is the same content as the list view's machine row, so the list stays for when you want every machine at once.
+
+| Selected | Side pane shows |
+|---|---|
+| Nothing | Hub setting (the picker), machine count, connected/offline counts, open handoffs on the board |
+| A worker | Today's machine page for it: CPU, memory, swap and disk gauges, busiest processes, its Claude sessions with **Show**, listening ports, its colour. Plus its hub connection: status, last-seen time, reads and handoffs in the last hour, and **Make this the hub**. |
+| The hub | Hub role (worker hub or hub only), address, uptime, connected members, open handoffs with their sender and receiver, **Change hub…**. A worker hub also shows its machine page. |
+| A hub-only node that isn't the hub | Address, reachable or not, **Make this the hub**, **Remove** |
+| This Mac | Its machine page, and which machines it reaches over ssh |
+
+Escape or clicking empty space clears the selection. The pane is resizable, about 360 px by default, and the graph re-centres in what's left. The selection survives a refresh, so stats ticking every few seconds don't reset it.
 
 Mods can't draw lines directly: there's no canvas, and `svg()` takes a file. So the tab writes the lines as an SVG file into the mod's data folder, regenerated whenever the layout or a status changes, and shows it behind absolutely positioned machine boxes. Up to about 12 machines fit on one ring. More than that is unlikely for one person.
 
@@ -182,6 +192,6 @@ Read requests through the hub carry the asking engine's machine name. The target
 | 5 | Relayed reads through the hub | Fixes munin reading the Mac |
 | 6 | Store interface and `EngineStore`; move `board` into `bin/` on top of it | The board without the vault |
 | 7 | Hub picker with the typed confirmation and copying handoffs, workers' local copies, the "moved to X" redirect | Changing the hub safely, even when the old one is gone |
-| 7b | Graph view | Once there's real status to show |
+| 7b | Graph view with the side pane, reusing the machine page | Once there's real status to show |
 | 8 | Import from the vault folder, then retire `FolderStore` | Migration |
 | 9 | Slack mirror | Only if wanted |
