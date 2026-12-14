@@ -251,3 +251,23 @@ export const elicitMethods = {
     this.answer({ item: item.id, action: "accept", content: values }, cx);
   },
 };
+
+// A handoff held on its way in: everything it would start with, so the decision is made on the full text.
+export function handoffCard(h, t, view) {
+  const row = (label, value) => value ? h_flex().gap(8).min_w(0).text_size(12.5)
+    .child(div().flex_none().w(72).text_color(t.dim).child(label))
+    .child(div().flex_1().min_w(0).text_color(t.foreground).child(String(value))) : null;
+  const files = (h.files ?? []).map((f) => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`).join(", ");
+  return v_flex().w_full().px(22).py(6).child(card(t, true)
+    .child(div().text_size(13.5).font_semibold().child("Start this handoff?"))
+    .child(div().text_size(12.5).text_color(t.blocked).child(`Held: ${h.state?.held ?? "waiting for approval"}`))
+    .child(v_flex().gap(3).children([
+      row("From", h.from), row("To", h.to), row("Project", h.project), row("Branch", h.worktree), row("Kind", h.kind ?? "once"),
+      row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null), row("Files", files || null),
+    ].filter(Boolean)))
+    .child(div().max_h(520).overflow_hidden().p(10).rounded(8).bg(t.background)
+      .child(markdown(`handoff:${h.id}`, h.body || "(empty)", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied })))
+    .child(h_flex().gap(8)
+      .child(button(`approve-${h.id}`, "Approve and start", t, "primary", (_e, cx) => view.decide(h, true, cx)))
+      .child(button(`reject-${h.id}`, "Reject", t, "danger", (_e, cx) => view.decide(h, false, cx)))));
+}

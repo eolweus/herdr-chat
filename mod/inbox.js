@@ -4,7 +4,7 @@ import { home, machines, panes, props, run, settings, shared, spaces, theme } fr
 import { CodeCache, markdown } from "./markdown.js";
 import { agentMessages } from "./rows.js";
 import { FileLinks } from "./filelinks.js";
-import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
+import { elicitationCard, elicitMethods, handoffCard, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { AGENTS, agentIcon } from "./composer.js";
 import { endpoint } from "./engine.js";
 
@@ -53,8 +53,8 @@ export class Inbox {
         const res = await fetch(`${e.url}/api/pending`, { headers: { authorization: `Bearer ${e.token}` } });
         if (res.status === 401) this.ends.delete(machine);
         if (!res.ok) throw new Error(String(res.status));
-        const { pending } = await res.json();
-        this.byMachine.set(machine, { list: pending.map((p) => ({ ...p, machine })), at: Date.now() });
+        const { pending, held } = await res.json();
+        this.byMachine.set(machine, { list: pending.map((p) => ({ ...p, machine })), held: (held ?? []).map((h) => ({ ...h, machine })), at: Date.now() });
       } catch {
         const was = this.byMachine.get(machine);
         if (was && Date.now() - was.at > KEEP_MS) this.byMachine.delete(machine);
@@ -88,7 +88,23 @@ export class Inbox {
       const info = shared(`herdr-chat:pane:${p.pane}`);
       return { kind: "pane", id: `pane/${p.pane}`, name: firstLine(info?.title) || "Chat", where: [where(p), info?.folder].filter(Boolean).join(" · "), pane: p.pane, backend: info?.backend };
     });
-    return [...chats, ...stale, ...terms];
+    const handoffs = [...this.byMachine.values()].flatMap((m) => m.held ?? []).filter((h) => !this.answered.has(`ho:${h.id}`)).map((h) => ({
+      kind: "handoff", id: `ho/${h.machine ?? ""}/${h.id}`, name: firstLine(h.title || h.body) || "Handoff", where: `${h.from} → ${h.to}`, pane: null, handoff: h,
+    }));
+    return [...handoffs, ...chats, ...stale, ...terms];
+  }
+
+  async decide(h, approve, cx) {
+    this.answered.add(`ho:${h.id}`);
+    cx.notify();
+    try {
+      const e = await this.end(h.machine);
+      const res = await fetch(`${e.url}/api/board/approve`, { method: "POST", headers: { authorization: `Bearer ${e.token}`, "content-type": "application/json" }, body: JSON.stringify({ id: h.id, approve }) });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      this.answered.delete(`ho:${h.id}`);
+      cx.notify();
+    }
   }
 
   agent() {
@@ -173,7 +189,7 @@ export class Inbox {
           .child(div().truncate().text_size(11.5).text_color(t.muted).child(e.where)))
         .child(div().size(8).flex_none().rounded(4).bg(t.blocked));
     };
-    const detail = item
+    const detail = cur.kind === "handoff" ? handoffCard(cur.handoff, t, this) : item
       ? (item.kind === "question" ? questionCard(item, t, this) : item.kind === "elicitation" ? elicitationCard(item, t, this) : permissionCard(item, t, this))
       : div().px(22).text_size(13).text_color(t.muted).child(cur.kind === "terminal" ? "It's waiting in its terminal. Open it to answer." : "Its engine can't show the card here yet. Open the chat to answer.");
     const recent = cur.chat?.recent ?? [];
