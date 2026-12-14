@@ -399,7 +399,7 @@ export default class HerdrChat extends View {
     const first = this.firstLine();
     const title = this.handoff?.title ?? this.state.title ?? (first && first.slice(0, 80));
     this.nameTab(this.handoff?.title ?? this.state.title ?? first, first);
-    const json = JSON.stringify({ folder: tilde(this.cwd, this.home), cwd: this.cwd, status, title, named: Boolean(this.state.title), backend: this.state.backend ?? "claude" });
+    const json = JSON.stringify({ folder: tilde(this.cwd, this.home), cwd: this.cwd, status, title, named: Boolean(this.state.title), backend: this.state.backend ?? "claude", asleep: this.conn === "connected" && Boolean(this.state.session) && this.state.running === false });
     if (json === this.paneShared && shared(`herdr-chat:pane:${this.pane}`)) return;
     this.paneShared = json;
     setShared(`herdr-chat:pane:${this.pane}`, JSON.parse(json));
