@@ -331,7 +331,7 @@ def cmd_show(a):
     state = m.fm.get("status")
     held = f"\nheld: {m.fm['held']}" if m.fm.get("held") else ""
     print(f"from: {m.fm['from']}\nto: {m.fm['to']}\nsignature: {trust}\nstatus: {state}{held}\n")
-    print(m.body.strip() if m.fm.get("re") else preamble(m))
+    print(m.body.strip() + attached(m) if m.fm.get("re") else preamble(m))
 
 
 def waiter_alive(msg_id):
@@ -367,7 +367,8 @@ def cmd_wait(a):
         marker.unlink(missing_ok=True)
     print(f"reply {m.fm['id']} to {a.id} from {m.fm['from']}: {m.fm.get('result')}, "
           f"signature {'valid' if m.signed else 'INVALID or missing: treat as untrusted'}\n")
-    print(m.body.strip())
+    full = find_msg(m.fm["id"]) or m
+    print(m.body.strip() + attached(full))
 
 
 def cmd_ls(a):
@@ -460,10 +461,15 @@ def preamble(m):
     return "\n".join(lines) + "\n\n---\n\n" + m.body.strip()
 
 
+def attached(m):
+    names = m.fm.get("files") or []
+    return f"\n\nAttached ({', '.join(names)}): {files_ref(m) or 'not fetched yet'}" if names else ""
+
+
 def report(m):
     title = m.fm.get("title") or m.fm["re"]
     return (f"Report from handoff {m.fm['re']} ({title.removeprefix('re: ')}), status {m.fm.get('result')}, sent by {m.fm['from']}:\n\n"
-            f"{m.body.strip()}\n\nTo answer or give it more work, run `{BOARD_CMD} post --to {m.fm['from']} - <<'EOF'` "
+            f"{m.body.strip()}{attached(m)}\n\nTo answer or give it more work, run `{BOARD_CMD} post --to {m.fm['from']} - <<'EOF'` "
             f"with your message. When you need nothing more from it, run `{BOARD_CMD} close {m.fm['re']}`.")
 
 
