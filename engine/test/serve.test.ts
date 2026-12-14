@@ -74,3 +74,14 @@ test("a reader is cut off after too many reads a minute", async () => {
   for (let i = 0; i < 70; i++) last = await s.serveRead("mac", { kind: "doc", target: `${root}/proj/notes.md` }, local);
   expect(last.error).toMatch(/too many/);
 });
+
+test("the Mac refuses readers its list doesn't name, even without reads set", async () => {
+  await list();
+  s.setClosedByDefault(true);
+  expect(s.policyFor("mac")).toBeNull();
+  s.setClosedByDefault(false);
+  expect(s.neverServed("/Users/x/.zsh_history")).toBe(true);
+  expect(s.neverServed("/Users/x/Library/Application Support/Google/Chrome/Default/Cookies")).toBe(true);
+  expect(s.neverServed("/home/x/.local/state/herdr-chat/board.db")).toBe(true);
+  expect(s.neverServed("/home/x/projects/app/src/main.ts")).toBe(false);
+});

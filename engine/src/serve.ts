@@ -18,7 +18,18 @@ const NEVER = [
   /\/\.env(\.[^/]*)?$/, /\/\.envrc$/, /\/\.netrc$/, /\/\.git-credentials$/, /\/\.npmrc$/, /\/\.pypirc$/,
   /\/id_(rsa|dsa|ecdsa|ed25519)[^/]*$/, /\.(pem|key|p12|pfx|keychain-db|tpm|kdbx)$/i,
   /\/credentials(\.json)?$/i, /\/secrets?(\.[^/]*)?$/i, /\/token$/,
+  /\/\.local\/state\/herdr-chat(\/|$)/, /\/\.local\/share\/herdr-chat(\/|$)/, /\/\.local\/state\/agent-board(\/|$)/,
+  /\/\.(bash|zsh|python|node_repl|psql|mysql|sqlite|irb)_?history$/, /\/\.zsh_sessions(\/|$)/, /\/\.histfile$/,
+  /\/Library\/Application Support\/(Google|Chromium|BraveSoftware|Microsoft Edge|Arc|Firefox|com\.operasoftware)[^/]*(\/|$)/i,
+  /\/Library\/(Cookies|Safari|Mail|Messages|Accounts)(\/|$)/, /\/\.mozilla(\/|$)/, /\/\.config\/(google-chrome|chromium|BraveSoftware)(\/|$)/,
+  /\/\.codex\/auth\.json$/, /\/\.gemini(\/|$)/, /\/\.local\/share\/opencode\/auth\.json$/, /\/\.vault-token$/, /\.tfrc\.json$/,
+  /\/\.terraform\.d\/credentials/, /\/\.cargo\/credentials(\.toml)?$/, /\/\.pgpass$/, /\/\.config\/rclone(\/|$)/, /\/\.azure(\/|$)/,
+  /\/\.config\/(atlas|doctl|hub|netlify|vercel|fly|heroku)(\/|$)/, /\/\.atlas(\/|$)/,
 ];
+
+// The Mac's engine is closed to readers unless its policy names them, even under a list without `reads`.
+let closedByDefault = false;
+export const setClosedByDefault = (v: boolean) => { closedByDefault = v; };
 
 export const neverServed = (path: string) => NEVER.some((r) => r.test(path));
 
@@ -36,7 +47,7 @@ export function policyFor(reader: string): Policy | null {
   if (!list?.members.some((m) => m.machine === reader)) return null;
   const mine = list.members.find((m) => m.machine === me());
   if (!mine) return null;
-  if (!mine.reads) return { kinds: KINDS, folders: ["~"] };
+  if (!mine.reads) return closedByDefault ? null : { kinds: KINDS, folders: ["~"] };
   return mine.reads[reader] ?? null;
 }
 
