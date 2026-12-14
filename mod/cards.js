@@ -263,10 +263,12 @@ export function handoffCard(h, t, view) {
     .child(div().text_size(12.5).text_color(t.blocked).child(`Held: ${h.state?.held ?? "waiting for approval"}`))
     .child(v_flex().gap(3).children([
       row("From", h.from), row("To", h.to), row("Project", h.project), row("Branch", h.worktree), row("Kind", h.kind ?? "once"),
-      row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null), row("Files", files || null),
+      row("Base", h.base), row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null),
+      row("Closes", h.self_close ? "itself after replying done" : null), row("Files", files || null),
     ].filter(Boolean)))
-    .child(div().max_h(520).overflow_hidden().p(10).rounded(8).bg(t.background)
-      .child(markdown(`handoff:${h.id}`, h.body || "(empty)", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied })))
+    .child(div().text_size(11.5).text_color(t.dim).child(`The exact text the chat will get, ${h.body?.length ?? 0} characters:`))
+    .child(div().id(`handoff-body-${h.id}`).max_h(520).overflow_y_scrollbar().p(10).rounded(8).bg(t.background)
+      .text_size(12.5).font_family(view.mono).child(h.body || "(empty)"))
     .child(h_flex().gap(8)
       .child(button(`approve-${h.id}`, "Approve and start", t, "primary", (_e, cx) => view.decide(h, true, cx)))
       .child(button(`reject-${h.id}`, "Reject", t, "danger", (_e, cx) => view.decide(h, false, cx)))));
