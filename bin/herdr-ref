@@ -13,6 +13,7 @@ import os
 import shlex
 import subprocess
 import sys
+import urllib.request
 from urllib.parse import unquote
 from pathlib import Path
 
@@ -95,10 +96,48 @@ def render(lines):
     return out
 
 
+def engine_read(target, tail):
+    url = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777").rstrip("/") + "/api/read"
+    try:
+        token = Path("~/.config/herdr-chat/token").expanduser().read_text().strip()
+        body = json.dumps({"kind": "chat", "target": target, "tail": tail}).encode()
+        req = urllib.request.Request(url, body, {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.loads(r.read()).get("text")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            try:
+                msg = json.loads(e.read()).get("error", "")
+            except ValueError:
+                msg = ""
+            if msg and msg != "not found":
+                fail(msg)
+        return None
+    except Exception:
+        return None
+
+
 def chat(ref, tail):
     machine, _, key = ref.partition(":")
     if not key:
         fail("a chat reference looks like munin:<key>")
+    where = route(machine)
+    if where is None:
+        text = engine_read(key, tail)
+        if text is not None:
+            return print(text)
+    else:
+        args = f"chat {shlex.quote(ref)}" + (f" --tail {tail}" if tail else " --all")
+        script = f"if [ -x ~/.local/bin/herdr-ref ]; then exec ~/.local/bin/herdr-ref {args}; else exit 120; fi"
+        r = subprocess.run(["hc", "exec", "--on", where, "--timeout", "180", "sh", "-c", script], capture_output=True, text=True)
+        if r.returncode != 120:
+            sys.stdout.write(r.stdout)
+            sys.stderr.write(r.stderr)
+            sys.exit(r.returncode)
+    legacy_chat(machine, key, tail)
+
+
+def legacy_chat(machine, key, tail):
     local = json.loads(Path(os.path.expanduser(PANES)).read_text()) if Path(os.path.expanduser(PANES)).exists() else {}
     where = None if key in local else route(machine)
     panes = local if where is None else json.loads(sh(where, f"cat {PANES}")[1] or "{}")
