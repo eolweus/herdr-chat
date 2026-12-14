@@ -175,9 +175,9 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | Token | Where | Used for |
 |---|---|---|
 | Engine token | `~/.config/herdr-chat/token`, one per machine (exists today) | Local clients: the mod, `herdr-ref`, `board` |
-| App key | On the Mac only. Best: a P-256 key in the Secure Enclave through Secretive, which the Mac's engine signs with via `ssh-keygen -Y sign` and Secretive's agent, asking for Touch ID; the private key never leaves the chip. Without Secretive: Ed25519 in the Keychain. Only the Mac's engine signs, since it alone listens on 127.0.0.1 only; mods can't sign, so the app asks it. Switching keys is `herdr-members repin`. | Signing the member list, which only changes when machines are added, removed or isolated, or the screening model changes. Handoffs and reads use machine keys and never ask for Touch ID. |
+| App key | On the Mac only. Best: a P-384 key (Secretive's default; P-256 works too) in the Secure Enclave through Secretive, which the Mac's engine signs with via `ssh-keygen -Y sign` and Secretive's agent, asking for Touch ID; the private key never leaves the chip. Without Secretive: Ed25519 in the Keychain. Only the Mac's engine signs, since it alone listens on 127.0.0.1 only; mods can't sign, so the app asks it. Switching keys is `herdr-members repin`. | Signing the member list, which only changes when machines are added, removed or isolated, or the screening model changes. Handoffs and reads use machine keys and never ask for Touch ID. |
 | Pinned app key | `~/.config/herdr-chat/app-key.pub` on each machine, pinned the first time a list arrives through the app's own connection | Verifying member lists; a list signed by any other key is refused |
-| Machine keys | Ed25519 for signing and X25519 for encryption, in `~/.config/herdr-chat/machine-key.json` (mode 600), made on each machine. The private halves never leave it; the app collects the public halves with `herdr-members sync`. | Signing handoffs, replies and read requests; encryption between workers |
+| Machine keys | Ed25519 for signing and X25519 for encryption, in `~/.config/herdr-chat/machine-key.json` (mode 600), made on each machine. The private halves never leave it; the app collects the public halves with `herdr-members sync`. Later, in hardware where there is some (see [Hardware-backed machine keys](#hardware-backed-machine-keys)). | Signing handoffs, replies and read requests; encryption between workers |
 | Member list | Signed by the app key, pushed to every engine and the hub | Who is a member, their public keys, their read and handoff policies |
 
 There is no shared board key and no hub token: members prove who they are to the hub with their machine keys, so a stolen secret lets the thief act only as the one machine it came from, and taking a machine off the member list cuts it off.
@@ -245,8 +245,22 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 - **Audit log** on every machine: every relayed read and handoff, with sender, kind and whether it was allowed. Refusals show as the warning badge.
 - **Afterwards:** everything it sent is still verifiable as coming from it, so its past handoffs can be listed and reviewed.
 
+### Hardware-backed machine keys
+
+A machine key in a file can be copied by anything that reads it, and the copy works from anywhere. A key in hardware can only be used on that machine while it runs, never copied off.
+
+| Machine | Where the key goes |
+|---|---|
+| Mac | The Secure Enclave, made without Touch ID so it signs and decrypts silently |
+| Linux with a TPM 2.0 | The TPM, with no PIN |
+| VM | A virtual TPM (`swtpm` in KVM/QEMU, "TPM State" in Proxmox, the cloud providers' vTPMs). It protects against anything inside the VM, not against root on the host, which can read the vTPM's state. munin is a KVM VM with no TPM yet: add one on the host first. |
+| No hardware | The file, as today |
+
+Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P-256: ECDSA for signing, ECDH for encryption. The member list says which kind each machine has, and engines handle both. Machines can move one at a time.
+
 ### What this can't protect
 
+- **Machine keys still in files.** Anything that reads one can act as that machine from anywhere until it's isolated. Hardware keys narrow this to while the machine is running.
 - **The Mac itself.** It has ssh to everything and signs the member list. Keep it the best-protected machine.
 - **What's already on a compromised machine:** its repos, credentials and sessions. This design stops the spread, not the first breach.
 - **Credentials on workers.** A worker that takes handoffs and holds production credentials is a risk no hub design fixes. Keep those credentials off it, or behind approval.
@@ -280,6 +294,7 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 | Encryption between workers | An X25519 key per machine next to its signing key, public halves in the member list, Bun's built-in crypto |
 | Read scope | The per-member read policies (see Reads) |
 | Antigravity and ChatGPT | Full members through the backend contract |
+| Hardware machine keys | P-256 in the Secure Enclave or a TPM where there is one, Ed25519/X25519 files elsewhere; both kinds in the member list |
 
 ## Open questions
 
@@ -308,3 +323,4 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 | 8 | Import from the vault folder, then retire `FolderStore` | Migration |
 | 8b | ChatGPT through Codex and ACP; capabilities declared per backend | Feature parity across models |
 | 9 | Slack mirror | Only if wanted |
+| 10 | P-256 machine keys in the Secure Enclave (Mac) and TPM or vTPM (Linux), next to the Ed25519/X25519 ones | Stolen key files stop being useful; after the hub works, since it changes no behaviour |
