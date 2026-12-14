@@ -25,7 +25,7 @@ Machine names are the app's names: "munin" is what the Mac's Herdr app calls tha
 
 | Setup | How `herdr-ref <kind> <machine>:<target>` works |
 |---|---|
-| Target is this machine | Reads locally: `panes.json` and the transcript, `hc read`, or the file. No setup. |
+| Target is this machine | Chats through the local engine's `POST /api/read`, whatever backend they ran on; terminals with `hc read`; files directly. No setup. |
 | Target is another machine, no hub | Fails with "set a hub in the Machines tab to read across machines". |
 | Target is another machine, hub set | Asks the local engine (`POST /api/read`), which forwards to the hub, which relays to the target's engine. |
 
@@ -43,6 +43,29 @@ A single store interface, implemented by an engine:
 | `put_blob(bytes)` / `get_blob(hash)` | Attachments, addressed by content hash |
 
 Signing (each machine with its own key, see [Security](#security)), and starting a chat when a handoff for this machine arrives, stay in `board` and the engine on top of the store. The store only keeps things.
+
+## Chat backends
+
+herdr-chat is model-agnostic. Claude runs through the Agent SDK and Antigravity through ACP, and ChatGPT is to come through Codex and ACP. Everything in this doc (references, the hub, handoffs, security) talks to the engine, never to a backend, so a new backend gets all of it by meeting one contract.
+
+### The contract
+
+| Every backend must | Claude | Antigravity | ChatGPT (Codex) |
+|---|---|---|---|
+| Start and resume a chat with a folder and environment | Agent SDK | ACP | ACP, through `codex-acp` |
+| Stream the chat as the engine's items | yes | yes | ACP |
+| `read(session)`: a past chat as items, without keeping anything running | transcript files, no CLI | `session/load`, then exit | ACP `session/load` |
+| `past(folder)` and `grep(text)`: list and search its chats | yes | yes | ACP `session/list` |
+| Route every tool permission request through the engine | `canUseTool` | `request_permission` | `request_permission` |
+| Take an opening note (moved machines, started by a handoff from X) | yes | yes | yes |
+
+### Capabilities
+
+Each backend declares what else it has, and the UI and handoffs use them where present: auto mode's per-action checks, MCP elicitation, forks and rewind, compaction, side chats, images, thinking levels, usage limits, web search. A feature shows only when the chat's backend has it. A handoff can ask for any backend, a named one, or one with a capability (for example "needs per-action checks"); otherwise the receiving machine's default backend runs it.
+
+### Finding any chat
+
+The engine keeps a session index, `~/.local/state/herdr-chat/sessions.json`: each session id with its backend, folder and pane key. It's filled whenever a chat gets a session, and whenever a backend's `past()` or `grep()` turns one up. A reference names a pane key or a session id, and the index says which backend can read it, so `herdr-ref chat` and the history search work for every model, open or closed, opened in Herdr or not. Where the transcript lives (Claude's JSONL, Antigravity's SQLite, Codex's files) stays the backend's business.
 
 ## The hub, opt-in
 
@@ -98,6 +121,7 @@ If Slack ever comes, it posts handoffs to a channel as notifications, and thread
 | **Add a hub by address…** | Asks for the address (`ws://pi.vpn:7777`). The hub prints a six-digit pairing code in its log, and on its console when installed. Typing the code gives the app the hub's join token. A hub-only node then gets its own row marked "hub only". |
 | Changing it | Opens a confirmation where you type the new hub's name. The dialog shows how many handoffs are open and what happens to them. |
 | Open handoffs on change | Two choices: **Copy to the new hub** (recommended) or **Leave on the old hub until closed**. Copying keeps one place to look, and no engine has to stay connected to two hubs. The old hub keeps its copies read-only, marked "moved to X". Leaving them is for when the old hub is going away soon anyway. |
+| **Screening model** | A picker under the hub setting: the model that screens incoming handoffs and, for backends without their own checks, permission requests. Haiku by default; any configured backend's small model. Set once, pushed to every machine with the member list. |
 | Per-machine status | Each machine row shows "connected to hub", "not connected" or "is the hub", with a last-seen time from its socket's heartbeat. |
 | A machine offline during a move | When it comes back it still points at the old hub. The old hub answers "moved to X" and it follows. If the old hub is gone too, the app updates it the next time it connects to that machine. |
 
@@ -134,7 +158,10 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 
 | New | Who calls it | Does |
 |---|---|---|
-| `POST /api/read` `{kind, machine, target, opts}` | `herdr-ref`, on the local engine | Reads locally or forwards to the hub |
+| `POST /api/read` `{kind, machine, target, opts}` | `herdr-ref`, on the local engine | Reads a chat through its backend, by pane key or session id; later forwards to the hub |
+| `GET /api/keys` | `herdr-members`, through the app | This machine's name and public keys |
+| `POST /api/members/sign` `{members}` | `herdr-members`, on the Mac's engine only | Signs the member list with the app key |
+| `POST /api/members/set` `{list}` | `herdr-members`, on each engine | Verifies and stores the signed member list |
 | `GET /api/board`, `POST /api/board/post`, `/reply`, `GET /api/board/:id`, `/watch` | `board`, on the local engine | The store interface; the local engine forwards to the hub when one is set |
 | `PUT` / `GET /api/blob/:hash` | `board` | Attachments |
 | WebSocket `/hub` | Member engines, on the hub | Membership, heartbeats, relayed reads, board changes |
@@ -147,8 +174,9 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | Token | Where | Used for |
 |---|---|---|
 | Engine token | `~/.config/herdr-chat/token`, one per machine (exists today) | Local clients: the mod, `herdr-ref`, `board` |
-| App key | Ed25519, on the Mac only, in the Keychain (hardware-backed if possible) | Signing the member list. The only authority in the system. |
-| Machine key | Ed25519, `~/.config/herdr-chat/machine-key`, made on each machine. The private half never leaves it; the app collects the public half over the chat connection. | Signing handoffs, replies and read requests; encryption between workers |
+| App key | Ed25519, on the Mac only, in the Keychain. Held by the Mac's engine, which only listens on 127.0.0.1; mods can't sign, so the app asks its engine. | Signing the member list. The only authority in the system. |
+| Pinned app key | `~/.config/herdr-chat/app-key.pub` on each machine, pinned the first time a list arrives through the app's own connection | Verifying member lists; a list signed by any other key is refused |
+| Machine keys | Ed25519 for signing and X25519 for encryption, in `~/.config/herdr-chat/machine-key.json` (mode 600), made on each machine. The private halves never leave it; the app collects the public halves with `herdr-members sync`. | Signing handoffs, replies and read requests; encryption between workers |
 | Member list | Signed by the app key, pushed to every engine and the hub | Who is a member, their public keys, their read and handoff policies |
 | Hub token | One per member, made by the hub and handed out by the app (through the pairing code for a hub-only node) | That member's `/hub` socket. Revoking one leaves the others alone. |
 
@@ -191,9 +219,10 @@ The aims, in order:
 |---|---|
 | **Handoffs to the Mac** | Always wait for approval in the app (see [The Mac](#the-mac)), with Approve and Reject. |
 | **Handoffs between other machines** | Start right away, as today, from any member the receiving machine accepts handoffs from. The chat's opening note names the machine it came from. |
-| **Screening** | On arrival, the receiving engine asks Haiku whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. No flag means nothing changes. The check can only hold a handoff, never clear one, because whoever wrote the handoff also wrote what the checker reads. |
+| **Screening** | On arrival, the receiving engine asks the screening model (Haiku by default; set in the Machines tab, any backend's small model) whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. No flag means nothing changes. The check can only hold a handoff, never clear one, because whoever wrote the handoff also wrote what the checker reads. |
 | **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count. This stops a compromised machine from chaining through every machine on its own. |
 | **Approvals** | All go to the Mac app, whichever machine the handoff was for. One place to look. |
+| **Backends without per-action checks** | Antigravity and Codex lack auto mode's classifier. For handoff chats on them, the engine checks each permission request with the screening model instead, so they don't fall back to asking for everything. |
 
 ### Reads
 
@@ -241,16 +270,23 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 5. Stop writing to the vault folder. Leave it in place, read-only, until you're satisfied, then delete it.
 6. Keep `~/.config/agent-board/key` on the Mac only, to verify the imported messages' old signatures. New messages are signed with machine keys, and the shared key is deleted from the workers.
 
+## Decisions
+
+| Question | Decision |
+|---|---|
+| Where the hub keeps the board | SQLite, built into Bun |
+| Hop limit | 2; a per-machine setting later if needed |
+| Screening model | Haiku by default, chosen in the Machines tab |
+| Encryption between workers | An X25519 key per machine next to its signing key, public halves in the member list, Bun's built-in crypto |
+| Read scope | The per-member read policies (see Reads) |
+| Antigravity and ChatGPT | Full members through the backend contract |
+
 ## Open questions
 
-- Where does the hub keep the board: one JSON file per handoff, or SQLite? Bun has SQLite built in, and the board is small.
 - How long do the workers' copies of open handoffs stay after a handoff closes?
-- Should a hub-only node ship as a Docker image too, or only `install.sh --hub`?
-- Should reads relayed through the hub be limited to the user's home, or to the folders open in Herdr?
-- Does the Antigravity backend take part (naming, reading its transcripts), or only Claude chats?
-- Can people other than you join a hub? Today everything assumes one person.
-- Should the hop limit be 2, or configurable per machine?
-- Which model and prompt for screening handoffs, and what does it cost per handoff?
+- Should a hub-only node ship as a Docker image too, or only `install.sh --hub`? Later; `install.sh --hub` first.
+- Can people other than you join a hub? Out of scope for now: one person.
+- Does `codex-acp` cover everything the contract needs?
 
 ## Build order
 
@@ -258,7 +294,7 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 |---|---|---|
 | 1 | Naming: `machine` in `open`, `HERDR_MACHINE`, the state file, `herdr-ref` reads them | Makes the public repos work for other people |
 | 2 | Move `herdr-ref` into `bin/`, `install.sh` puts it on `PATH`, references say `herdr-ref` | Same; today every reference points into a private repo |
-| 3 | `POST /api/read` with local reads only | Same entry point before the hub exists |
+| 3 | `POST /api/read` through each backend's `read()`, the session index, `herdr-ref chat` on top of it | Every model's chats readable, before the hub exists |
 | 4 | Machine keys, the app key and the signed member list; per-member hub tokens | Nothing rides on the hub before it can tell members apart |
 | 4a | Hub socket, membership, heartbeats, Machines tab status; encryption between workers | The connection everything else rides on |
 | 4b | Hub-only mode (`HERDR_CHAT_ROLE=hub`, `install.sh --hub`), pairing code, "Add a hub by address…" | So a dedicated hub works from the start, not as an afterthought |
@@ -270,4 +306,5 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 | 7b | Graph view with the side pane, reusing the machine page | Once there's real status to show |
 | 7c | Metadata rules on the hub, warning badges, **Isolate** | Once there's a graph to show them in |
 | 8 | Import from the vault folder, then retire `FolderStore` | Migration |
+| 8b | ChatGPT through Codex and ACP; capabilities declared per backend | Feature parity across models |
 | 9 | Slack mirror | Only if wanted |
