@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 
 export const AWAY_MS = 5 * 60000;
+export const EARLY_MS = 30 * 60000;
 const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 export function span(ms) {
@@ -57,7 +58,7 @@ export class Since {
     if (here === this.here) return null;
     this.here = here;
     if (!here) {
-      this.left = this.card ? this.card.left : { at: now, ids: new Set(items.map((i) => i.id)) };
+      this.left = this.card ? { ...this.card.left, early: null } : { at: now, ids: new Set(items.map((i) => i.id)), early: null };
       this.card = null;
       return null;
     }
@@ -67,7 +68,26 @@ export class Since {
     const fresh = items.filter((i) => !left.ids.has(i.id));
     if (!isALot(fresh)) return null;
     this.card = { left, away: now - left.at, from: fresh[0].id, ids: new Set(fresh.map((i) => i.id)), summary: null, error: null, asked: null };
+    // Still current only if nothing came after it, a turn's end included.
+    const e = left.early;
+    if (e && !e.error && e.from === this.card.from && e.count === fresh.length) Object.assign(this.card, { asked: e.asked, summary: e.summary });
     return this.card;
+  }
+
+  // Once per absence, so the catch-up is ready on return instead of starting then.
+  early(items, now = Date.now()) {
+    const left = this.left;
+    if (this.here || !left || left.early || now - left.at < EARLY_MS) return null;
+    const fresh = items.filter((i) => !left.ids.has(i.id));
+    if (!isALot(fresh)) return null;
+    left.early = { asked: null, from: fresh[0].id, count: fresh.length, summary: null, error: null };
+    return left.early;
+  }
+
+  answer(id, text, error) {
+    const c = this.card, e = this.left?.early ?? c?.left.early;
+    if (e?.asked === id) Object.assign(e, error ? { error } : { summary: text || null });
+    if (c?.asked === id) Object.assign(c, error ? { error } : { summary: text || null });
   }
 
   hide() {

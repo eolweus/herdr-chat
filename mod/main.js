@@ -576,7 +576,7 @@ export default class HerdrChat extends View {
       await fs.writeFile(`${appHome()}/${rel}`, Buffer.from(m.data, "base64")).then(() => this.images.set(`${m.item}:${m.i}`, rel), () => {});
     } else if (m.type === "sessions") this.recent = m.sessions;
     else if (m.type === "rewind_check" && this.confirm?.id === m.id) this.confirm.files = m.files;
-    else if (m.type === "summary" && this.since.card?.asked === m.id) Object.assign(this.since.card, m.error ? { error: m.error } : { summary: m.text || null });
+    else if (m.type === "summary") this.since.answer(m.id, m.text, m.error);
     else if (m.type === "forked" && this.forking?.id === m.id) {
       const draft = this.forking.text;
       this.forking = null;
@@ -626,10 +626,15 @@ export default class HerdrChat extends View {
     if (viewing !== this.viewing) { this.viewing = viewing; this.send({ type: "view", on: viewing }); }
     const back = this.since.tick(viewing && (windowActive() || this.sinceTest), this.items);
     if (back && !this.sinceOn()) this.since.hide();
-    else if (back) {
+    else if (back && !back.asked) {
       back.asked = uuid();
       this.send({ type: "summarize", id: back.asked, from: back.from });
       cx.notify();
+    } else if (back) cx.notify();
+    const early = this.sinceOn() && this.conn === "connected" ? this.since.early(this.items) : null;
+    if (early) {
+      early.asked = uuid();
+      this.send({ type: "summarize", id: early.asked, from: early.from });
     }
     this.pageAndImages(cx);
   }
