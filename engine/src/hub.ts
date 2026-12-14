@@ -117,7 +117,7 @@ export function hubMessage(ws: ServerWebSocket<HubData>, raw: string) {
     return broadcast();
   }
   lastSeen.set(ws.data.machine, Date.now());
-  if (m.type === "beat") return;
+  if (m.type === "beat") return ws.send(JSON.stringify({ type: "presence", members: presence() }));
   if (m.type !== "send") return;
   const e = m.env as Envelope;
   // Only the hub's word that a member sent it is checked here; receivers check everything again.
