@@ -8,6 +8,7 @@ import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
 import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
 import { serveRead, readDoc, readTerm } from "./src/serve";
+import * as board from "./src/board";
 import { hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
@@ -52,6 +53,8 @@ if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedSto
 else {
   publicKeys();
   onHub("read", (from, p) => serveRead(from, p, { chat: readChat, chatCwd: async (t) => (await findChat(t))?.cwd ?? null }));
+  // An engine nothing on the network can reach is the Mac's: every handoff to it waits for you.
+  board.startBoard({ approveAll: process.env.HERDR_CHAT_APPROVE_HANDOFFS === "1" || HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost") });
   startHub();
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
@@ -353,11 +356,17 @@ function pending() {
 async function api(req: Request, path: string): Promise<Response> {
   if (!authed(req.headers.get("authorization")?.replace(/^Bearer /, ""))) return json({ error: "unauthorized" }, 401);
   if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs() });
-  if (req.method === "GET" && path === "/api/pending") return json({ pending: pending() });
+  if (req.method === "GET" && path === "/api/pending") return json({ pending: pending(), held: board.held() });
   if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
   if (req.method === "GET" && path === "/api/hub") return json(hubStatus());
   const url = new URL(req.url);
+  if (req.method === "GET" && path === "/api/board/list") return json({ msgs: url.searchParams.get("re") ? board.list({ re: url.searchParams.get("re")!, all: true }) : board.list({ all: url.searchParams.get("all") === "1" }) });
+  if (req.method === "GET" && path === "/api/board/inbox") return json({ msgs: board.inbox() });
+  if (req.method === "GET" && path === "/api/board/get") {
+    const e = board.get(url.searchParams.get("id") ?? "");
+    return e ? json({ msg: e, files: e.files?.length ? board.filesOf(e.id) : null }) : json({ error: "no such message" }, 404);
+  }
   if (req.method === "GET" && path === "/api/status") {
     const key = url.searchParams.get("key") ?? "";
     const s = sessions.get(key);
@@ -382,7 +391,7 @@ async function api(req: Request, path: string): Promise<Response> {
   if (path === "/api/members/sign") {
     // Only an engine nothing on the network can reach may hold the app key: the Mac's.
     if (!HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost")) return json({ error: "only an engine listening on 127.0.0.1 alone can sign member lists" }, 403);
-    try { return json({ list: await signMembers(Array.isArray(b.members) ? b.members : []) }); }
+    try { return json({ list: await signMembers(Array.isArray(b.members) ? b.members : [], b.screen ? String(b.screen) : undefined) }); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/members/set") {
@@ -397,6 +406,15 @@ async function api(req: Request, path: string): Promise<Response> {
     const at = Date.now();
     try { const r = await hubRequest(String(b.to ?? ""), "ping", { at }, 15_000); return json({ ok: !r?.error, ms: Date.now() - at, ...r }); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 502); }
+  }
+  if (path.startsWith("/api/board/")) {
+    try {
+      if (path === "/api/board/post") return json({ msg: board.post(b as board.PostInput) });
+      if (path === "/api/board/set") return json({ state: board.listenerSet(String(b.id), b.state ?? {}) });
+      if (path === "/api/board/approve") return json({ state: board.approve(String(b.id), Boolean(b.approve), b.note ? String(b.note) : "") });
+      if (path === "/api/board/import") return json({ imported: (Array.isArray(b.msgs) ? b.msgs : []).filter((m: any) => board.importLegacy(m)).length });
+    } catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
+    return json({ error: "not found" }, 404);
   }
   if (path === "/api/read") {
     const machine = b.machine ? String(b.machine) : null;

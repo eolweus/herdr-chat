@@ -1,0 +1,306 @@
+import { Database } from "bun:sqlite";
+import { createHash, randomBytes } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, openSync, readSync, closeSync } from "node:fs";
+import { basename, dirname } from "node:path";
+import { canonical, signAs, verifyFrom } from "./keys";
+import { on, request } from "./hub";
+import { screen } from "./screen";
+import { audit } from "./serve";
+
+const HOME = process.env.HOME!;
+const STATE = process.env.HERDR_CHAT_BOARD ?? `${HOME}/.local/state/herdr-chat/board.db`;
+const DATA = process.env.HERDR_CHAT_BOARD_FILES ?? `${HOME}/.local/share/herdr-chat/board`;
+const CHUNK = 2 * 1024 * 1024;
+const MAX_FILE = 200 * 1024 * 1024;
+const RETRY_MS = 20_000;
+const KEEP_DAYS = 14;
+export const MAX_HOPS = 2;
+const LONG = ["orchestrated", "standalone"];
+const FINAL = ["done", "failed"];
+const ENDED = ["done", "failed", "rejected", "closed", "archived"];
+const me = () => process.env.HERDR_MACHINE ?? "mac";
+const machineOf = (addr: string) => String(addr ?? "").split("/", 1)[0]!;
+
+export type File = { name: string; hash: string; size: number };
+export type Msg = {
+  v: 1; id: string; from: string; to: string; created: string; body: string; hops: number;
+  title?: string; project?: string; worktree?: string; base?: string; kind?: string; push?: boolean; self_close?: boolean;
+  close?: string; re?: string; result?: string; repo?: string; files?: File[]; legacy?: boolean; sig: string;
+};
+// What only this machine knows about a message: whether it was sent, held, launched, closed.
+export type State = Record<string, any> & { status: string };
+type Row = { id: string; msg: string; state: string; sent: number; created: string };
+export type Entry = Msg & { state: State; sent: boolean };
+
+let db: Database | null = null;
+let approveAll = false;
+
+function store() {
+  if (db) return db;
+  mkdirSync(dirname(STATE), { recursive: true });
+  db = new Database(STATE);
+  db.run("PRAGMA journal_mode = WAL");
+  db.run("CREATE TABLE IF NOT EXISTS msgs (id TEXT PRIMARY KEY, msg TEXT NOT NULL, state TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, from_m TEXT, to_m TEXT, re TEXT)");
+  db.run("CREATE INDEX IF NOT EXISTS msgs_re ON msgs (re)");
+  return db;
+}
+
+const entry = (r: Row): Entry => ({ ...JSON.parse(r.msg), state: JSON.parse(r.state), sent: Boolean(r.sent) });
+
+export function get(id: string): Entry | null {
+  const r = store().query("SELECT * FROM msgs WHERE id = ?").get(id) as Row | null;
+  return r ? entry(r) : null;
+}
+
+export function list(o: { all?: boolean; re?: string; to?: string } = {}): Entry[] {
+  const rows = (o.re ? store().query("SELECT * FROM msgs WHERE re = ? ORDER BY id").all(o.re) : store().query("SELECT * FROM msgs ORDER BY id").all()) as Row[];
+  return rows.map(entry).filter((e) => (o.all || !ENDED.includes(e.state.status)) && (!o.to || machineOf(e.to) === o.to));
+}
+
+function put(m: Msg, state: State, sent = false) {
+  store().run("INSERT OR IGNORE INTO msgs (id, msg, state, sent, created, from_m, to_m, re) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [m.id, JSON.stringify(m), JSON.stringify(state), sent ? 1 : 0, m.created, machineOf(m.from), machineOf(m.to), m.re ?? null]);
+}
+
+export function setState(id: string, patch: Record<string, unknown>) {
+  const e = get(id);
+  if (!e) throw new Error(`no message ${id}`);
+  const next = { ...e.state, ...patch };
+  for (const [k, v] of Object.entries(patch)) if (v === null) delete next[k];
+  store().run("UPDATE msgs SET state = ? WHERE id = ?", [JSON.stringify(next), id]);
+  return next;
+}
+
+const unsigned = ({ sig: _, ...rest }: Msg) => rest;
+const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+const newId = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "") + "-" + randomBytes(2).toString("hex");
+const filesDir = (id: string) => `${DATA}/${id}`;
+export const filesOf = (id: string) => filesDir(id);
+
+function hashFile(path: string) {
+  const h = createHash("sha256");
+  h.update(readFileSync(path));
+  return h.digest("hex");
+}
+
+function attach(id: string, paths: string[]): File[] {
+  const out: File[] = [];
+  for (const p of paths) {
+    if (!existsSync(p) || !statSync(p).isFile()) throw new Error(`${p} isn't a file on ${me()}`);
+    if (statSync(p).size > MAX_FILE) throw new Error(`${p} is bigger than ${MAX_FILE / 1024 / 1024} MB`);
+    const name = basename(p);
+    if (out.some((f) => f.name === name)) throw new Error(`two attachments are named ${name}`);
+    mkdirSync(filesDir(id), { recursive: true });
+    copyFileSync(p, `${filesDir(id)}/${name}`);
+    out.push({ name, hash: hashFile(p), size: statSync(p).size });
+  }
+  return out;
+}
+
+export type PostInput = {
+  to: string; body: string; from?: string; title?: string; project?: string; worktree?: string; base?: string; kind?: string;
+  push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; attach?: string[]; parent?: string;
+};
+
+// A chat started by a handoff passes its own board key, so a chain of handoffs is counted.
+export function post(i: PostInput): Entry {
+  if (!i.to || !/^[\w.-]+(\/.+)?$/.test(i.to)) throw new Error("--to names a machine, like munin or munin/<agent>");
+  const parent = i.parent?.startsWith("board:") ? get(i.parent.slice(6)) : null;
+  const id = newId();
+  const m: Omit<Msg, "sig"> = {
+    v: 1, id, from: i.from ? `${me()}/${i.from}` : me(), to: i.to, created: stamp(), body: String(i.body ?? ""),
+    hops: i.re || i.close ? 0 : parent ? (parent.hops ?? 0) + 1 : 0,
+    ...(i.title ? { title: i.title } : {}), ...(i.project ? { project: i.project } : {}), ...(i.worktree ? { worktree: i.worktree } : {}),
+    ...(i.base ? { base: i.base } : {}), ...(i.kind && i.kind !== "once" ? { kind: i.kind } : {}), ...(i.push ? { push: true } : {}),
+    ...(i.self_close ? { self_close: true } : {}), ...(i.close ? { close: i.close } : {}), ...(i.re ? { re: i.re } : {}),
+    ...(i.result ? { result: i.result } : {}), ...(i.repo ? { repo: i.repo } : {}),
+  };
+  const files = i.attach?.length ? attach(id, i.attach) : [];
+  const msg: Msg = { ...m, ...(files.length ? { files } : {}), sig: "" };
+  msg.sig = signAs(unsigned(msg));
+  const local = machineOf(i.to) === me();
+  put(msg, local ? { status: "open" } : { status: "sent" }, local);
+  if (i.re) {
+    const orig = get(i.re);
+    if (orig && FINAL.includes(i.result ?? "")) setState(i.re, { status: i.result });
+  }
+  if (!local) void send(id);
+  return get(id)!;
+}
+
+const sending = new Set<string>();
+async function send(id: string) {
+  const e = get(id);
+  if (!e || e.sent || sending.has(id)) return;
+  sending.add(id);
+  try {
+    const { state: _s, sent: _t, ...msg } = e;
+    const r = await request(machineOf(e.to), "board", { msg }, 30_000);
+    if (r?.ok) {
+      store().run("UPDATE msgs SET sent = 1 WHERE id = ?", [id]);
+      setState(id, { status: e.state.status === "sent" ? "delivered" : e.state.status, delivered: stamp(), error: null });
+    } else setState(id, { error: String(r?.error ?? "refused") });
+  } catch (err: any) {
+    setState(id, { error: String(err?.message ?? err) });
+  } finally {
+    sending.delete(id);
+  }
+}
+
+// Replies and closes only come from the machine the handoff involves; anything else is refused.
+export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: string } {
+  const m = p?.msg;
+  if (!m || m.v !== 1 || typeof m.id !== "string" || !/^[\w-]{6,64}$/.test(m.id)) return { error: "not a board message" };
+  if (machineOf(m.from) !== from) return { error: "sender doesn't match the hub's" };
+  if (machineOf(m.to) !== me()) return { error: `not for ${me()}` };
+  if (!verifyFrom(from, unsigned(m), m.sig)) return { error: `signature from ${from} doesn't verify` };
+  if (get(m.id)) return { ok: true };
+  if (m.re) {
+    const orig = get(m.re);
+    if (!orig || machineOf(orig.from) !== me() || machineOf(orig.to) !== from) return refuse(from, m, "a reply to a handoff it wasn't sent");
+  }
+  if (m.close) {
+    const orig = get(m.close);
+    if (!orig || machineOf(orig.to) !== me() || machineOf(orig.from) !== from) return refuse(from, m, "closing a handoff it didn't send");
+  }
+  if (m.files?.some((f) => !/^[^/\\]{1,200}$/.test(f.name) || f.name.startsWith(".") || !/^[0-9a-f]{64}$/.test(f.hash))) return refuse(from, m, "bad attachment names");
+  put(m, { status: m.files?.length ? "fetching" : "arrived" }, true);
+  if (m.re && FINAL.includes(m.result ?? "")) setState(m.re, { status: m.result });
+  audit({ from, kind: m.re ? "reply" : m.close ? "close" : "handoff", target: m.id, allowed: true });
+  void settle(m.id);
+  return { ok: true };
+}
+
+function refuse(from: string, m: Msg, reason: string) {
+  audit({ from, kind: "board", target: m.id, allowed: false, reason });
+  return { error: `${me()} refused: ${reason}` };
+}
+
+async function fetchFiles(e: Entry) {
+  const dir = filesDir(e.id);
+  mkdirSync(dir, { recursive: true });
+  for (const f of e.files ?? []) {
+    const dest = `${dir}/${f.name}`;
+    if (existsSync(dest) && hashFile(dest) === f.hash) continue;
+    const parts: Buffer[] = [];
+    for (let offset = 0; offset < f.size || offset === 0;) {
+      const r = await request(machineOf(e.from), "board-file", { id: e.id, hash: f.hash, offset }, 60_000);
+      if (r?.error) throw new Error(r.error);
+      const chunk = Buffer.from(String(r.data ?? ""), "base64");
+      parts.push(chunk);
+      offset += chunk.length;
+      if (!chunk.length) break;
+    }
+    const data = Buffer.concat(parts);
+    if (createHash("sha256").update(data).digest("hex") !== f.hash) throw new Error(`${f.name} arrived damaged`);
+    writeFileSync(`${dest}.part`, data);
+    renameSync(`${dest}.part`, dest);
+  }
+}
+
+export function serveFile(from: string, p: { id: string; hash: string; offset: number }) {
+  const e = get(String(p?.id ?? ""));
+  const f = e?.files?.find((x) => x.hash === p.hash);
+  if (!e || !f || machineOf(e.to) !== from || machineOf(e.from) !== me()) return { error: "no such attachment for you" };
+  const path = `${filesDir(e.id)}/${f.name}`;
+  if (!existsSync(path)) return { error: `${f.name} is gone from ${me()}` };
+  const offset = Math.max(0, Number(p.offset) || 0);
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(CHUNK, Math.max(0, f.size - offset)));
+    const n = readSync(fd, buf, 0, buf.length, offset);
+    return { data: buf.subarray(0, n).toString("base64") };
+  } finally { closeSync(fd); }
+}
+
+const settling = new Set<string>();
+// After arrival: fetch attachments, then decide whether a handoff starts or waits for you.
+async function settle(id: string) {
+  if (settling.has(id)) return;
+  settling.add(id);
+  try {
+    let e = get(id);
+    if (!e) return;
+    if (e.state.status === "fetching") {
+      try { await fetchFiles(e); setState(id, { status: "arrived", error: null }); }
+      catch (err: any) { setState(id, { error: `attachments: ${err?.message ?? err}` }); return; }
+      e = get(id)!;
+    }
+    if (e.state.status !== "arrived") return;
+    if (e.re || e.close) { setState(id, { status: "open" }); return; }
+    const why = approveAll ? `handoffs to ${me()} wait for your approval` : e.hops > MAX_HOPS ? `it's ${e.hops} handoffs deep; past ${MAX_HOPS} they wait for you` : null;
+    if (why) { setState(id, { status: "held", held: why }); return; }
+    setState(id, { status: "screening" });
+    let flag: string | null;
+    try { flag = await screen(e); }
+    catch (err: any) { flag = `the screen couldn't run (${err?.message ?? err})`; }
+    setState(id, flag ? { status: "held", held: `flagged: ${flag}` } : { status: "open", screened: stamp() });
+  } finally {
+    settling.delete(id);
+  }
+}
+
+const LISTENER = new Set(["status", "pane", "terminal", "closed", "picked", "error", "local_project", "project_missing", "archived"]);
+const LISTENER_STATUS = new Set(["running", "done", "failed", "closed", "archived"]);
+
+// What `board listen` may change; held, approval and screening states are this module's alone.
+export function listenerSet(id: string, patch: Record<string, unknown>) {
+  const e = get(id);
+  if (!e) throw new Error(`no message ${id}`);
+  for (const k of Object.keys(patch)) if (!LISTENER.has(k)) throw new Error(`${k} can't be set from outside the engine`);
+  if (patch.status !== undefined && !LISTENER_STATUS.has(String(patch.status))) throw new Error(`status ${patch.status} can't be set from outside the engine`);
+  if (patch.status === "running" && e.state.status !== "open") throw new Error(`${id} isn't open (${e.state.status})`);
+  return setState(id, patch);
+}
+
+export function approve(id: string, yes: boolean, note = "") {
+  const e = get(id);
+  if (!e || e.state.status !== "held") throw new Error(`${id} isn't waiting for approval`);
+  audit({ from: machineOf(e.from), kind: "approval", target: id, allowed: yes, reason: e.state.held });
+  if (yes) return setState(id, { status: "open", approved: stamp() });
+  post({ to: e.from, re: id, result: "failed", kind: e.kind, title: `re: ${e.title ?? id}`, body: `Rejected on ${me()}${note ? `: ${note}` : "."}` });
+  return setState(id, { status: "rejected", rejected: stamp() });
+}
+
+// Handoffs ready for `board listen` to launch on this machine.
+export const inbox = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "open");
+export const held = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "held");
+
+function gc() {
+  const cutoff = Date.now() - KEEP_DAYS * 86_400_000;
+  for (const e of list({ all: true })) {
+    const open = LONG.includes(e.kind ?? "") && !e.re && !e.state.closed;
+    if (open || ["held", "open", "running", "fetching", "screening"].includes(e.state.status) || (!e.sent && machineOf(e.to) !== me())) continue;
+    if (Date.parse(e.created) < cutoff) {
+      store().run("DELETE FROM msgs WHERE id = ?", [e.id]);
+      rmSync(filesDir(e.id), { recursive: true, force: true });
+    }
+  }
+}
+
+// Imported from the vault board: kept for listing, closing and replies, never relaunched.
+export function importLegacy(m: Omit<Msg, "sig" | "v" | "hops"> & { state?: State }) {
+  if (get(m.id)) return false;
+  const { state, ...rest } = m;
+  put({ ...rest, v: 1, hops: 0, legacy: true, sig: "" } as Msg, { status: "imported", ...(state ?? {}) }, true);
+  return true;
+}
+
+export function startBoard(opts: { approveAll: boolean }) {
+  approveAll = opts.approveAll;
+  on("board", (from, p) => receive(from, p));
+  on("board-file", (from, p) => serveFile(from, p));
+  for (const e of list({ all: true })) if (["fetching", "arrived", "screening"].includes(e.state.status)) {
+    if (e.state.status === "screening") setState(e.id, { status: "arrived" });
+    void settle(e.id);
+  }
+  setInterval(() => {
+    for (const e of list({ all: true })) {
+      if (!e.sent && machineOf(e.to) !== me()) void send(e.id);
+      else if (e.state.status === "fetching") void settle(e.id);
+    }
+  }, RETRY_MS);
+  setInterval(gc, 3_600_000);
+}
+
+export const _test = { receive, settle, store, reset: () => { db?.close(); db = null; }, setApproveAll: (v: boolean) => { approveAll = v; }, canonical };
