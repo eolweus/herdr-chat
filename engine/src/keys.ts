@@ -17,7 +17,7 @@ export type ReadKind = "chat" | "term" | "doc";
 export type Policy = { kinds: ReadKind[]; folders: string[] };
 // `reads` names who may read this machine; without it, every member may read all of it but the never-served list.
 export type Member = { machine: string; sign: string; box: string; reads?: Record<string, Policy> };
-export type MemberList = { v: 1; alg?: "sshsig"; seq: number; issued: string; app: string; members: Member[]; sig: string };
+export type MemberList = { v: 1; alg?: "sshsig"; seq: number; issued: string; app: string; members: Member[]; screen?: string; sig: string };
 
 const b64 = (b: Buffer | Uint8Array) => Buffer.from(b).toString("base64");
 const pubOf = (k: KeyObject) => b64(k.export({ type: "spki", format: "der" }) as Buffer);
@@ -78,7 +78,7 @@ function appKey(): KeyObject {
   return loadPriv(readFileSync(file, "utf8").trim());
 }
 
-const body = (l: Omit<MemberList, "sig"> | MemberList) => ({ v: l.v, alg: l.alg, seq: l.seq, issued: l.issued, app: l.app, members: l.members });
+const body = (l: Omit<MemberList, "sig"> | MemberList) => ({ v: l.v, alg: l.alg, seq: l.seq, issued: l.issued, app: l.app, members: l.members, screen: l.screen });
 
 function sshKeygen(args: string[], input: string) {
   const r = Bun.spawnSync(["ssh-keygen", ...args], { stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe", timeout: 10_000 });
@@ -106,7 +106,8 @@ function sshVerify(app: string, data: string, sig: string) {
   }
 }
 
-export async function signMembers(members: Member[]): Promise<MemberList> {
+export async function signMembers(members: Member[], screen?: string): Promise<MemberList> {
+  if (screen !== undefined && !/^[\w.:-]{1,80}$/.test(screen)) throw new Error(`bad screening model ${screen}`);
   for (const m of members) {
     if (!/^[\w.-]{1,64}$/.test(m.machine)) throw new Error(`bad machine name ${m.machine}`);
     loadPub(m.sign);
@@ -117,7 +118,7 @@ export async function signMembers(members: Member[]): Promise<MemberList> {
     }
   }
   const sorted = [...members].sort((a, b) => a.machine.localeCompare(b.machine));
-  const head = { v: 1 as const, seq: Date.now(), issued: new Date().toISOString() };
+  const head = { v: 1 as const, seq: Date.now(), issued: new Date().toISOString(), ...(screen ? { screen } : {}) };
   if (existsSync(APP_SSH_PUB)) {
     const list = { ...head, alg: "sshsig" as const, app: readFileSync(APP_SSH_PUB, "utf8").trim().split(/\s+/).slice(0, 2).join(" "), members: sorted };
     return { ...list, sig: await sshSign(canonical(body(list))) };
