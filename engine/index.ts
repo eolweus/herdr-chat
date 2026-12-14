@@ -7,7 +7,8 @@ import { ReplaySession } from "./src/replay";
 import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
 import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
-import { hubClose, hubData, hubMessage, hubOpen, membersChanged, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
+import { serveRead, readDoc, readTerm } from "./src/serve";
+import { hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
 import { projectServers } from "./src/projects";
@@ -50,6 +51,7 @@ const replay = process.argv.indexOf("--replay");
 if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedStore.off = true; }
 else {
   publicKeys();
+  onHub("read", (from, p) => serveRead(from, p, { chat: readChat, chatCwd: async (t) => (await findChat(t))?.cwd ?? null }));
   startHub();
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
@@ -397,9 +399,17 @@ async function api(req: Request, path: string): Promise<Response> {
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 502); }
   }
   if (path === "/api/read") {
-    if (b.kind !== "chat") return json({ error: `reading ${b.kind} through the engine isn't supported yet` }, 400);
-    const r = await readChat(String(b.target ?? ""), Number(b.tail ?? 80) || 0);
-    return json(r, "error" in r ? 404 : 200);
+    const machine = b.machine ? String(b.machine) : null;
+    const req = { kind: b.kind, target: String(b.target ?? ""), tail: Number(b.tail ?? 80) || 0, lines: Number(b.lines ?? 0) || 0, start: Number(b.start ?? 1) || 1 };
+    if (machine && machine !== (process.env.HERDR_MACHINE ?? "mac")) {
+      try { const r = await hubRequest(machine, "read", req, 180_000); return json(r ?? { error: "empty answer" }, r?.error ? 403 : 200); }
+      catch (e: any) { return json({ error: String(e?.message ?? e), relay: false }, 502); }
+    }
+    const r = req.kind === "chat" ? await readChat(req.target, req.tail)
+      : req.kind === "doc" ? readDoc(req.target.replace(/^~(?=\/|$)/, HOME), req.start, req.lines)
+      : req.kind === "term" ? readTerm(req.target, req.lines || 2000)
+      : { error: `unknown kind ${req.kind}` };
+    return json(r, "error" in r && r.error ? 404 : 200);
   }
   const key = String(b.key ?? "");
   if (!key) return json({ error: "key needed" }, 400);
