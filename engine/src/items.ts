@@ -127,6 +127,8 @@ export type State = {
   first: string | null;
   /** The running CLI and the processes it started; null while it isn't running. */
   memory: Memory | null;
+  /** Whether the chat's agent process is up; a stopped one starts again when the chat is looked at or sent to. */
+  running: boolean;
   /** The conversation /clear set aside in this pane, which Undo clear brings back. */
   cleared: Cleared | null;
 };

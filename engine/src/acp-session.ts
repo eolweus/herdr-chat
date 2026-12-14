@@ -78,6 +78,7 @@ export class AcpSession extends Session {
     c.onRequest = (method, params) => this.request(method, params);
     c.onExit = () => this.exited(c);
     this.pid = c.pid;
+    this.n.setState({ running: true });
     await c.initialize();
     const first = !this.n.items.length;
     let r: Msg;
@@ -123,7 +124,7 @@ export class AcpSession extends Session {
     this.pid = null;
     this.denyAll("Antigravity stopped");
     const was = this.state.busy;
-    this.n.setState({ busy: false, status: null, memory: null });
+    this.n.setState({ busy: false, status: null, memory: null, running: false });
     if (was) this.n.notice("error", `Antigravity stopped${c.stderr ? `: ${c.stderr.trim().split("\n").pop()}` : ""}`);
     this.schedule();
   }

@@ -494,6 +494,7 @@ export class Session {
       } as Options,
     });
     this.q = q;
+    this.n.setState({ running: true });
     if (this.options.flags) q.applyFlagSettings(this.options.flags as any).catch(() => {});
     (async () => {
       let refused = false;
@@ -514,6 +515,7 @@ export class Session {
         const lost = [...this.waiting.values()];
         this.waiting.clear();
         this.pid = null;
+        if (!this.q) this.n.setState({ running: false });
         this.n.setState({ busy: false, status: null, remote: null, tasks: [], memory: null });
         this.changed();
         // They died with the CLI; a fresh one takes them in order.
