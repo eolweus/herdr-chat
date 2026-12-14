@@ -7,7 +7,7 @@ import { ReplaySession } from "./src/replay";
 import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
 import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
-import { serveRead, readDoc, readTerm } from "./src/serve";
+import { serveRead, readDoc, readTerm, setClosedByDefault } from "./src/serve";
 import * as board from "./src/board";
 import { hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
@@ -53,8 +53,11 @@ if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedSto
 else {
   publicKeys();
   onHub("read", (from, p) => serveRead(from, p, { chat: readChat, chatCwd: async (t) => (await findChat(t))?.cwd ?? null }));
-  // An engine nothing on the network can reach is the Mac's: every handoff to it waits for you.
-  board.startBoard({ approveAll: process.env.HERDR_CHAT_APPROVE_HANDOFFS === "1" || HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost") });
+  // The Mac's engine (it holds the app key, or nothing on the network can reach it): every handoff waits for you, and readers need a policy.
+  const isMac = process.env.HERDR_CHAT_APPROVE_HANDOFFS === "1" || existsSync(`${process.env.HERDR_CHAT_CONFIG ?? `${HOME}/.config/herdr-chat`}/app-key.ssh.pub`)
+    || HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost");
+  setClosedByDefault(isMac);
+  board.startBoard({ approveAll: isMac });
   startHub();
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
