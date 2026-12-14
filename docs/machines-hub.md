@@ -31,18 +31,23 @@ Machine names are the app's names: "munin" is what the Mac's Herdr app calls tha
 
 ### Messaging
 
-A single store interface, implemented by an engine:
+Each engine keeps the messages it sent or received in SQLite (`~/.local/state/herdr-chat/board.db`). `board` talks to the local engine:
 
-| Method | Does |
+| Endpoint | Does |
 |---|---|
-| `post(msg)` | Adds a handoff; returns its id |
-| `reply(id, status, body)` | Adds a reply (`update`, `blocked`, `done`, `failed`) |
-| `get(id)` | One handoff with its replies |
-| `list(filter)` | Open handoffs, or all of them |
-| `watch(since)` | Streams changes after a cursor |
-| `put_blob(bytes)` / `get_blob(hash)` | Attachments, addressed by content hash |
+| `POST /api/board/post` | Adds a handoff, reply or close, signs it with the machine key and sends it; returns it |
+| `GET /api/board/get?id=` | One message with this machine's state for it, and where its attachments are |
+| `GET /api/board/list[?all=1 \| ?re=<id>]` | Open messages, all of them, or the replies to one |
+| `GET /api/board/inbox` | Messages for this machine that are ready to start |
+| `POST /api/board/set` | `board listen` records what it did: running, its pane, closed. It can't touch approval or screening. |
+| `POST /api/board/approve` | Approve or reject a held handoff (the Needs you inbox) |
+| `POST /api/board/import` | One-time copy of the old vault board's open messages |
 
-Signing (each machine with its own key, see [Security](#security)), and starting a chat when a handoff for this machine arrives, stay in `board` and the engine on top of the store. The store only keeps things.
+- **Sending:** the message goes to the recipient's engine as an encrypted envelope through the hub. The sender's engine retries every 20 seconds until the recipient confirms it, so nothing is lost while either end or the hub is down, and the hub stores nothing.
+- **Arrival:** the recipient checks the signature against the member list, refuses replies from any machine but the one the handoff went to, and closes from any machine but the sender. Then it fetches the attachments and decides whether the handoff starts or waits for approval (see [Handoffs](#handoffs)).
+- **Attachments:** up to 200 MB each, pulled from the sender in 2 MB pieces and checked against their SHA-256. A sender only serves a file to the machine it sent it to.
+- **Launching** stays in `board listen`, which polls `/api/board/inbox` and starts chats, worktrees and bundles as before.
+- **Cleanup:** finished messages are deleted after 14 days; open long-lived handoffs stay until closed.
 
 ## Chat backends
 
@@ -80,9 +85,9 @@ The engine keeps a session index, `~/.local/state/herdr-chat/sessions.json`: eac
 ```
 
 - **Default: no hub.** Each engine holds its own board, and references read locally. Someone with one machine sets nothing up.
-- **With a hub,** every other engine keeps one outgoing WebSocket open to the hub's engine. The hub stores the board and relays read requests over those sockets. The connections are all outgoing, so the Mac doesn't need to accept incoming connections. That closes today's gap where munin can't read anything on the Mac.
+- **With a hub,** every other engine keeps one outgoing WebSocket open to the hub's engine. The hub relays handoffs and read requests over those sockets. The connections are all outgoing, so the Mac doesn't need to accept incoming connections. That closes today's gap where munin can't read anything on the Mac.
 - **No ssh between machines.** Workers only need to reach the hub's address, for example over a VPN. They need no account on it and no access to each other. The only ssh is the app's, which Herdr already needs.
-- **Every machine keeps a copy of the open handoffs** it posted or received. `board ls` works while the hub is down, posts queue until it's back, and a lost hub can be rebuilt from the workers.
+- **Every machine keeps the handoffs** it posted or received. `board ls` works while the hub is down, posts queue until it's back, and the hub holds nothing that would need rebuilding.
 
 ### Two kinds of hub
 
@@ -95,7 +100,7 @@ The engine keeps a session index, `~/.local/state/herdr-chat/sessions.json`: eac
 | Opens terminals or chats | Yes | Never; it isn't a Herdr machine |
 | Good for | One always-on machine you already have (munin) | A hub that survives worker reinstalls, or when no worker is always on |
 
-A hub-only node is the same engine with sessions switched off (`HERDR_CHAT_ROLE=hub`). It stores the board, relays reads and tracks members, in about 50 MB of memory. It listens on an address the workers can reach (`HERDR_CHAT_HOSTS`). Over WireGuard or Tailscale, plain `ws://` is fine. On the open internet it needs `wss://`.
+A hub-only node is the same engine with sessions switched off (`HERDR_CHAT_ROLE=hub`). It relays handoffs and reads and tracks members, in about 50 MB of memory. It listens on an address the workers can reach (`HERDR_CHAT_HOSTS`). Over WireGuard or Tailscale, plain `ws://` is fine. On the open internet it needs `wss://`.
 
 Reads and handoffs are encrypted between the two workers, so the hub forwards bytes it can't read. This is on by default for a hub-only node and optional for a worker hub, which already holds its own chats and files. See [Security](#security).
 
@@ -103,7 +108,7 @@ Reads and handoffs are encrypted between the two workers, so the hub forwards by
 
 | Backend | Role | Keep? |
 |---|---|---|
-| `EngineStore` | The board inside an engine (the hub's, or the local one without a hub) | Yes, the only default |
+| `EngineStore` | Each engine's own messages, sent between engines through the hub | Yes, the only default |
 | `FolderStore` | Today's signed Markdown files in a synced vault folder | Optional, off. Board messages aren't read in Obsidian, so it can go. Obsidian sync stays for shared notes and context. |
 | Slack | A mirror on top of the store, never the store | Maybe later |
 
@@ -217,9 +222,9 @@ The aims, in order:
 
 | Rule | Default |
 |---|---|
-| **Handoffs to the Mac** | Always wait for approval in the app (see [The Mac](#the-mac)), with Approve and Reject. |
+| **Handoffs to the Mac** | Always wait for approval in the app (see [The Mac](#the-mac)), with Approve and Reject. An engine that listens on 127.0.0.1 only is treated as the Mac's (or set `HERDR_CHAT_APPROVE_HANDOFFS=1`). Rejecting answers the sender with `failed`. |
 | **Handoffs between other machines** | Start right away, as today, from any member the receiving machine accepts handoffs from. The chat's opening note names the machine it came from. |
-| **Screening** | On arrival, the receiving engine asks the screening model (Haiku by default; set in the Machines tab, any backend's small model) whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. No flag means nothing changes. The check can only hold a handoff, never clear one, because whoever wrote the handoff also wrote what the checker reads. |
+| **Screening** | On arrival, the receiving engine asks the screening model (Haiku by default; set in the Machines tab, any backend's small model) whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. No flag means nothing changes. The check can only hold a handoff, never clear one, because whoever wrote the handoff also wrote what the checker reads. If the screen can't run, the handoff is held too. The model is the member list's `screen` field until the Machines tab sets it. |
 | **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count. This stops a compromised machine from chaining through every machine on its own. |
 | **Approvals** | All go to the Mac app, whichever machine the handoff was for. One place to look. |
 | **Backends without per-action checks** | Antigravity and Codex lack auto mode's classifier. For handoff chats on them, the engine checks each permission request with the screening model instead, so they don't fall back to asking for everything. |
@@ -288,7 +293,7 @@ Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P
 
 | Question | Decision |
 |---|---|
-| Where the hub keeps the board | SQLite, built into Bun |
+| Where the board lives | Each engine keeps its own messages in SQLite, built into Bun; the hub stores nothing |
 | Hop limit | 2; a per-machine setting later if needed |
 | Screening model | Haiku by default, chosen in the Machines tab |
 | Encryption between workers | An X25519 key per machine next to its signing key, public halves in the member list, Bun's built-in crypto |
