@@ -32,6 +32,11 @@ const PROGRESS_DRIFT_MS = 3000;
 const HIDDEN_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 const SKIPPED = "[Tool call skipped:";
 
+function refusal(category: string | null | undefined, explanation: string | null | undefined) {
+  const why = category ? `Anthropic's safeguards flagged it as ${category}` : "Anthropic's model safeguards stopped the reply";
+  return explanation ? `${why}. ${explanation}` : why;
+}
+
 export function commandsOf(list: Msg[] | undefined) {
   return (list ?? []).map((c) => ({ name: c.name, description: c.description ?? "", hint: c.argumentHint ?? "" }));
 }
@@ -185,6 +190,13 @@ export class Normalizer {
         const line = msg.status === "completed" ? t.task.line || msg.summary : msg.summary || t.task.line;
         return this.task(msg.task_id, { status: msg.status, line: line || null, ...(files.length ? { files } : {}) });
       }
+      case "model_refusal_no_fallback":
+        return this.refused(`Claude declined this message: ${refusal(msg.api_refusal_category, msg.api_refusal_explanation)}`);
+      case "model_refusal_fallback": {
+        if (msg.scope === "local") return;
+        const why = refusal(msg.api_refusal_category, msg.api_refusal_explanation);
+        return this.notice("warning", `${msg.original_model} declined this message, so ${msg.fallback_model} answered instead and this chat stays on it: ${why}`);
+      }
       case "elicitation_complete": {
         const e = this.items.find((i) => i.kind === "elicitation" && i.elicitationId === msg.elicitation_id && i.server === msg.mcp_server_name);
         if (e?.kind !== "elicitation" || e.state === "completed") return;
@@ -192,6 +204,14 @@ export class Normalizer {
         return this.touch(e);
       }
     }
+  }
+
+  // One notice per turn; the system message, when one comes, knows the category the reply frame lacks.
+  private refused(text: string) {
+    const id = `refusal:${this.turn?.id ?? ++this.n}`;
+    const had = this.byId.get(id);
+    if (had?.kind === "notice" && text === "") return;
+    this.upsert({ id, kind: "notice", level: "error", text: text || `Claude declined this message: ${refusal(null, null)}` });
   }
 
   private taskTools = new Map<string, string>();
@@ -332,6 +352,7 @@ export class Normalizer {
         this.upsert({ id: `${m.id}:h${++this.n}`, kind, text, streaming: false } as Item);
       }
     }
+    if (m.stop_reason === "refusal") this.refused("");
   }
 
   private user(msg: Msg) {

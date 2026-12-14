@@ -298,3 +298,27 @@ group("tool calls the CLI skips when Claude asks first", () => {
     expect(n.get("b2")).toMatchObject({ status: "skipped", result: "The turn paused before it ran" });
   });
 });
+
+group("safeguard refusals", () => {
+  test("a refusal with no fallback shows one error notice for the turn, with the CLI's category", () => {
+    const n = new Normalizer("/tmp");
+    n.feed({ type: "user", uuid: "u1", message: { content: "hi" } });
+    n.feed({ type: "assistant", message: { id: "m1", stop_reason: "refusal", content: [] } });
+    n.feed({ type: "system", subtype: "model_refusal_no_fallback", original_model: "claude-opus-5-5", api_refusal_category: "cyber", api_refusal_explanation: null });
+    const notices = n.items.filter((i) => i.kind === "notice");
+    expect(notices).toEqual([{ id: "refusal:u1", kind: "notice", level: "error", text: "Claude declined this message: Anthropic's safeguards flagged it as cyber" }]);
+  });
+
+  test("a refusal in replayed history still shows", () => {
+    const n = new Normalizer("/tmp");
+    n.feed({ type: "user", uuid: "u1", isReplay: true, message: { content: "hi" } });
+    n.feed({ type: "assistant", isReplay: true, message: { id: "m1", stop_reason: "refusal", content: [{ type: "text", text: "API Error" }] } });
+    expect(n.get("refusal:u1")).toMatchObject({ level: "error", text: expect.stringContaining("declined") });
+  });
+
+  test("a fallback says which model answered instead", () => {
+    const n = new Normalizer("/tmp");
+    n.feed({ type: "system", subtype: "model_refusal_fallback", scope: "session", original_model: "claude-opus-5-5", fallback_model: "claude-sonnet-5-5", api_refusal_category: null });
+    expect(n.items.at(-1)).toMatchObject({ kind: "notice", level: "warning", text: expect.stringContaining("claude-sonnet-5-5 answered instead") });
+  });
+});
