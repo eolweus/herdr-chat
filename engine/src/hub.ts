@@ -59,7 +59,7 @@ export function open(e: Envelope): unknown {
 type Handler = (from: string, payload: any) => unknown | Promise<unknown>;
 const handlers = new Map<string, Handler>();
 export const on = (kind: string, h: Handler) => void handlers.set(kind, h);
-const waiting = new Map<string, (payload: any) => void>();
+const waiting = new Map<string, { to: string; done: (payload: any) => void }>();
 
 on("ping", (_from, p) => ({ pong: p?.at ?? null }));
 
@@ -67,7 +67,12 @@ on("ping", (_from, p) => ({ pong: p?.at ?? null }));
 async function deliver(e: Envelope, send: (env: Envelope) => void) {
   let payload: any;
   try { payload = open(e); } catch (err) { console.warn(`hub: refused envelope ${e?.id} from ${e?.from}: ${err}`); return; }
-  if (e.kind === "reply") return waiting.get(payload?.re)?.(payload?.body);
+  if (e.kind === "reply") {
+    const w = waiting.get(payload?.re);
+    // Only the machine a request went to may answer it; the hub sees request ids and could otherwise.
+    if (w && w.to === e.from) w.done(payload?.body);
+    return;
+  }
   const h = handlers.get(e.kind);
   if (!h) return send(seal(e.from, "reply", { re: e.id, body: { error: `no handler for ${e.kind}` } }));
   const body = await Promise.resolve(h(e.from, payload)).catch((err) => ({ error: String(err?.message ?? err) }));
@@ -184,7 +189,7 @@ class HubClient {
         this.beat = setInterval(() => ws.send(JSON.stringify({ type: "beat" })), BEAT_MS);
       } else if (m.type === "presence") this.members = m.members;
       else if (m.type === "deliver") void deliver(m.env, (r) => this.send(r));
-      else if (m.type === "undeliverable") waiting.get(m.id)?.({ error: `${m.to} isn't connected to the hub` });
+      else if (m.type === "undeliverable") waiting.get(m.id)?.done({ error: `${m.to} isn't connected to the hub` });
     };
     ws.onclose = (ev) => {
       if (this.beat) clearInterval(this.beat);
@@ -248,7 +253,7 @@ export function request(to: string, kind: string, payload: unknown, timeout = 30
   const e = seal(to, kind, payload);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { waiting.delete(e.id); reject(new Error(`no answer from ${to}`)); }, timeout);
-    waiting.set(e.id, (body) => { clearTimeout(timer); waiting.delete(e.id); resolve(body); });
+    waiting.set(e.id, { to, done: (body) => { clearTimeout(timer); waiting.delete(e.id); resolve(body); } });
     try {
       if (serving()) {
         const ws = conns.get(to);
