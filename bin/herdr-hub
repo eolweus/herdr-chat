@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Connect this setup's machines through a hub. Run on the Mac with the Herdr app.
+
+  herdr-hub use <machine>   make <machine> the hub and point every other machine at it
+  herdr-hub none            no hub: each machine on its own
+  herdr-hub status          the hub as this machine sees it
+  herdr-hub ping <machine>  a round trip through the hub
+"""
+import argparse
+import base64
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+URL = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777").rstrip("/")
+PORT = os.environ.get("HERDR_CHAT_PORT", "7777")
+
+
+def fail(msg):
+    sys.exit(f"herdr-hub: {msg}")
+
+
+def local(method, path, body=None):
+    token = Path("~/.config/herdr-chat/token").expanduser().read_text().strip()
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(URL + path, data, {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return json.loads(e.read() or b"{}") | {"status": e.code}
+    except OSError as e:
+        return {"error": f"this machine's engine isn't answering ({e})"}
+
+
+def remote(machine, method, path, body=None):
+    data = base64.b64encode(json.dumps(body).encode()).decode() if body is not None else ""
+    send = f"printf %s {shlex.quote(data)} | base64 -d | " if body is not None else ""
+    script = (f"{send}curl -sS -m 30 -X {method} -H 'Content-Type: application/json' "
+              f"-H \"Authorization: Bearer $(cat ~/.config/herdr-chat/token)\" "
+              + ("--data-binary @- " if body is not None else "") + f"http://127.0.0.1:{PORT}{path}")
+    r = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "60", "sh", "-c", script], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"error": (r.stderr or r.stdout).strip() or f"no answer from {machine}"}
+
+
+def machines():
+    out = subprocess.run(["hc", "machine", "ls", "--json"], capture_output=True, text=True, timeout=20).stdout
+    return [m["name"] for m in json.loads(out or "{}").get("machines", []) if m.get("state") == "connected"]
+
+
+def me():
+    return local("GET", "/api/keys").get("machine") or "mac"
+
+
+def call(machine, method, path, body=None):
+    return local(method, path, body) if machine == me() else remote(machine, method, path, body)
+
+
+def address(machine):
+    out = subprocess.run(["ssh", "-G", machine], capture_output=True, text=True).stdout
+    host = next((l.split()[1] for l in out.splitlines() if l.startswith("hostname ")), machine)
+    return f"ws://{host}:{PORT}/hub"
+
+
+def use(hub):
+    everyone = [me(), *machines()]
+    if hub not in everyone:
+        fail(f"{hub} isn't a connected machine ({', '.join(everyone)})")
+    if hub == me():
+        fail("this Mac's engine only listens on 127.0.0.1, so it can't be the hub; pick another machine")
+    members = local("GET", "/api/members").get("list") or {}
+    names = {m["machine"] for m in members.get("members", [])}
+    missing = [m for m in everyone if m not in names]
+    if missing:
+        fail(f"not in the member list yet: {', '.join(missing)}; run herdr-members sync first")
+    r = call(hub, "POST", "/api/hub/set", {"serve": True})
+    print(f"{hub}: " + ("is the hub" if r.get("role") == "hub" else f"refused: {r.get('error')}"))
+    url = address(hub)
+    for m in everyone:
+        if m == hub:
+            continue
+        r = call(m, "POST", "/api/hub/set", {"url": url})
+        print(f"{m}: " + (f"joining {url}" if r.get("role") == "member" else f"refused: {r.get('error')}"))
+    time.sleep(2)
+    status()
+
+
+def none():
+    for m in [me(), *machines()]:
+        r = call(m, "POST", "/api/hub/set", {})
+        print(f"{m}: " + ("on its own" if r.get("role") == "none" else f"refused: {r.get('error')}"))
+
+
+def ago(ms):
+    if not ms:
+        return "never"
+    s = int(time.time() - ms / 1000)
+    return "just now" if s < 5 else f"{s} s ago" if s < 120 else f"{s // 60} min ago" if s < 7200 else f"{s // 3600} h ago"
+
+
+def status():
+    r = local("GET", "/api/hub")
+    if r.get("error"):
+        fail(r["error"])
+    if r["role"] == "none":
+        return print("no hub: this machine is on its own")
+    if r["role"] == "hub":
+        print(f"{r['machine']} is the hub")
+    else:
+        line = f"{r['machine']} → {r['url']}: {r['state']}"
+        print(line + (f" ({r['error']})" if r.get("error") and r["state"] != "connected" else ""))
+    for m in r.get("members", []):
+        print(f"  {m['machine']:<16} {'connected' if m['connected'] else 'offline':<10} last seen {ago(m.get('lastSeen'))}")
+
+
+def ping(to):
+    r = local("POST", "/api/hub/ping", {"to": to})
+    print(f"{to}: {r['ms']} ms" if r.get("ok") else f"{to}: {r.get('error')}")
+
+
+a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+a.add_argument("cmd", choices=["use", "none", "status", "ping"])
+a.add_argument("machine", nargs="?")
+o = a.parse_args()
+if o.cmd in ("use", "ping") and not o.machine:
+    fail(f"{o.cmd} needs a machine name")
+{"use": lambda: use(o.machine), "none": none, "status": status, "ping": lambda: ping(o.machine)}[o.cmd]()
