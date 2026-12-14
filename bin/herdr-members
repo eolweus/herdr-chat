@@ -6,6 +6,13 @@
   herdr-members repin [--app-key "<ssh public key>"]
                         switch to a new app key: every machine forgets the pinned one, then sync pins the new one.
                         With --app-key, the Mac signs through Secretive's agent with that Secure Enclave key.
+  herdr-members policy  who may read what on each machine
+  herdr-members policy <machine> <reader> --kinds doc,chat,term --folders ~/projects,~/notes
+  herdr-members policy <machine> <reader> --none
+  herdr-members policy <machine> --default
+                        change who may read <machine>, then sync. Nobody may read the Mac unless allowed here;
+                        other machines let every member read all of ~ until a policy names who may.
+                        Terminals are only served to readers allowed all of ~. Secrets are never served.
 """
 import argparse
 import base64
@@ -54,8 +61,27 @@ def machines():
     return [m["name"] for m in json.loads(out or "{}").get("machines", []) if m.get("state") == "connected"]
 
 
+POLICIES = Path("~/.config/herdr-chat/policies.json").expanduser()
+KINDS = ["chat", "term", "doc"]
+
+
+def policies():
+    try:
+        return json.loads(POLICIES.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def reads_for(name, me):
+    p = policies()
+    if name in p:
+        return p[name]
+    return {} if name == me else None
+
+
 def sync():
     mine = local("GET", "/api/keys")
+    me = mine.get("machine") or "mac"
     found = {mine.get("machine") or "mac": (None, mine)}
     for m in machines():
         found[m] = (m, remote(m, "GET", "/api/keys"))
@@ -70,7 +96,11 @@ def sync():
         if keys.get("machine") and keys["machine"] != name:
             print(f"{name}: left out (its engine calls itself {keys['machine']})")
             continue
-        members.append({"machine": name, "sign": keys["sign"], "box": keys["box"]})
+        entry = {"machine": name, "sign": keys["sign"], "box": keys["box"]}
+        reads = reads_for(name, me)
+        if reads is not None:
+            entry["reads"] = reads
+        members.append(entry)
     print("signing the list (Touch ID if the app key asks for it)…")
     signed = local("POST", "/api/members/sign", {"members": members}, timeout=150)
     if not signed.get("list"):
@@ -112,6 +142,53 @@ def repin(app_key, yes):
     sync()
 
 
+def show_policy():
+    lst = local("GET", "/api/members").get("list") or {}
+    names = [m["machine"] for m in lst.get("members", [])]
+    for m in lst.get("members", []):
+        reads = m.get("reads")
+        print(m["machine"])
+        if reads is None:
+            print("  every member: chat, term, doc in ~")
+            continue
+        if not reads:
+            print("  nobody")
+        for reader, p in reads.items():
+            print(f"  {reader}: {', '.join(p['kinds'])} in {', '.join(p['folders'])}")
+    pending = {k: v for k, v in policies().items() if k in names and next((m.get("reads") for m in lst["members"] if m["machine"] == k), None) != v}
+    if pending:
+        print(f"\nnot synced yet for {', '.join(pending)}; run herdr-members sync")
+
+
+def set_policy(target, reader, kinds, folders, none, default):
+    me = local("GET", "/api/keys").get("machine") or "mac"
+    lst = local("GET", "/api/members").get("list") or {}
+    names = [m["machine"] for m in lst.get("members", [])]
+    if target not in names:
+        fail(f"{target} isn't in the member list")
+    p = policies()
+    if default:
+        p.pop(target, None)
+    else:
+        if not reader or reader not in names or reader == target:
+            fail("name another member as the reader")
+        if target not in p:
+            p[target] = {} if target == me else {n: {"kinds": KINDS, "folders": ["~"]} for n in names if n != target}
+        if none:
+            p[target].pop(reader, None)
+        else:
+            ks = [k.strip() for k in (kinds or ",".join(KINDS)).split(",") if k.strip()]
+            fs = [f.strip() for f in (folders or "~").split(",") if f.strip()]
+            if not set(ks) <= set(KINDS):
+                fail(f"kinds are {', '.join(KINDS)}")
+            if not all(f == "~" or f.startswith(("~/", "/")) for f in fs):
+                fail("folders are absolute or start with ~")
+            p[target][reader] = {"kinds": ks, "folders": fs}
+    POLICIES.write_text(json.dumps(p, indent=2) + "\n")
+    POLICIES.chmod(0o600)
+    sync()
+
+
 def ls():
     lst = local("GET", "/api/members").get("list")
     if not lst:
@@ -122,8 +199,17 @@ def ls():
 
 
 a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-a.add_argument("cmd", choices=["sync", "ls", "repin"])
+a.add_argument("cmd", choices=["sync", "ls", "repin", "policy"])
+a.add_argument("target", nargs="?")
+a.add_argument("reader", nargs="?")
 a.add_argument("--app-key")
 a.add_argument("--yes", action="store_true")
+a.add_argument("--kinds")
+a.add_argument("--folders")
+a.add_argument("--none", action="store_true")
+a.add_argument("--default", action="store_true")
 o = a.parse_args()
-{"sync": sync, "ls": ls, "repin": lambda: repin(o.app_key, o.yes)}[o.cmd]()
+if o.cmd == "policy" and o.target:
+    set_policy(o.target, o.reader, o.kinds, o.folders, o.none, o.default)
+else:
+    {"sync": sync, "ls": ls, "repin": lambda: repin(o.app_key, o.yes), "policy": show_policy}[o.cmd]()
