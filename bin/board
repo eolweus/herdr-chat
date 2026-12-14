@@ -276,8 +276,13 @@ def cmd_post(a):
         sys.exit("--self-close is for one-off handoffs")
     if a.may_push and not a.worktree:
         sys.exit("--may-push needs --worktree <branch>")
+    kind = a.kind
+    root = re.search(r"chat:board:(\S+)$", a.to)
+    if root and kind == "once" and (up := find_msg(root.group(1))):
+        # A follow-up carries its handoff's kind, so the reply to it is addressed the same way.
+        kind = up.fm.get("kind") or "once"
     msg = post(a.to, body, title=a.title, project=a.project, worktree=a.worktree, attach=a.attach, bundle=a.bundle,
-               self_close=a.self_close, base=a.base, kind=a.kind, push=a.may_push)
+               self_close=a.self_close, base=a.base, kind=kind, push=a.may_push)
     note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
     print(f"posted {msg.fm['id']} -> {a.to}{note}")
     if a.to.split("/", 1)[0] == "mac" and me() != "mac":
