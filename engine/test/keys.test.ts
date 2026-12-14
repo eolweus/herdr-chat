@@ -1,15 +1,7 @@
-import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-
-const dir = mkdtempSync(`${tmpdir()}/hc-keys-`);
-process.env.HERDR_CHAT_CONFIG = dir;
-process.env.HERDR_CHAT_APP_KEY_SERVICE = `herdr-chat-app-key-test-${process.pid}`;
+import { expect, test } from "bun:test";
+import { statSync } from "node:fs";
+import { dir } from "./keys-env";
 const k = await import("../src/keys");
-
-afterAll(() => {
-  if (process.platform === "darwin") Bun.spawnSync(["security", "delete-generic-password", "-s", process.env.HERDR_CHAT_APP_KEY_SERVICE!, "-a", "herdr-chat"]);
-});
 
 test("a machine's keys are made once, kept private, and sign what it sends", () => {
   const pub = k.publicKeys();

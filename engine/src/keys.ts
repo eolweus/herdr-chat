@@ -55,10 +55,10 @@ function keychain(args: string[]) {
   return r.exitCode === 0 && !/error|could not be found/i.test(r.stderr.toString() + out) ? out : null;
 }
 
-// The Mac keeps the app key in the Keychain; elsewhere (an app on Linux) a 600 file.
+// The Mac keeps the app key in the Keychain; elsewhere (an app on Linux, or tests) a 600 file.
 function appKey(): KeyObject {
-  const file = `${DIR}/app-key`;
-  if (process.platform === "darwin") {
+  const file = process.env.HERDR_CHAT_APP_KEY_FILE ?? `${DIR}/app-key`;
+  if (process.platform === "darwin" && !process.env.HERDR_CHAT_APP_KEY_FILE) {
     let priv = keychain(["find-generic-password", "-s", APP_SERVICE, "-a", "herdr-chat", "-w"]);
     if (!priv) {
       priv = privOf(generateKeyPairSync("ed25519").privateKey);
