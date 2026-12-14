@@ -3,6 +3,9 @@
 
   herdr-members sync    collect every connected machine's public keys, sign the list on this Mac, send it to all
   herdr-members ls      the list this machine holds
+  herdr-members repin [--app-key "<ssh public key>"]
+                        switch to a new app key: every machine forgets the pinned one, then sync pins the new one.
+                        With --app-key, the Mac signs through Secretive's agent with that Secure Enclave key.
 """
 import argparse
 import base64
@@ -22,12 +25,12 @@ def fail(msg):
     sys.exit(f"herdr-members: {msg}")
 
 
-def local(method, path, body=None):
+def local(method, path, body=None, timeout=30):
     token = Path("~/.config/herdr-chat/token").expanduser().read_text().strip()
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(URL + path, data, {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         return json.loads(e.read() or b"{}") | {"status": e.code}
@@ -68,7 +71,8 @@ def sync():
             print(f"{name}: left out (its engine calls itself {keys['machine']})")
             continue
         members.append({"machine": name, "sign": keys["sign"], "box": keys["box"]})
-    signed = local("POST", "/api/members/sign", {"members": members})
+    print("signing the list (Touch ID if the app key asks for it)…")
+    signed = local("POST", "/api/members/sign", {"members": members}, timeout=150)
     if not signed.get("list"):
         fail(signed.get("error", "the Mac's engine didn't sign the list"))
     for name, (where, _) in found.items():
@@ -76,6 +80,36 @@ def sync():
             continue
         r = local("POST", "/api/members/set", {"list": signed["list"]}) if where is None else remote(where, "POST", "/api/members/set", {"list": signed["list"]})
         print(f"{name}: " + ("pinned the app key and took the list" if r.get("pinned") else "took the list" if r.get("ok") else f"refused: {r.get('error')}"))
+
+
+AGENT = Path("~/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh").expanduser()
+CONFIG = Path("~/.config/herdr-chat").expanduser()
+
+
+def repin(app_key, yes):
+    if app_key:
+        key = " ".join(app_key.split()[:2])
+        if not key.startswith(("ecdsa-sha2-nistp256 ", "ssh-ed25519 ")):
+            fail("--app-key takes an SSH public key line, like ecdsa-sha2-nistp256 AAAA…")
+        held = subprocess.run(["ssh-add", "-L"], capture_output=True, text=True, env=os.environ | {"SSH_AUTH_SOCK": str(AGENT)}).stdout
+        if key not in {" ".join(l.split()[:2]) for l in held.splitlines()}:
+            fail("Secretive's agent doesn't hold that key; create it in Secretive and copy its public key")
+    everyone = [local("GET", "/api/keys").get("machine") or "mac", *machines()]
+    print("This makes every machine forget its pinned app key, then pins " + ("the Secretive key" if app_key else "the current app key") + f" on: {', '.join(everyone)}.")
+    if not yes and input("Type repin to go on: ").strip() != "repin":
+        fail("stopped")
+    if app_key:
+        p = CONFIG / "app-key.ssh.pub"
+        p.write_text(key + " herdr-chat app key\n")
+        p.chmod(0o600)
+    for m in everyone:
+        if m == everyone[0]:
+            (CONFIG / "app-key.pub").unlink(missing_ok=True)
+        else:
+            r = subprocess.run(["hc", "exec", "--on", m, "--timeout", "30", "rm", "-f", ".config/herdr-chat/app-key.pub"], capture_output=True, text=True)
+            if r.returncode:
+                print(f"{m}: couldn't remove its pin ({r.stderr.strip()}); it will refuse the new list")
+    sync()
 
 
 def ls():
@@ -88,6 +122,8 @@ def ls():
 
 
 a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-a.add_argument("cmd", choices=["sync", "ls"])
+a.add_argument("cmd", choices=["sync", "ls", "repin"])
+a.add_argument("--app-key")
+a.add_argument("--yes", action="store_true")
 o = a.parse_args()
-sync() if o.cmd == "sync" else ls()
+{"sync": sync, "ls": ls, "repin": lambda: repin(o.app_key, o.yes)}[o.cmd]()
