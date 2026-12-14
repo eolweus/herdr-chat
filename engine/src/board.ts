@@ -20,6 +20,9 @@ const FINAL = ["done", "failed"];
 const ENDED = ["done", "failed", "rejected", "closed", "archived"];
 const me = () => process.env.HERDR_MACHINE ?? "mac";
 const machineOf = (addr: string) => String(addr ?? "").split("/", 1)[0]!;
+// A machine, optionally with the chat or pane on it; anything else could smuggle text into commands chats are shown.
+const ADDR = /^[\w.-]{1,64}(\/[\w.:-]{1,100})?$/;
+const ID = /^[\w-]{6,64}$/;
 
 export type File = { name: string; hash: string; size: number };
 export type Msg = {
@@ -104,7 +107,8 @@ export type PostInput = {
 
 // A chat started by a handoff passes its own board key, so a chain of handoffs is counted.
 export function post(i: PostInput): Entry {
-  if (!i.to || !/^[\w.-]+(\/.+)?$/.test(i.to)) throw new Error("--to names a machine, like munin or munin/<agent>");
+  if (!i.to || !ADDR.test(i.to)) throw new Error("--to names a machine, like munin or munin/<agent>");
+  if (i.from && !/^[\w.:-]{1,100}$/.test(i.from)) throw new Error(`bad sender ${i.from}`);
   const parent = i.parent?.startsWith("board:") ? get(i.parent.slice(6)) : null;
   const id = newId();
   const m: Omit<Msg, "sig"> = {
@@ -139,7 +143,7 @@ async function send(id: string) {
     if (r?.ok) {
       store().run("UPDATE msgs SET sent = 1 WHERE id = ?", [id]);
       setState(id, { status: e.state.status === "sent" ? "delivered" : e.state.status, delivered: stamp(), error: null });
-    } else setState(id, { error: String(r?.error ?? "refused") });
+    } else setState(id, { status: "refused", error: String(r?.error ?? "refused") });
   } catch (err: any) {
     setState(id, { error: String(err?.message ?? err) });
   } finally {
@@ -150,7 +154,7 @@ async function send(id: string) {
 // Replies and closes only come from the machine the handoff involves; anything else is refused.
 export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: string } {
   const m = p?.msg;
-  if (!m || m.v !== 1 || typeof m.id !== "string" || !/^[\w-]{6,64}$/.test(m.id)) return { error: "not a board message" };
+  if (!m || m.v !== 1 || typeof m.id !== "string" || !ID.test(m.id) || !ADDR.test(String(m.from)) || !ADDR.test(String(m.to))) return { error: "not a board message" };
   if (machineOf(m.from) !== from) return { error: "sender doesn't match the hub's" };
   if (machineOf(m.to) !== me()) return { error: `not for ${me()}` };
   if (!verifyFrom(from, unsigned(m), m.sig)) return { error: `signature from ${from} doesn't verify` };
@@ -160,12 +164,16 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
     if (!orig || machineOf(orig.from) !== me() || machineOf(orig.to) !== from) return refuse(from, m, "a reply to a handoff it wasn't sent");
     // A reply can only reach the chat that sent the handoff, as the kind it was sent as, or it could steer another chat.
     if (m.to !== orig.from || (m.kind ?? "once") !== (orig.kind ?? "once")) return refuse(from, m, "a reply addressed to a different chat or kind");
+    if (orig.re || orig.close || orig.legacy) return refuse(from, m, "a reply to something that isn't a handoff from here");
+    if (orig.state.closed || ["rejected", "closed"].includes(orig.state.status) || (!LONG.includes(orig.kind ?? "") && FINAL.includes(orig.state.status)))
+      return refuse(from, m, "a reply to a handoff that has ended");
   }
   if (m.close) {
     const orig = get(m.close);
-    if (!orig || machineOf(orig.to) !== me() || machineOf(orig.from) !== from) return refuse(from, m, "closing a handoff it didn't send");
+    if (!orig || orig.legacy || orig.re || machineOf(orig.to) !== me() || machineOf(orig.from) !== from) return refuse(from, m, "closing a handoff it didn't send");
   }
-  if (m.files?.some((f) => !/^[^/\\]{1,200}$/.test(f.name) || f.name.startsWith(".") || !/^[0-9a-f]{64}$/.test(f.hash))) return refuse(from, m, "bad attachment names");
+  if (m.files?.some((f) => !/^[^/\\]{1,200}$/.test(f.name) || f.name.startsWith(".") || !/^[0-9a-f]{64}$/.test(f.hash) || !(f.size >= 0 && f.size <= MAX_FILE))) return refuse(from, m, "bad attachments");
+  if ((m.files ?? []).reduce((n, f) => n + f.size, 0) > 2 * MAX_FILE) return refuse(from, m, "attachments too big");
   put(m, { status: m.files?.length ? "fetching" : "arrived" }, true);
   if (m.re && FINAL.includes(m.result ?? "")) setState(m.re, { status: m.result });
   audit({ from, kind: m.re ? "reply" : m.close ? "close" : "handoff", target: m.id, allowed: true });
@@ -191,7 +199,7 @@ async function fetchFiles(e: Entry) {
       const chunk = Buffer.from(String(r.data ?? ""), "base64");
       parts.push(chunk);
       offset += chunk.length;
-      if (!chunk.length) break;
+      if (!chunk.length || offset > f.size) break;
     }
     const data = Buffer.concat(parts);
     if (createHash("sha256").update(data).digest("hex") !== f.hash) throw new Error(`${f.name} arrived damaged`);
@@ -234,7 +242,7 @@ async function settle(id: string) {
     if (why) { hold(e, why); return; }
     setState(id, { status: "screening" });
     let flag: string | null;
-    try { flag = await screen(e); }
+    try { flag = await screen({ ...e, filesDir: filesDir(e.id) }); }
     catch (err: any) { flag = `the screen couldn't run (${err?.message ?? err})`; }
     if (flag) hold(e, `flagged: ${flag}`);
     else setState(id, { status: "open", screened: stamp() });
@@ -283,7 +291,7 @@ function gc() {
   const cutoff = Date.now() - KEEP_DAYS * 86_400_000;
   for (const e of list({ all: true })) {
     const open = LONG.includes(e.kind ?? "") && !e.re && !e.state.closed;
-    if (open || ["held", "open", "running", "fetching", "screening"].includes(e.state.status) || (!e.sent && machineOf(e.to) !== me())) continue;
+    if (open || ["held", "open", "running", "fetching", "screening"].includes(e.state.status) || (!e.sent && machineOf(e.to) !== me() && e.state.status !== "refused")) continue;
     if (Date.parse(e.created) < cutoff) {
       store().run("DELETE FROM msgs WHERE id = ?", [e.id]);
       rmSync(filesDir(e.id), { recursive: true, force: true });
@@ -293,9 +301,13 @@ function gc() {
 
 // Imported from the vault board: kept for listing, closing and replies, never relaunched.
 export function importLegacy(m: Omit<Msg, "sig" | "v" | "hops"> & { state?: State }) {
-  if (get(m.id)) return false;
-  const { state, ...rest } = m;
-  put({ ...rest, v: 1, hops: 0, legacy: true, sig: "" } as Msg, { status: "imported", ...(state ?? {}) }, true);
+  if (typeof m?.id !== "string" || !ID.test(m.id) || !ADDR.test(String(m.from)) || !ADDR.test(String(m.to)) || get(m.id)) return false;
+  const { state, files: _f, ...rest } = m;
+  // Only this machine's own launches keep their pane, so an imported record can't point at another chat.
+  const own = machineOf(m.from) === me() && machineOf(m.to) === me();
+  const keep = Object.fromEntries(Object.entries(state ?? {}).filter(([k]) => ["closed", "verified", "local_project", "project_missing"].includes(k) || (own && ["pane", "terminal"].includes(k))));
+  const status = ["running", "done", "failed", "open"].includes(String(state?.status)) ? String(state!.status) : "imported";
+  put({ ...rest, v: 1, hops: 0, legacy: true, sig: "" } as Msg, { ...keep, status: own || status !== "open" ? status : "imported" }, true);
   return true;
 }
 
@@ -309,7 +321,7 @@ export function startBoard(opts: { approveAll: boolean }) {
   }
   setInterval(() => {
     for (const e of list({ all: true })) {
-      if (!e.sent && machineOf(e.to) !== me()) void send(e.id);
+      if (!e.sent && machineOf(e.to) !== me() && e.state.status !== "refused") void send(e.id);
       else if (e.state.status === "fetching") void settle(e.id);
     }
   }, RETRY_MS);
