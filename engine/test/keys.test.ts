@@ -15,6 +15,7 @@ test("a machine's keys are made once, kept private, and sign what it sends", asy
 });
 
 test("member lists must be signed by the pinned app key, untampered and newer", async () => {
+  await Bun.sleep(2);
   const pub = k.publicKeys();
   const list = await k.signMembers([{ machine: "mac", ...pub }, { machine: "munin", ...pub }]);
   expect(k.setMembers(list).ok).toBe(true);
