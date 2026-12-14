@@ -1,4 +1,4 @@
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, InputState, Input, ScrollHandle } from "gpui-base";
 import { appHome, checking, exec, focused, home, machines, nextCommand, notify, openOverlay, panes, props, readTextFile, run, settings, setShared, shared, spaces, theme } from "herdr";
 import { WebSocket } from "websocket";
@@ -1746,6 +1746,12 @@ export default class HerdrChat extends View {
         .on_click(() => this.openFolders())
         .child(tilde(this.cwd, this.home) || "Pick a folder")
         .child(div().text_size(10).child("▾")))
+      .when(Boolean(this.state.cleared), (el) => el.child(h_flex().id("undo-clear").mt(10).gap(6).px(12).py(6).rounded(8).items_center().cursor_pointer()
+        .border_1().border_color(t.border).text_size(13).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .tooltip(this.state.cleared.title ? `Bring back “${this.state.cleared.title}”` : "Bring back the conversation /clear set aside")
+        .on_click((_e, cx) => this.undoClear(cx))
+        .child(svg("mods/herdr-chat/icons/rotate-ccw.svg").size(13).text_color(t.muted))
+        .child("Undo clear")))
       .when(recent.length > 0, (el) => el.child(v_flex().mt(28).w_full().max_w(560).gap(2)
         .child(div().px(10).pb(4).text_size(11.5).text_color(t.dim).child("Pick up where you left off"))
         .children(recent.map((r) => h_flex().id(`resume-${r.id}`).gap(10).px(10).py(7).rounded(8).items_center().cursor_pointer()
@@ -1755,6 +1761,12 @@ export default class HerdrChat extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(r.title))
           .when(Boolean(r.branch) && r.branch !== "HEAD", (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(r.branch)))
           .child(div().flex_none().w(64).text_right().text_size(11.5).text_color(t.dim).child(ago(r.when)))))));
+  }
+
+  undoClear(cx) {
+    this.send({ type: "undo_clear" });
+    this.recent = null;
+    cx.notify();
   }
 
   resume(r, cx) {

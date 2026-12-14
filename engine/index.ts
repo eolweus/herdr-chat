@@ -11,7 +11,7 @@ import { projectServers } from "./src/projects";
 import { processes } from "./src/memory";
 import { summarize } from "./src/summary";
 import { CONTINUE, Running, cutOff } from "./src/running";
-import type { Item, Related } from "./src/items";
+import type { Cleared, Item, Related } from "./src/items";
 import { relatedStore } from "./src/related";
 
 const PROTOCOL = 3;
@@ -59,7 +59,7 @@ function token(): string {
 
 const TOKEN = Buffer.from(token());
 
-type Pane = { session: string | null; cwd: string; backend?: string; remote?: boolean; handoff?: Handoff; closed?: string; preamble?: string; title?: string; related?: Related[] };
+type Pane = { session: string | null; cwd: string; backend?: string; remote?: boolean; handoff?: Handoff; closed?: string; preamble?: string; title?: string; related?: Related[]; cleared?: Cleared };
 const panes: Record<string, Pane> = existsSync(PANES_FILE) ? JSON.parse(readFileSync(PANES_FILE, "utf8")) : {};
 function savePanes() {
   mkdirSync(dirname(PANES_FILE), { recursive: true });
@@ -80,7 +80,8 @@ const agyOpen = () => [...sessions.values()].some((s) => s.backend === "agy" && 
 
 function remember(s: Session) {
   const was = panes[s.key];
-  panes[s.key] = { session: s.state.session, cwd: s.launch, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined, closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined };
+  if (s.state.session && s.state.cleared) s.n.setState({ cleared: null });
+  panes[s.key] = { session: s.state.session, cwd: s.launch, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined, closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined, cleared: s.state.session ? undefined : was?.cleared };
   if (replay < 0) savePanes();
 }
 
@@ -93,6 +94,7 @@ function open(key: string, cwd: string, backend?: string): Session {
   s.handoff = known?.handoff ?? null;
   s.preamble = known?.preamble ?? null;
   if (known?.title && known.session) s.n.setState({ title: known.title });
+  if (known?.cleared && !known.session) s.n.setState({ cleared: known.cleared });
   sessions.set(key, s);
   if (replay < 0 && (known?.remote ?? userSettings().remoteControlAtStartup === true) && existsSync(s.cwd)) s.remote(true).catch(() => {});
   return s;
@@ -104,10 +106,10 @@ function withHandoffs<T extends { id: string }>(chats: T[]) {
   return chats.map((c) => (keys.has(c.id) ? { ...c, handoffKey: keys.get(c.id) } : c));
 }
 
-async function reopen(d: Data, s: Session, session: string | null, cwd: string, backend = s.backend) {
+async function reopen(d: Data, s: Session, session: string | null, cwd: string, backend = s.backend, cleared?: Cleared) {
   s.close();
   sessions.delete(s.key);
-  panes[s.key] = { ...panes[s.key], session, cwd, backend: backend === "claude" ? undefined : backend, remote: s.wantRemote, title: undefined };
+  panes[s.key] = { ...panes[s.key], session, cwd, backend: backend === "claude" ? undefined : backend, remote: s.wantRemote, title: undefined, cleared };
   if (replay < 0) savePanes();
   const next = open(s.key, cwd, backend);
   d.session = next;
@@ -174,7 +176,15 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
   if (m.type === "clear") {
     if (s.state.busy) return ws.send(JSON.stringify({ type: "error", message: "Stop the current turn first" }));
     if (s.handoff) return ws.send(JSON.stringify({ type: "error", message: "A handoff's chat belongs to its handoff; start a new chat instead" }));
-    return reopen(d, s, null, s.cwd);
+    const sid = s.state.session;
+    const cleared = sid ? { session: sid, title: s.state.title ?? s.state.first, backend: s.backend === "claude" ? undefined : s.backend } : s.state.cleared ?? undefined;
+    return reopen(d, s, null, s.cwd, s.backend, cleared);
+  }
+  if (m.type === "undo_clear") {
+    const c = s.state.cleared;
+    if (!c) return ws.send(JSON.stringify({ type: "error", message: "There's no cleared conversation to bring back" }));
+    if (s.state.busy || s.state.session || s.n.items.length) return ws.send(JSON.stringify({ type: "error", message: "Undo clear only works on the empty chat /clear left" }));
+    return reopen(d, s, c.session, s.cwd, c.backend ?? "claude");
   }
   if (m.type === "rewind_check") {
     const r = await s.restoreFiles(String(m.id), true).catch(() => null);

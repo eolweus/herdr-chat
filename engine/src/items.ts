@@ -127,7 +127,11 @@ export type State = {
   first: string | null;
   /** The running CLI and the processes it started; null while it isn't running. */
   memory: Memory | null;
+  /** The conversation /clear set aside in this pane, which Undo clear brings back. */
+  cleared: Cleared | null;
 };
+
+export type Cleared = { session: string; title: string | null; backend?: string };
 
 /** approx: RSS, which counts memory shared between processes in each of them. */
 export type Memory = { mb: number; parts: { name: string; mb: number; procs: number }[]; approx: boolean };
