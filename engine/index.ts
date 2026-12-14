@@ -6,6 +6,7 @@ import { Session, userSettings, type Client, type Handoff } from "./src/session"
 import { ReplaySession } from "./src/replay";
 import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
 import { chatText, indexed, remember as index, render } from "./src/read";
+import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
 import { projectServers } from "./src/projects";
@@ -47,6 +48,7 @@ process.on("SIGTERM", () => {
 const replay = process.argv.indexOf("--replay");
 if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedStore.off = true; }
 else {
+  publicKeys();
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
   // Each check is a fresh agy sign-in, so it runs only while an Antigravity chat is open on this machine.
@@ -348,6 +350,8 @@ async function api(req: Request, path: string): Promise<Response> {
   if (!authed(req.headers.get("authorization")?.replace(/^Bearer /, ""))) return json({ error: "unauthorized" }, 401);
   if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs() });
   if (req.method === "GET" && path === "/api/pending") return json({ pending: pending() });
+  if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
+  if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
   const url = new URL(req.url);
   if (req.method === "GET" && path === "/api/status") {
     const key = url.searchParams.get("key") ?? "";
@@ -369,6 +373,16 @@ async function api(req: Request, path: string): Promise<Response> {
     const mark = typeof b.layer === "string" ? { layer: b.layer, chat: b.chat ? String(b.chat) : null, highlight: b.highlight ? String(b.highlight) : null } : null;
     for (const c of s.clients) c.send({ type: "show_file", path: file, line: Number(b.line) || null, ...(mark ? { mark } : {}) });
     return json({ ok: true });
+  }
+  if (path === "/api/members/sign") {
+    // Only an engine nothing on the network can reach may hold the app key: the Mac's.
+    if (!HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost")) return json({ error: "only an engine listening on 127.0.0.1 alone can sign member lists" }, 403);
+    try { return json({ list: signMembers(Array.isArray(b.members) ? b.members : []) }); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
+  }
+  if (path === "/api/members/set") {
+    try { return json(setMembers(b.list)); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/read") {
     if (b.kind !== "chat") return json({ error: `reading ${b.kind} through the engine isn't supported yet` }, 400);
