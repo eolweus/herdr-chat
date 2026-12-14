@@ -226,7 +226,7 @@ The aims, in order:
 
 ### Reads
 
-Each machine has a read policy per member, edited in the side pane: which kinds (chats, terminals, docs) and which folders, checked after resolving symlinks. Reads of the Mac are off by default. Keys, tokens, `.env` files and `~/.ssh` are never served, whatever the policy says. Reads are rate-limited and logged on the machine being read.
+Each machine has a read policy per member, kept in the signed member list: which kinds (chats, terminals, docs) and which folders, checked after resolving symlinks. A chat counts as being in the folder it ran in. Terminals can show anything, so they're only served to readers allowed all of `~`. Reads of the Mac are off by default; other machines let every member read all of `~` until a policy names who may. Keys, tokens, `.env` files, `~/.ssh` and other credential stores are never served, whatever the policy says. Reads are limited to 60 a minute per reader and logged on the machine being read, in `~/.local/state/herdr-chat/audit.jsonl`. Until the side pane exists, `herdr-members policy` edits the policies.
 
 ### The hub
 
