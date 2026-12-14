@@ -89,8 +89,8 @@ CONFIG = Path("~/.config/herdr-chat").expanduser()
 def repin(app_key, yes):
     if app_key:
         key = " ".join(app_key.split()[:2])
-        if not key.startswith(("ecdsa-sha2-nistp256 ", "ssh-ed25519 ")):
-            fail("--app-key takes an SSH public key line, like ecdsa-sha2-nistp256 AAAA…")
+        if not key.startswith(("ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ", "ssh-ed25519 ")):
+            fail("--app-key takes an SSH public key line, like ecdsa-sha2-nistp384 AAAA…")
         held = subprocess.run(["ssh-add", "-L"], capture_output=True, text=True, env=os.environ | {"SSH_AUTH_SOCK": str(AGENT)}).stdout
         if key not in {" ".join(l.split()[:2]) for l in held.splitlines()}:
             fail("Secretive's agent doesn't hold that key; create it in Secretive and copy its public key")
