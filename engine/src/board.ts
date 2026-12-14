@@ -158,6 +158,8 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
   if (m.re) {
     const orig = get(m.re);
     if (!orig || machineOf(orig.from) !== me() || machineOf(orig.to) !== from) return refuse(from, m, "a reply to a handoff it wasn't sent");
+    // A reply can only reach the chat that sent the handoff, as the kind it was sent as, or it could steer another chat.
+    if (m.to !== orig.from || (m.kind ?? "once") !== (orig.kind ?? "once")) return refuse(from, m, "a reply addressed to a different chat or kind");
   }
   if (m.close) {
     const orig = get(m.close);

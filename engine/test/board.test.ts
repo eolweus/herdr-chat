@@ -88,7 +88,9 @@ test("forged, misaddressed and tampered messages are refused", () => {
 test("only the machine a handoff went to can reply, and only its sender can close it", async () => {
   const out = board.post({ to: "munin", body: "build it" });
   expect(board.receive("laptop", { msg: from("laptop", { re: out.id, result: "done" }) })).toMatchObject({ error: expect.stringMatching(/wasn't sent/) });
-  const reply = from("munin", { re: out.id, result: "done" });
+  expect(board.receive("munin", { msg: from("munin", { re: out.id, result: "update", to: "mac/chat:someone-else" }) })).toMatchObject({ error: expect.stringMatching(/different chat/) });
+  expect(board.receive("munin", { msg: from("munin", { re: out.id, result: "update", kind: "orchestrated", to: out.from }) })).toMatchObject({ error: expect.stringMatching(/different chat or kind/) });
+  const reply = from("munin", { re: out.id, result: "done", to: out.from });
   expect(board.receive("munin", { msg: reply })).toEqual({ ok: true });
   expect(board.get(out.id)!.state.status).toBe("done");
   board._test.setApproveAll(false);
