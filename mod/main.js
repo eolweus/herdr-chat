@@ -31,7 +31,8 @@ import { Inbox } from "./inbox.js";
 import { Vim } from "./vim.js";
 
 const DATA = "data/herdr-chat";
-const VIEW_MS = 800;
+// Shorter looks are passing through: they don't warm the CLI, count as having seen the chat, or go in back/forward (chrome-work's DWELL_MS).
+const VIEW_MS = 2000;
 const IMAGE_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
 const imageRel = (id, i, type) => `${DATA}/img/${safe(id)}-${i}.${IMAGE_EXT[type] ?? "png"}`;
 const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
@@ -620,16 +621,16 @@ export default class HerdrChat extends View {
       this.fakeAway = null;
     }
     this.tickTimers(cx);
-    const back = this.since.tick(shown && (windowActive() || this.sinceTest), this.items);
+    // The engine starts a stopped chat's CLI once it has been looked at for a moment, and keeps it while it is.
+    const viewing = shown && Date.now() - this.shownSince >= VIEW_MS;
+    if (viewing !== this.viewing) { this.viewing = viewing; this.send({ type: "view", on: viewing }); }
+    const back = this.since.tick(viewing && (windowActive() || this.sinceTest), this.items);
     if (back && !this.sinceOn()) this.since.hide();
     else if (back) {
       back.asked = uuid();
       this.send({ type: "summarize", id: back.asked, from: back.from });
       cx.notify();
     }
-    // The engine starts a stopped chat's CLI once it has been looked at for a moment, and keeps it while it is.
-    const viewing = shown && Date.now() - this.shownSince >= VIEW_MS;
-    if (viewing !== this.viewing) { this.viewing = viewing; this.send({ type: "view", on: viewing }); }
     this.pageAndImages(cx);
   }
 
