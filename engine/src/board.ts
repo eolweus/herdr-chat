@@ -229,12 +229,13 @@ async function settle(id: string) {
     if (e.state.status !== "arrived") return;
     if (e.re || e.close) { setState(id, { status: "open" }); return; }
     const why = approveAll ? `handoffs to ${me()} wait for your approval` : e.hops > MAX_HOPS ? `it's ${e.hops} handoffs deep; past ${MAX_HOPS} they wait for you` : null;
-    if (why) { setState(id, { status: "held", held: why }); return; }
+    if (why) { hold(e, why); return; }
     setState(id, { status: "screening" });
     let flag: string | null;
     try { flag = await screen(e); }
     catch (err: any) { flag = `the screen couldn't run (${err?.message ?? err})`; }
-    setState(id, flag ? { status: "held", held: `flagged: ${flag}` } : { status: "open", screened: stamp() });
+    if (flag) hold(e, `flagged: ${flag}`);
+    else setState(id, { status: "open", screened: stamp() });
   } finally {
     settling.delete(id);
   }
@@ -251,6 +252,16 @@ export function listenerSet(id: string, patch: Record<string, unknown>) {
   if (patch.status !== undefined && !LISTENER_STATUS.has(String(patch.status))) throw new Error(`status ${patch.status} can't be set from outside the engine`);
   if (patch.status === "running" && e.state.status !== "open") throw new Error(`${id} isn't open (${e.state.status})`);
   return setState(id, patch);
+}
+
+const HERDR = Bun.which("herdr") ?? [`${HOME}/.local/bin/herdr`, "/opt/homebrew/bin/herdr"].find((p) => existsSync(p));
+
+function hold(e: Entry, why: string) {
+  setState(e.id, { status: "held", held: why });
+  if (!HERDR || process.env.NODE_ENV === "test") return;
+  try {
+    Bun.spawn([HERDR, "notification", "show", `Handoff from ${machineOf(e.from)} needs you`, "--body", `${e.title ?? e.body.split("\n")[0]} · ${why}`.slice(0, 300), "--sound", "request"], { stdout: "ignore", stderr: "ignore" });
+  } catch {}
 }
 
 export function approve(id: string, yes: boolean, note = "") {
