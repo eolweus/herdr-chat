@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 // An ordinary key in a throwaway ssh-agent signs the way Secretive's Secure Enclave key does.
 test("member lists signed through an SSH agent verify with ssh-keygen and pin that key", () => {
   const dir = mkdtempSync(`${tmpdir()}/hc-sshsig-`);
-  Bun.spawnSync(["ssh-keygen", "-q", "-t", "ecdsa", "-b", "256", "-N", "", "-C", "test", "-f", `${dir}/k`]);
+  Bun.spawnSync(["ssh-keygen", "-q", "-t", "ecdsa", "-b", "384", "-N", "", "-C", "test", "-f", `${dir}/k`]);
   const agent = Bun.spawn(["ssh-agent", "-D", "-a", `${dir}/agent.sock`], { stdout: "ignore", stderr: "ignore" });
   try {
     for (let i = 0; i < 50 && !Bun.spawnSync(["test", "-S", `${dir}/agent.sock`]).success; i++) Bun.sleepSync(20);
@@ -18,7 +18,7 @@ test("member lists signed through an SSH agent verify with ssh-keygen and pin th
       tampered: "member list signature doesn't verify", downgraded: "member list signature doesn't verify",
       second: { ok: true, pinned: false },
     });
-    expect(readFileSync(`${dir}/app-key.pub`, "utf8")).toStartWith("ecdsa-sha2-nistp256 ");
+    expect(readFileSync(`${dir}/app-key.pub`, "utf8")).toStartWith("ecdsa-sha2-nistp384 ");
   } finally {
     agent.kill();
   }
