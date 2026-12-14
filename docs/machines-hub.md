@@ -175,7 +175,7 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | Token | Where | Used for |
 |---|---|---|
 | Engine token | `~/.config/herdr-chat/token`, one per machine (exists today) | Local clients: the mod, `herdr-ref`, `board` |
-| App key | Ed25519, on the Mac only, in the Keychain. Held by the Mac's engine, which only listens on 127.0.0.1; mods can't sign, so the app asks its engine. | Signing the member list. The only authority in the system. |
+| App key | On the Mac only. Best: a P-256 key in the Secure Enclave through Secretive, which the Mac's engine signs with via `ssh-keygen -Y sign` and Secretive's agent, asking for Touch ID; the private key never leaves the chip. Without Secretive: Ed25519 in the Keychain. Only the Mac's engine signs, since it alone listens on 127.0.0.1 only; mods can't sign, so the app asks it. Switching keys is `herdr-members repin`. | Signing the member list, which only changes when machines are added, removed or isolated, or the screening model changes. Handoffs and reads use machine keys and never ask for Touch ID. |
 | Pinned app key | `~/.config/herdr-chat/app-key.pub` on each machine, pinned the first time a list arrives through the app's own connection | Verifying member lists; a list signed by any other key is refused |
 | Machine keys | Ed25519 for signing and X25519 for encryption, in `~/.config/herdr-chat/machine-key.json` (mode 600), made on each machine. The private halves never leave it; the app collects the public halves with `herdr-members sync`. | Signing handoffs, replies and read requests; encryption between workers |
 | Member list | Signed by the app key, pushed to every engine and the hub | Who is a member, their public keys, their read and handoff policies |
