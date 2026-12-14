@@ -266,6 +266,8 @@ Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P
 ### What this can't protect
 
 - **Machine keys still in files.** Anything that reads one can act as that machine from anywhere until it's isolated. Hardware keys narrow this to while the machine is running.
+- **Chats on the Mac.** Approving uses the same engine token any Mac process can read, and a Mac chat can post handoffs to the Mac itself. A Mac chat talked into it could approve a held handoff, so the gate holds as long as Mac chats don't follow planted text, which is what auto mode's checks are for.
+- **A chat's whole transcript.** A chat counts as being in the folder it ran in, but its transcript can quote files it read elsewhere.
 - **The Mac itself.** It has ssh to everything and signs the member list. Keep it the best-protected machine.
 - **What's already on a compromised machine:** its repos, credentials and sessions. This design stops the spread, not the first breach.
 - **Credentials on workers.** A worker that takes handoffs and holds production credentials is a risk no hub design fixes. Keep those credentials off it, or behind approval.
