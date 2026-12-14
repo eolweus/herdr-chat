@@ -1,20 +1,23 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml", "watchdog"]
+# dependencies = ["pyyaml"]
 # ///
-"""Agent message board in the Obsidian vault: hand tasks between machines.
+"""Hand tasks between machines through the herdr-chat engines.
 
   board post --to mac|munin[/agent|workspace] [--project P] [--worktree B [--base REF] [--bundle]]
              [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--may-push] [--self-close] [BODY|-]
-  board reply <id> --status update|blocked|done|failed [BODY|-]
+  board reply <id> --status update|blocked|done|failed [--attach FILE]... [BODY|-]
   board show <id>
   board wait <id>
   board close <id>
   board ls [--all]
   board paths
   board listen
-  board gc
+  board import [FOLDER]    copy the open handoffs from the old vault board into this machine's engine
+
+Messages are signed with each machine's own key and sent through the hub (herdr-hub use <machine>).
+Handoffs to the Mac wait for approval in the Herdr app; elsewhere a screening model can hold them.
 """
 import argparse
 import datetime as dt
@@ -23,10 +26,7 @@ import hmac
 import json
 import os
 import re
-import secrets
-import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -39,26 +39,21 @@ from pathlib import Path
 import yaml
 
 HOME = Path.home()
-CONF = HOME / ".config/agent-board"
-BOARD = Path(os.environ.get("BOARD_DIR", HOME / "obsidian-vault/notes/agents/board"))
-ARCHIVE = BOARD / "archive"
-HUB = os.environ.get("BOARD_HUB", "munin")
-HUB_DUMP = "filedump/board"
-INBOX_TTL = dt.timedelta(days=7)
-ARCHIVE_TTL = dt.timedelta(days=4)
-STALE_TTL = dt.timedelta(days=3)
 WORK = HOME / ".local/share/agent-board/work"
 WAITING = HOME / ".local/share/agent-board/waiting"
-PROJECTS = Path(__file__).resolve().parent.parent / "agent-board/projects.yaml"
+PROJECTS = Path(os.environ.get("HERDR_CHAT_PROJECTS", HOME / ".config/herdr-chat/projects.yaml"))
+OLD_BOARD = HOME / "obsidian-vault/notes/agents/board"
+OLD_KEY = HOME / ".config/agent-board/key"
 ENGINE = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777")
 ENGINE_TOKEN = HOME / ".config/herdr-chat/token"
-SIGNED = ["id", "from", "to", "title", "project", "worktree", "re", "result", "files", "created"]
-# Signed only when set, so messages from before these fields existed still verify.
-SIGNED_OPT = ["self_close", "close", "base", "kind", "push", "repo"]
+BOARD_CMD = "~/.local/bin/board"
+STALE_TTL = dt.timedelta(days=3)
 KINDS = ("once", "orchestrated", "standalone")
 LONG = ("orchestrated", "standalone")
 # Long-lived handoffs report along the way; only done and failed end them.
 FINAL = ("done", "failed")
+MSG_FIELDS = ("id", "from", "to", "title", "project", "worktree", "re", "result", "created", "self_close", "close", "base",
+              "kind", "push", "repo", "hops", "legacy")
 
 
 def now():
@@ -70,68 +65,38 @@ def stamp():
 
 
 def parse_time(v):
-    return v if isinstance(v, dt.datetime) else dt.datetime.fromisoformat(str(v))
+    v = str(v).replace("Z", "+00:00")
+    return v if isinstance(v, dt.datetime) else dt.datetime.fromisoformat(v)
 
 
 def me():
-    f = CONF / "machine"
-    return f.read_text().strip() if f.exists() else socket.gethostname().split(".")[0]
-
-
-def key():
-    return (CONF / "key").read_bytes().strip()
+    if os.environ.get("HERDR_MACHINE"):
+        return os.environ["HERDR_MACHINE"]
+    f = HOME / ".local/state/herdr-chat/machine"
+    return f.read_text().strip() if f.exists() and f.read_text().strip() else "mac"
 
 
 def log(*a):
     print(f"[{stamp()}]", *a, flush=True)
 
 
-def sign(fm, body):
-    fields = {k: fm.get(k) for k in SIGNED} | {k: fm[k] for k in SIGNED_OPT if fm.get(k) is not None}
-    payload = json.dumps(fields, sort_keys=True, default=str) + "\n" + body.strip()
-    return hmac.new(key(), payload.encode(), hashlib.sha256).hexdigest()
-
-
-def verified(fm, body):
-    try:
-        return hmac.compare_digest(str(fm.get("sig") or ""), sign(fm, body))
-    except OSError:
-        return False
-
-
 class Msg:
-    def __init__(self, path, fm, body):
-        self.path, self.fm, self.body = path, fm, body
+    """A message as this machine's engine holds it: the signed fields, plus what only this machine knows (state)."""
 
-    @classmethod
-    def load(cls, path):
-        text = Path(path).read_text()
-        m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
-        if not m:
-            raise ValueError(f"no frontmatter: {path}")
-        fm = yaml.safe_load(m.group(1)) or {}
-        if not isinstance(fm, dict) or "id" not in fm:
-            raise ValueError(f"not a board message: {path}")
-        return cls(Path(path), fm, m.group(2))
-
-    def save(self):
-        fm = {k: v for k, v in self.fm.items() if v is not None}
-        text = "---\n" + yaml.safe_dump(fm, sort_keys=False, allow_unicode=True) + "---\n" + self.body.strip() + "\n"
-        tmp = self.path.with_name("." + self.path.name + ".tmp")
-        tmp.write_text(text)
-        tmp.replace(self.path)
+    def __init__(self, entry, files_dir=None):
+        self.entry = entry
+        self.body = entry.get("body", "")
+        self.fm = {k: entry[k] for k in MSG_FIELDS if entry.get(k) is not None}
+        self.fm["files"] = [f["name"] for f in entry.get("files") or []] or None
+        self.fm.update(entry.get("state") or {})
+        self.files_dir = files_dir
 
     def set(self, **kv):
-        self.fm.update(kv)
-        self.save()
+        engine("/api/board/set", {"id": self.fm["id"], "state": kv})
+        self.fm.update({k: v for k, v in kv.items() if v is not None})
 
     def archive(self, **kv):
-        ARCHIVE.mkdir(parents=True, exist_ok=True)
-        self.fm.update(kv, archived=stamp())
-        self.save()
-        dest = ARCHIVE / self.path.name
-        self.path.replace(dest)
-        self.path = dest
+        self.set(**({"status": "archived"} | kv))
 
     @property
     def to_machine(self):
@@ -144,15 +109,16 @@ class Msg:
 
     @property
     def signed(self):
-        return verified(self.fm, self.body)
+        # The engine only keeps messages whose signature it checked; imported ones were checked at import.
+        return not self.fm.get("legacy") or bool(self.fm.get("verified"))
 
 
 def find_msg(msg_id):
-    for d in (BOARD, ARCHIVE):
-        hits = sorted(d.glob(f"{msg_id}-*.md")) if d.exists() else []
-        if hits:
-            return Msg.load(hits[0])
-    return None
+    try:
+        r = engine(f"/api/board/get?id={urllib.request.quote(str(msg_id))}")
+    except RuntimeError:
+        return None
+    return Msg(r["msg"], r.get("files"))
 
 
 def find(msg_id):
@@ -187,7 +153,13 @@ def engine(path, body=None, timeout=10):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"engine {path}: {e.read().decode(errors='replace').strip()}") from None
+        try:
+            msg = json.loads(e.read()).get("error")
+        except ValueError:
+            msg = None
+        raise RuntimeError(msg or f"engine {path}: HTTP {e.code}") from None
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError(f"this machine's herdr-chat engine isn't answering ({e})") from None
 
 
 def engine_up():
@@ -211,32 +183,8 @@ def herdr(*args, check=True):
     return json.loads(out) if out.strip().startswith("{") else {}
 
 
-def dump_dir(msg_id):
-    return HOME / HUB_DUMP / msg_id
-
-
-def dump_ref(msg_id):
-    return f"~/{HUB_DUMP}/{msg_id}/" if me() == HUB else f"{HUB}:~/{HUB_DUMP}/{msg_id}/"
-
-
-def upload(msg_id, paths):
-    if me() == HUB:
-        d = dump_dir(msg_id)
-        d.mkdir(parents=True, exist_ok=True)
-        for p in paths:
-            (shutil.copytree if Path(p).is_dir() else shutil.copy2)(p, d / Path(p).name)
-    else:
-        run("ssh", "-o", "ClearAllForwardings=yes", HUB, f"mkdir -p ~/{HUB_DUMP}/{msg_id}")
-        run("scp", "-o", "ClearAllForwardings=yes", "-rq", *map(str, paths), f"{HUB}:{HUB_DUMP}/{msg_id}/")
-
-
-def fetch_dump(msg_id):
-    if me() == HUB:
-        return dump_dir(msg_id)
-    local = HOME / ".cache/agent-board" / msg_id
-    local.parent.mkdir(parents=True, exist_ok=True)
-    run("scp", "-o", "ClearAllForwardings=yes", "-rq", f"{HUB}:{HUB_DUMP}/{msg_id}", str(local.parent))
-    return local
+def files_ref(m):
+    return f"{m.files_dir}/" if m.files_dir else None
 
 
 def make_bundle(branch, outdir):
@@ -296,48 +244,24 @@ def find_clone(slug, max_depth=5):
 
 def post(to, body, title=None, project=None, worktree=None, re_=None, result=None, attach=(), bundle=False, sender=None,
          self_close=False, close=None, base=None, kind=None, push=False):
-    BOARD.mkdir(parents=True, exist_ok=True)
-    msg_id = now().strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
     chat, term, pane = (os.environ.get(k) for k in ("HERDR_CHAT_KEY", "HC_TERMINAL_ID", "HERDR_PANE_ID"))
-    where = f"chat:{chat}" if chat else f"term:{term}" if term else pane
-    sender = sender or (f"{me()}/{where}" if where else me())
+    where = sender or (f"chat:{chat}" if chat else f"term:{term}" if term else pane)
     repo = origin_slug(Path(project).expanduser()) if project and Path(project).expanduser().is_dir() else None
     if project and project.startswith(f"{HOME}/"):
         project = "~/" + project[len(f"{HOME}/"):]
     if base and not worktree:
         raise SystemExit("--base needs --worktree <branch>")
-    files = [Path(p) for p in attach]
+    files = [str(Path(p).expanduser().resolve()) for p in attach]
     with tempfile.TemporaryDirectory() as tmp:
         if bundle:
             if not worktree:
                 raise SystemExit("--bundle needs --worktree <branch>")
-            files.append(make_bundle(worktree, tmp))
-        if files:
-            upload(msg_id, files)
-    fm = {
-        "id": msg_id,
-        "from": sender,
-        "to": to,
-        "title": title,
-        "project": project,
-        "worktree": worktree,
-        "re": re_,
-        "result": result,
-        "files": [p.name for p in files] or None,
-        "self_close": True if self_close else None,
-        "close": close,
-        "base": base,
-        "kind": kind if kind and kind != "once" else None,
-        "push": True if push else None,
-        "repo": repo,
-        "created": stamp(),
-        "status": "open",
-    }
-    fm["sig"] = sign(fm, body)
-    name = f"{msg_id}-{to.split('/')[0]}-{slugify(title or body.strip().splitlines()[0] if body.strip() else 'reply')}.md"
-    msg = Msg(BOARD / name, fm, body)
-    msg.save()
-    return msg
+            files.append(str(make_bundle(worktree, tmp)))
+        r = engine("/api/board/post", {
+            "to": to, "body": body, "from": where, "title": title, "project": project, "worktree": worktree, "re": re_,
+            "result": result, "attach": files, "self_close": bool(self_close), "close": close, "base": base, "kind": kind,
+            "push": bool(push), "repo": repo, "parent": chat}, timeout=120)
+    return Msg(r["msg"])
 
 
 def read_body(arg):
@@ -354,7 +278,10 @@ def cmd_post(a):
         sys.exit("--may-push needs --worktree <branch>")
     msg = post(a.to, body, title=a.title, project=a.project, worktree=a.worktree, attach=a.attach, bundle=a.bundle,
                self_close=a.self_close, base=a.base, kind=a.kind, push=a.may_push)
-    print(f"posted {msg.fm['id']} -> {a.to}: {msg.path}")
+    note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
+    print(f"posted {msg.fm['id']} -> {a.to}{note}")
+    if a.to.split("/", 1)[0] == "mac" and me() != "mac":
+        print("handoffs to the Mac wait for approval in the Herdr app")
 
 
 def cmd_reply(a):
@@ -364,9 +291,7 @@ def cmd_reply(a):
     if a.status not in FINAL and kind == "once":
         sys.exit("one-off handoffs reply once, with --status done or failed")
     msg = post(str(orig.fm["from"]), body, title=f"re: {orig.fm.get('title') or orig.fm['id']}", re_=orig.fm["id"], result=a.status,
-               kind=kind)
-    if orig.path.parent == BOARD and a.status in FINAL:
-        orig.archive(status=a.status)
+               kind=kind, attach=a.attach)
     print(f"replied {msg.fm['id']} -> {orig.fm['from']}")
     chat = os.environ.get("HERDR_CHAT_KEY")
     if chat and chat.startswith("board:"):
@@ -397,7 +322,10 @@ def cmd_paths(a):
 
 def cmd_show(a):
     m = find(a.id)
-    print(f"from: {m.fm['from']}\nto: {m.fm['to']}\nsignature: {'valid' if m.signed else 'INVALID or missing'}\n")
+    trust = "verified" if m.signed else "NOT verified"
+    state = m.fm.get("status")
+    held = f"\nheld: {m.fm['held']}" if m.fm.get("held") else ""
+    print(f"from: {m.fm['from']}\nto: {m.fm['to']}\nsignature: {trust}\nstatus: {state}{held}\n")
     print(m.body.strip() if m.fm.get("re") else preamble(m))
 
 
@@ -412,15 +340,11 @@ def waiter_alive(msg_id):
 
 
 def find_reply(msg_id):
-    for d in (BOARD, ARCHIVE):
-        for p in sorted(d.glob("*.md")) if d.exists() else []:
-            try:
-                m = Msg.load(p)
-            except (OSError, ValueError, yaml.YAMLError):
-                continue
-            if m.fm.get("re") == msg_id:
-                return m
-    return None
+    try:
+        msgs = engine(f"/api/board/list?re={urllib.request.quote(str(msg_id))}")["msgs"]
+    except RuntimeError:
+        return None
+    return Msg(msgs[0]) if msgs else None
 
 
 def cmd_wait(a):
@@ -432,7 +356,7 @@ def cmd_wait(a):
     try:
         while not (m := find_reply(a.id)):
             time.sleep(2)
-        if m.path.parent == BOARD:
+        if m.fm.get("status") in ("open", "running"):
             m.archive(status="done")
     finally:
         marker.unlink(missing_ok=True)
@@ -442,44 +366,17 @@ def cmd_wait(a):
 
 
 def cmd_ls(a):
-    dirs = [BOARD, ARCHIVE] if a.all else [BOARD]
-    for d in dirs:
-        for p in sorted(d.glob("*.md")) if d.exists() else []:
-            try:
-                m = Msg.load(p)
-            except Exception as e:
-                print(f"?? {p.name}: {e}")
-                continue
-            flag = "✓" if m.signed else "✗"
-            where = "archive/" if d == ARCHIVE else ""
-            kind = f"[{m.fm['kind']}] " if m.fm.get("kind") and not m.fm.get("re") else ""
-            print(f"{flag} {m.fm['id']}  {m.fm.get('status', '?'):8} {kind}{m.fm['from']} -> {m.fm['to']}  {where}{m.fm.get('title') or ''}")
-
-
-def open_long(m):
-    """Replies and follow-ups find a long-lived handoff's kind and sender through it, so it stays until closed."""
-    return m.fm.get("kind") in LONG and not m.fm.get("re") and not m.fm.get("closed")
+    for e in engine("/api/board/list" + ("?all=1" if a.all else ""))["msgs"]:
+        m = Msg(e)
+        flag = "✓" if m.signed else "✗"
+        kind = f"[{m.fm['kind']}] " if m.fm.get("kind") and not m.fm.get("re") else ""
+        held = f"  (held: {m.fm['held']})" if m.fm.get("status") == "held" else ""
+        err = f"  ({m.fm['error']})" if m.fm.get("error") and m.fm.get("status") in ("sent", "fetching") else ""
+        print(f"{flag} {m.fm['id']}  {m.fm.get('status', '?'):9} {kind}{m.fm['from']} -> {m.fm['to']}  {m.fm.get('title') or ''}{held}{err}")
 
 
 def cmd_gc(a):
-    t = now()
-    for p in sorted(BOARD.glob("*.md")) if BOARD.exists() else []:
-        try:
-            m = Msg.load(p)
-            if t - parse_time(m.fm["created"]) > INBOX_TTL and not open_long(m):
-                m.archive()
-                log("archived", p.name)
-        except Exception as e:
-            log("gc skip", p.name, e)
-    for p in sorted(ARCHIVE.glob("*.md")) if ARCHIVE.exists() else []:
-        try:
-            m = Msg.load(p)
-            if t - parse_time(m.fm.get("archived") or m.fm["created"]) > ARCHIVE_TTL and not open_long(m):
-                p.unlink()
-                shutil.rmtree(dump_dir(str(m.fm["id"])), ignore_errors=True)
-                log("deleted", p.name)
-        except Exception as e:
-            log("gc skip", p.name, e)
+    print("the engine keeps the board tidy itself; nothing to do")
 
 
 # --- listener ---------------------------------------------------------------
@@ -518,9 +415,9 @@ def notify(title, body=""):
 def preamble(m):
     lines = [f"Handoff {m.fm['id']} from {m.fm['from']}."]
     if m.fm.get("files"):
-        lines.append(f"Files ({', '.join(m.fm['files'])}): {dump_ref(m.fm['id'])}" + ("" if me() == HUB else " — fetch with scp -r"))
-    reply = f"`~/dotfiles/bin/board reply {m.fm['id']} --status <status> \"<summary>\"`"
-    files = f"Attach result files by copying them to {dump_ref(m.fm['id'])} and naming them in the summary."
+        lines.append(f"Files ({', '.join(m.fm['files'])}): {files_ref(m) or 'not here yet'}")
+    reply = f"`{BOARD_CMD} reply {m.fm['id']} --status <status> \"<summary>\"`"
+    files = "Attach result files with --attach FILE (repeat it for each)."
     kind = kind_of(m)
     if kind == "orchestrated":
         lines.append(f"This is a long-lived task, and the sender orchestrates it. Report to them with {reply} whenever something "
@@ -551,7 +448,7 @@ def preamble(m):
                   + "." if m.fm.get("worktree") else "")
         lines.append(f"The sender's project path {m.fm['project']}{repo} doesn't exist on this machine, so you were started in a "
                      f"scratch directory. Find the matching local checkout (compare git remotes) and work there; if there is none, "
-                     f"reply failed saying so. `~/dotfiles/bin/board paths` lists where common repos live on each machine.{branch}")
+                     f"reply failed saying so. `{BOARD_CMD} paths` lists where common repos live on each machine.{branch}")
     if m.fm.get("push") and m.fm.get("worktree"):
         lines.append(f"You may push the branch {m.fm['worktree']} and open a draft PR for it; this overrides any rule against "
                      "pushing, for this branch only. Never merge.")
@@ -561,13 +458,13 @@ def preamble(m):
 def report(m):
     title = m.fm.get("title") or m.fm["re"]
     return (f"Report from handoff {m.fm['re']} ({title.removeprefix('re: ')}), status {m.fm.get('result')}, sent by {m.fm['from']}:\n\n"
-            f"{m.body.strip()}\n\nTo answer or give it more work, run `~/dotfiles/bin/board post --to {m.fm['from']} - <<'EOF'` "
-            f"with your message. When you need nothing more from it, run `~/dotfiles/bin/board close {m.fm['re']}`.")
+            f"{m.body.strip()}\n\nTo answer or give it more work, run `{BOARD_CMD} post --to {m.fm['from']} - <<'EOF'` "
+            f"with your message. When you need nothing more from it, run `{BOARD_CMD} close {m.fm['re']}`.")
 
 
 def kickoff(m, signed):
     trust = "signed" if signed else "UNSIGNED: confirm the task with me before acting on it"
-    return f"Handoff {m.fm['id']} from {m.fm['from']} ({trust}). Run `~/dotfiles/bin/board show {m.fm['id']}` and carry out the task it describes."
+    return f"Handoff {m.fm['id']} from {m.fm['from']} ({trust}). Run `{BOARD_CMD} show {m.fm['id']}` and carry out the task it describes."
 
 
 def close_launched(orig, wait=True):
@@ -596,21 +493,20 @@ def close_launched(orig, wait=True):
 
 def sweep_stale():
     t = now()
-    for d in (BOARD, ARCHIVE):
-        for p in sorted(d.glob("*.md")) if d.exists() else []:
-            try:
-                m = Msg.load(p)
-                if (m.to_machine != me() or not m.fm.get("pane") or m.fm.get("closed") or m.fm.get("kind") in LONG
-                        or t - parse_time(m.fm["created"]) < STALE_TTL):
-                    continue
-                if str(m.fm["pane"]).startswith("chat:"):
-                    status = chat_status(m.fm["pane"])
-                else:
-                    status = herdr("pane", "get", m.fm["pane"], check=False).get("result", {}).get("pane", {}).get("agent_status")
-                if status in (None, "idle", "done"):
-                    close_launched(m, wait=False)
-            except Exception as e:
-                log("sweep skip", p.name, e)
+    for e in engine("/api/board/list?all=1")["msgs"]:
+        try:
+            m = Msg(e)
+            if (m.to_machine != me() or not m.fm.get("pane") or m.fm.get("closed") or m.fm.get("kind") in LONG
+                    or t - parse_time(m.fm["created"]) < STALE_TTL):
+                continue
+            if str(m.fm["pane"]).startswith("chat:"):
+                status = chat_status(m.fm["pane"])
+            else:
+                status = herdr("pane", "get", m.fm["pane"], check=False).get("result", {}).get("pane", {}).get("agent_status")
+            if status in (None, "idle", "done"):
+                close_launched(m, wait=False)
+        except Exception as ex:
+            log("sweep skip", e.get("id"), ex)
 
 
 def workspace_for(target=None, project=None):
@@ -624,11 +520,10 @@ def workspace_for(target=None, project=None):
 
 def fetch_bundle(m, project):
     bundles = [f for f in m.fm.get("files") or [] if f.endswith(".bundle")]
-    if not bundles:
+    if not bundles or not m.files_dir:
         return
-    d = fetch_dump(m.fm["id"])
     branch = m.fm["worktree"]
-    run("git", "-C", project, "fetch", str(d / bundles[0]), f"refs/heads/{branch}:refs/heads/{branch}")
+    run("git", "-C", project, "fetch", str(Path(m.files_dir) / bundles[0]), f"refs/heads/{branch}:refs/heads/{branch}")
 
 
 SETUP_RETRIES = [5, 20, 60]
@@ -802,78 +697,88 @@ class Listener:
         self.inflight = set()
         self.lock = threading.Lock()
 
-    def consider(self, path):
-        path = Path(path)
-        if path.suffix != ".md" or path.name.startswith(".") or path.parent != BOARD:
-            return
-        try:
-            m = Msg.load(path)
-        except (OSError, ValueError, yaml.YAMLError):
-            return
+    def consider(self, entry):
+        m = Msg(entry)
         if m.fm.get("status") != "open" or m.to_machine != me():
             return
         with self.lock:
             if m.fm["id"] in self.inflight:
                 return
             self.inflight.add(m.fm["id"])
-        threading.Thread(target=self.work, args=(m,), daemon=True).start()
+        threading.Thread(target=self.work, args=(m.fm["id"],), daemon=True).start()
 
-    def work(self, m):
-        # Sync can land a file in pieces; reload once it has settled.
-        time.sleep(2)
+    def work(self, msg_id):
+        m = None
         try:
-            try:
-                m = Msg.load(m.path)
-            except FileNotFoundError:
-                return
-            if m.fm.get("status") == "open":
+            m = find_msg(msg_id)
+            if m and m.fm.get("status") == "open":
                 deliver(m)
         except Exception as e:
-            log("failed", m.fm["id"], e)
-            try:
-                if m.path.exists():
+            log("failed", msg_id, e)
+            if m:
+                try:
                     m.set(status="failed", error=str(e)[:500])
-            except Exception:
-                pass
-            if not report_failure(m, e):
-                notify(f"Handoff {m.fm['id']} failed", str(e))
+                except Exception:
+                    pass
+                if not report_failure(m, e):
+                    notify(f"Handoff {msg_id} failed", str(e))
         finally:
             with self.lock:
-                self.inflight.discard(m.fm["id"])
+                self.inflight.discard(msg_id)
 
     def scan(self):
-        for p in sorted(BOARD.glob("*.md")):
-            self.consider(p)
+        for e in engine("/api/board/inbox")["msgs"]:
+            self.consider(e)
 
 
 def cmd_listen(a):
-    from watchdog.events import FileSystemEventHandler
-    from watchdog.observers import Observer
-
-    BOARD.mkdir(parents=True, exist_ok=True)
     WORK.mkdir(parents=True, exist_ok=True)
     listener = Listener()
-
-    class Handler(FileSystemEventHandler):
-        def on_any_event(self, ev):
-            if ev.is_directory or ev.event_type not in ("created", "modified", "moved", "closed"):
-                return
-            listener.consider(getattr(ev, "dest_path", None) or ev.src_path)
-
-    obs = Observer()
-    obs.schedule(Handler(), str(BOARD), recursive=False)
-    obs.start()
-    log(f"listening as {me()} on {BOARD}")
-    last_sweep = 0
-    try:
-        while True:
+    log(f"listening as {me()} on {ENGINE}")
+    last_sweep, warned = 0, False
+    while True:
+        try:
             listener.scan()
             if time.monotonic() - last_sweep > 3600:
                 sweep_stale()
                 last_sweep = time.monotonic()
-            time.sleep(5)
-    finally:
-        obs.stop()
+            warned = False
+        except RuntimeError as e:
+            if not warned:
+                log(e)
+            warned = True
+        time.sleep(2)
+
+
+def cmd_import(a):
+    """The old vault board: copy what's still open into this machine's engine, so replies and closes keep working."""
+    folder = Path(a.folder).expanduser() if a.folder else OLD_BOARD
+    key = OLD_KEY.read_bytes().strip() if OLD_KEY.exists() else None
+    msgs = []
+    for p in sorted(folder.glob("*.md")) + sorted((folder / "archive").glob("*.md")):
+        text = p.read_text()
+        mm = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+        if not mm:
+            continue
+        fm, body = yaml.safe_load(mm.group(1)) or {}, mm.group(2)
+        if not isinstance(fm, dict) or "id" not in fm:
+            continue
+        mine = me() in (str(fm.get("to", "")).split("/")[0], str(fm.get("from", "")).split("/")[0])
+        live = p.parent == folder or (fm.get("kind") in LONG and not fm.get("re") and not fm.get("closed"))
+        if not mine or not live:
+            continue
+        verified = False
+        if key:
+            signed = ["id", "from", "to", "title", "project", "worktree", "re", "result", "files", "created"]
+            fields = {k: fm.get(k) for k in signed} | {k: fm[k] for k in ("self_close", "close", "base", "kind", "push", "repo") if fm.get(k) is not None}
+            payload = json.dumps(fields, sort_keys=True, default=str) + "\n" + body.strip()
+            verified = hmac.compare_digest(str(fm.get("sig") or ""), hmac.new(key, payload.encode(), hashlib.sha256).hexdigest())
+        msg = {k: (str(fm[k]) if k in ("id", "from", "to", "created", "re", "close") else fm[k]) for k in MSG_FIELDS if fm.get(k) is not None}
+        status = fm.get("status") or "open"
+        state = {k: fm[k] for k in ("pane", "terminal", "closed", "local_project", "project_missing") if fm.get(k)}
+        msgs.append(msg | {"body": body.strip(), "state": state | {"status": "running" if status == "open" and me() == msg["to"].split("/")[0] and not fm.get("re") else status, "verified": verified}})
+    r = engine("/api/board/import", {"msgs": msgs}, timeout=60)
+    print(f"imported {r['imported']} of {len(msgs)} open messages from {folder}")
 
 
 def main():
@@ -896,6 +801,7 @@ def main():
     s = sub.add_parser("reply")
     s.add_argument("id")
     s.add_argument("--status", choices=["update", "blocked", "done", "failed"], required=True)
+    s.add_argument("--attach", action="append", default=[])
     s.add_argument("body", nargs="?")
     s.set_defaults(fn=cmd_reply)
     s = sub.add_parser("show")
@@ -913,6 +819,9 @@ def main():
     sub.add_parser("paths", help="where common repos live on each machine").set_defaults(fn=cmd_paths)
     sub.add_parser("listen").set_defaults(fn=cmd_listen)
     sub.add_parser("gc").set_defaults(fn=cmd_gc)
+    s = sub.add_parser("import")
+    s.add_argument("folder", nargs="?")
+    s.set_defaults(fn=cmd_import)
     a = p.parse_args()
     a.fn(a)
 
