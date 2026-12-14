@@ -38,7 +38,11 @@ for (const level of ["log", "warn", "error"] as const) {
 }
 process.on("uncaughtException", (e) => console.error("uncaught:", e));
 process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
-process.on("SIGTERM", () => { console.log("stopping (SIGTERM)"); running?.save(true); process.exit(0); });
+process.on("SIGTERM", () => {
+  console.log("stopping (SIGTERM)");
+  try { running?.save(true); } catch (e) { console.error("couldn't save running chats:", e); }
+  process.exit(0);
+});
 
 const replay = process.argv.indexOf("--replay");
 if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedStore.off = true; }
