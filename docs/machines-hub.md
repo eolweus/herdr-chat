@@ -118,7 +118,7 @@ If Slack ever comes, it posts handoffs to a channel as notifications, and thread
 | Element | Behaviour |
 |---|---|
 | **Hub** setting | A picker: "None (this machine only)" (default), then each machine you've added whose engine is reachable on the network, then any hub-only nodes, then "Add a hub by address…". Machines whose engine only listens on 127.0.0.1 are shown greyed out with "set `HERDR_CHAT_HOSTS` there first". |
-| **Add a hub by address…** | Asks for the address (`ws://pi.vpn:7777`). The hub prints a six-digit pairing code in its log, and on its console when installed. Typing the code gives the app the hub's join token. A hub-only node then gets its own row marked "hub only". |
+| **Add a hub by address…** | Asks for the address (`ws://pi.vpn:7777`). The hub prints a six-digit pairing code in its log, and on its console when installed. Typing the code lets the app send the hub its first member list, which pins the app key there; from then on the hub takes only lists signed by it. A hub-only node then gets its own row marked "hub only". |
 | Changing it | Opens a confirmation where you type the new hub's name. The dialog shows how many handoffs are open and what happens to them. |
 | Open handoffs on change | Two choices: **Copy to the new hub** (recommended) or **Leave on the old hub until closed**. Copying keeps one place to look, and no engine has to stay connected to two hubs. The old hub keeps its copies read-only, marked "moved to X". Leaving them is for when the old hub is going away soon anyway. |
 | **Screening model** | A picker under the hub setting: the model that screens incoming handoffs and, for backends without their own checks, permission requests. Haiku by default; any configured backend's small model. Set once, pushed to every machine with the member list. |
@@ -164,10 +164,11 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | `POST /api/members/set` `{list}` | `herdr-members`, on each engine | Verifies and stores the signed member list |
 | `GET /api/board`, `POST /api/board/post`, `/reply`, `GET /api/board/:id`, `/watch` | `board`, on the local engine | The store interface; the local engine forwards to the hub when one is set |
 | `PUT` / `GET /api/blob/:hash` | `board` | Attachments |
-| WebSocket `/hub` | Member engines, on the hub | Membership, heartbeats, relayed reads, board changes |
+| WebSocket `/hub` | Member engines, on the hub | The hub sends a challenge, the member signs it with its machine key, and the hub checks it against the member list. Then heartbeats every 10 s, presence, and envelopes: each signed by its sender and encrypted to its receiver with a fresh X25519 key, refused when stale (over 5 min) or repeated. |
 | `GET /api/hub` | The Machines tab | Hub setting, each member's status and last-seen time, and activity counts for the graph |
-| `POST /api/hub/pair` `{code}` | The app, on a hub-only node | Trades the pairing code for the join token, once |
-| `POST /api/hub/set` `{url, token}` | The app, on each worker, over the chat connection | Points the worker at a hub, or at none |
+| `POST /api/hub/pair` `{code}` | The app, on a hub-only node | Trades the pairing code for the right to send it its first member list, once |
+| `POST /api/hub/set` `{url}` or `{serve: true}` | `herdr-hub`, on each machine | Points a worker at a hub, makes an engine the hub, or (empty) neither |
+| `POST /api/hub/ping` `{to}` | `herdr-hub ping` | A signed, encrypted round trip to another member |
 
 ### Tokens
 
@@ -178,9 +179,8 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | Pinned app key | `~/.config/herdr-chat/app-key.pub` on each machine, pinned the first time a list arrives through the app's own connection | Verifying member lists; a list signed by any other key is refused |
 | Machine keys | Ed25519 for signing and X25519 for encryption, in `~/.config/herdr-chat/machine-key.json` (mode 600), made on each machine. The private halves never leave it; the app collects the public halves with `herdr-members sync`. | Signing handoffs, replies and read requests; encryption between workers |
 | Member list | Signed by the app key, pushed to every engine and the hub | Who is a member, their public keys, their read and handoff policies |
-| Hub token | One per member, made by the hub and handed out by the app (through the pairing code for a hub-only node) | That member's `/hub` socket. Revoking one leaves the others alone. |
 
-There is no shared board key and no shared join token: a stolen secret lets the thief act only as the one machine it came from.
+There is no shared board key and no hub token: members prove who they are to the hub with their machine keys, so a stolen secret lets the thief act only as the one machine it came from, and taking a machine off the member list cuts it off.
 
 Read requests through the hub are signed by the asking machine. The target engine answers only `herdr-ref`-style reads (transcript, terminal, file), only within its read policy, and never runs commands.
 
@@ -241,7 +241,7 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 
 ### When a machine is compromised
 
-- **Isolate** in the graph's side pane: revokes the machine's key and hub token. The app pushes a new member list, the hub drops the socket, and every other machine stops accepting its handoffs and reads.
+- **Isolate** in the graph's side pane: takes the machine off the member list. The app pushes a new member list, the hub drops the socket, and every other machine stops accepting its handoffs and reads.
 - **Audit log** on every machine: every relayed read and handoff, with sender, kind and whether it was allowed. Refusals show as the warning badge.
 - **Afterwards:** everything it sent is still verifiable as coming from it, so its past handoffs can be listed and reviewed.
 
@@ -295,8 +295,8 @@ The hub also watches the metadata with fixed rules, no model: bursts of handoffs
 | 1 | Naming: `machine` in `open`, `HERDR_MACHINE`, the state file, `herdr-ref` reads them | Makes the public repos work for other people |
 | 2 | Move `herdr-ref` into `bin/`, `install.sh` puts it on `PATH`, references say `herdr-ref` | Same; today every reference points into a private repo |
 | 3 | `POST /api/read` through each backend's `read()`, the session index, `herdr-ref chat` on top of it | Every model's chats readable, before the hub exists |
-| 4 | Machine keys, the app key and the signed member list; per-member hub tokens | Nothing rides on the hub before it can tell members apart |
-| 4a | Hub socket, membership, heartbeats, Machines tab status; encryption between workers | The connection everything else rides on |
+| 4 | Machine keys, the app key and the signed member list (`herdr-members`) | Nothing rides on the hub before it can tell members apart |
+| 4a | Hub socket, joining by signed challenge, heartbeats, presence, encrypted envelopes, `herdr-hub`; Machines tab status | The connection everything else rides on |
 | 4b | Hub-only mode (`HERDR_CHAT_ROLE=hub`, `install.sh --hub`), pairing code, "Add a hub by address…" | So a dedicated hub works from the start, not as an afterthought |
 | 5a | Read policies, the never-served list, the audit log | Before any read crosses machines |
 | 5 | Relayed reads through the hub | Fixes munin reading the Mac |
