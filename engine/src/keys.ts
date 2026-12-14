@@ -14,10 +14,10 @@ export type MemberList = { v: 1; seq: number; issued: string; app: string; membe
 const b64 = (b: Buffer | Uint8Array) => Buffer.from(b).toString("base64");
 const pubOf = (k: KeyObject) => b64(k.export({ type: "spki", format: "der" }) as Buffer);
 const privOf = (k: KeyObject) => b64(k.export({ type: "pkcs8", format: "der" }) as Buffer);
-const loadPub = (s: string) => createPublicKey({ key: Buffer.from(s, "base64"), format: "der", type: "spki" });
-const loadPriv = (s: string) => createPrivateKey({ key: Buffer.from(s, "base64"), format: "der", type: "pkcs8" });
+export const loadPub = (s: string) => createPublicKey({ key: Buffer.from(s, "base64"), format: "der", type: "spki" });
+export const loadPriv = (s: string) => createPrivateKey({ key: Buffer.from(s, "base64"), format: "der", type: "pkcs8" });
 
-function writeSecret(file: string, text: string) {
+export function writeSecret(file: string, text: string) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text, { mode: 0o600 });
   chmodSync(file, 0o600);

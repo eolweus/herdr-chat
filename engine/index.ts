@@ -7,6 +7,7 @@ import { ReplaySession } from "./src/replay";
 import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
 import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
+import { hubClose, hubData, hubMessage, hubOpen, membersChanged, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
 import { projectServers } from "./src/projects";
@@ -49,6 +50,7 @@ const replay = process.argv.indexOf("--replay");
 if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedStore.off = true; }
 else {
   publicKeys();
+  startHub();
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
   // Each check is a fresh agy sign-in, so it runs only while an Antigravity chat is open on this machine.
@@ -352,6 +354,7 @@ async function api(req: Request, path: string): Promise<Response> {
   if (req.method === "GET" && path === "/api/pending") return json({ pending: pending() });
   if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
+  if (req.method === "GET" && path === "/api/hub") return json(hubStatus());
   const url = new URL(req.url);
   if (req.method === "GET" && path === "/api/status") {
     const key = url.searchParams.get("key") ?? "";
@@ -381,8 +384,17 @@ async function api(req: Request, path: string): Promise<Response> {
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/members/set") {
-    try { return json(setMembers(b.list)); }
+    try { const r = setMembers(b.list); membersChanged(); return json(r); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
+  }
+  if (path === "/api/hub/set") {
+    try { return json(setHub({ url: b.url ? String(b.url) : null, serve: Boolean(b.serve) })); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
+  }
+  if (path === "/api/hub/ping") {
+    const at = Date.now();
+    try { const r = await hubRequest(String(b.to ?? ""), "ping", { at }, 15_000); return json({ ok: !r?.error, ms: Date.now() - at, ...r }); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 502); }
   }
   if (path === "/api/read") {
     if (b.kind !== "chat") return json({ error: `reading ${b.kind} through the engine isn't supported yet` }, 400);
@@ -463,15 +475,21 @@ for (const hostname of HOSTS) {
     fetch(req, server) {
       const path = new URL(req.url).pathname;
       if (path.startsWith("/api/")) return api(req, path).catch((e) => json({ error: String(e) }, 500));
+      if (path === "/hub") return server.upgrade(req, { data: hubData() as unknown as Data }) ? undefined : new Response("expected a websocket\n", { status: 400 });
       if (server.upgrade(req, { data: { authed: false, session: null, client: null as unknown as Client } })) return;
       return new Response("herdr-chat engine\n");
     },
     websocket: {
       idleTimeout: 0,
       open(ws) {
+        if ("hub" in ws.data) return hubOpen(ws as unknown as ServerWebSocket<HubData>);
         ws.data.client = { send: (o) => ws.send(JSON.stringify(o)) };
       },
       async message(ws, raw) {
+        if ("hub" in ws.data) {
+          try { hubMessage(ws as unknown as ServerWebSocket<HubData>, String(raw)); } catch (e) { console.error("hub message failed:", e); }
+          return;
+        }
         const start = Date.now();
         let type = "?";
         try {
@@ -485,6 +503,7 @@ for (const hostname of HOSTS) {
         if (Date.now() - start > 5000) console.warn(`${type} took ${Date.now() - start}ms${ws.data.session ? ` (${ws.data.session.key})` : ""}`);
       },
       close(ws, code, reason) {
+        if ("hub" in ws.data) return hubClose(ws as unknown as ServerWebSocket<HubData>);
         if (ws.data.session) console.log(`close ${ws.data.session.key} ${code}${reason ? ` ${reason}` : ""}`);
         ws.data.session?.detach(ws.data.client);
       },
