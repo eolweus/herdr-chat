@@ -13,7 +13,10 @@ const APP_SSH_PUB = `${DIR}/app-key.ssh.pub`;
 const APP_AGENT = process.env.HERDR_CHAT_APP_AGENT ?? `${process.env.HOME}/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh`;
 const NAMESPACE = "herdr-chat-members";
 
-export type Member = { machine: string; sign: string; box: string };
+export type ReadKind = "chat" | "term" | "doc";
+export type Policy = { kinds: ReadKind[]; folders: string[] };
+// `reads` names who may read this machine; without it, every member may read all of it but the never-served list.
+export type Member = { machine: string; sign: string; box: string; reads?: Record<string, Policy> };
 export type MemberList = { v: 1; alg?: "sshsig"; seq: number; issued: string; app: string; members: Member[]; sig: string };
 
 const b64 = (b: Buffer | Uint8Array) => Buffer.from(b).toString("base64");
@@ -108,6 +111,10 @@ export async function signMembers(members: Member[]): Promise<MemberList> {
     if (!/^[\w.-]{1,64}$/.test(m.machine)) throw new Error(`bad machine name ${m.machine}`);
     loadPub(m.sign);
     loadPub(m.box);
+    for (const [reader, p] of Object.entries(m.reads ?? {})) {
+      if (!Array.isArray(p?.kinds) || !p.kinds.every((k) => ["chat", "term", "doc"].includes(k))) throw new Error(`bad read kinds for ${reader} on ${m.machine}`);
+      if (!Array.isArray(p.folders) || !p.folders.every((f) => typeof f === "string" && (f === "~" || f.startsWith("~/") || f.startsWith("/")))) throw new Error(`bad read folders for ${reader} on ${m.machine}`);
+    }
   }
   const sorted = [...members].sort((a, b) => a.machine.localeCompare(b.machine));
   const head = { v: 1 as const, seq: Date.now(), issued: new Date().toISOString() };
