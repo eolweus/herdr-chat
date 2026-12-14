@@ -380,7 +380,7 @@ async function api(req: Request, path: string): Promise<Response> {
   if (path === "/api/members/sign") {
     // Only an engine nothing on the network can reach may hold the app key: the Mac's.
     if (!HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost")) return json({ error: "only an engine listening on 127.0.0.1 alone can sign member lists" }, 403);
-    try { return json({ list: signMembers(Array.isArray(b.members) ? b.members : []) }); }
+    try { return json({ list: await signMembers(Array.isArray(b.members) ? b.members : []) }); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/members/set") {

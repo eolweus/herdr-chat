@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import { dirname } from "node:path";
 
@@ -7,9 +8,13 @@ const MACHINE_KEY = `${DIR}/machine-key.json`;
 const APP_PUB = `${DIR}/app-key.pub`;
 const MEMBERS = `${DIR}/members.json`;
 const APP_SERVICE = process.env.HERDR_CHAT_APP_KEY_SERVICE ?? "herdr-chat-app-key";
+// With this file, the app key is an SSH key held by an agent, such as Secretive's in the Secure Enclave.
+const APP_SSH_PUB = `${DIR}/app-key.ssh.pub`;
+const APP_AGENT = process.env.HERDR_CHAT_APP_AGENT ?? `${process.env.HOME}/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh`;
+const NAMESPACE = "herdr-chat-members";
 
 export type Member = { machine: string; sign: string; box: string };
-export type MemberList = { v: 1; seq: number; issued: string; app: string; members: Member[]; sig: string };
+export type MemberList = { v: 1; alg?: "sshsig"; seq: number; issued: string; app: string; members: Member[]; sig: string };
 
 const b64 = (b: Buffer | Uint8Array) => Buffer.from(b).toString("base64");
 const pubOf = (k: KeyObject) => b64(k.export({ type: "spki", format: "der" }) as Buffer);
@@ -70,16 +75,48 @@ function appKey(): KeyObject {
   return loadPriv(readFileSync(file, "utf8").trim());
 }
 
-const body = (l: Omit<MemberList, "sig"> | MemberList) => ({ v: l.v, seq: l.seq, issued: l.issued, app: l.app, members: l.members });
+const body = (l: Omit<MemberList, "sig"> | MemberList) => ({ v: l.v, alg: l.alg, seq: l.seq, issued: l.issued, app: l.app, members: l.members });
 
-export function signMembers(members: Member[]): MemberList {
+function sshKeygen(args: string[], input: string) {
+  const r = Bun.spawnSync(["ssh-keygen", ...args], { stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  return { ok: r.exitCode === 0, out: r.stdout.toString(), err: r.stderr.toString().trim() };
+}
+
+// Waits on the agent, which may ask for Touch ID first, so it mustn't block the engine.
+async function sshSign(data: string) {
+  const p = Bun.spawn(["ssh-keygen", "-Y", "sign", "-f", APP_SSH_PUB, "-n", NAMESPACE], { stdin: Buffer.from(data), stdout: "pipe", stderr: "pipe", env: { ...process.env, SSH_AUTH_SOCK: APP_AGENT } });
+  const timer = setTimeout(() => p.kill(), 120_000);
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  clearTimeout(timer);
+  if (code !== 0 || !out.includes("BEGIN SSH SIGNATURE")) throw new Error(`the SSH agent didn't sign: ${err.trim() || "no signature (Touch ID declined or timed out?)"}`);
+  return out.trim();
+}
+
+function sshVerify(app: string, data: string, sig: string) {
+  const dir = mkdtempSync(`${tmpdir()}/hc-verify-`);
+  try {
+    writeFileSync(`${dir}/allowed`, `herdr-chat-app namespaces="${NAMESPACE}" ${app}\n`);
+    writeFileSync(`${dir}/sig`, sig + "\n");
+    return sshKeygen(["-Y", "verify", "-f", `${dir}/allowed`, "-I", "herdr-chat-app", "-n", NAMESPACE, "-s", `${dir}/sig`], data).ok;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function signMembers(members: Member[]): Promise<MemberList> {
   for (const m of members) {
     if (!/^[\w.-]{1,64}$/.test(m.machine)) throw new Error(`bad machine name ${m.machine}`);
     loadPub(m.sign);
     loadPub(m.box);
   }
+  const sorted = [...members].sort((a, b) => a.machine.localeCompare(b.machine));
+  const head = { v: 1 as const, seq: Date.now(), issued: new Date().toISOString() };
+  if (existsSync(APP_SSH_PUB)) {
+    const list = { ...head, alg: "sshsig" as const, app: readFileSync(APP_SSH_PUB, "utf8").trim().split(/\s+/).slice(0, 2).join(" "), members: sorted };
+    return { ...list, sig: await sshSign(canonical(body(list))) };
+  }
   const key = appKey();
-  const list = { v: 1 as const, seq: Date.now(), issued: new Date().toISOString(), app: pubOf(createPublicKey(key)), members: [...members].sort((a, b) => a.machine.localeCompare(b.machine)) };
+  const list = { ...head, app: pubOf(createPublicKey(key)), members: sorted };
   return { ...list, sig: b64(sign(null, Buffer.from(canonical(body(list))), key)) };
 }
 
@@ -92,7 +129,10 @@ export function setMembers(list: MemberList): { ok: true; pinned: boolean } {
   if (list?.v !== 1 || !Array.isArray(list.members) || typeof list.sig !== "string" || typeof list.app !== "string") throw new Error("not a member list");
   const pinned = existsSync(APP_PUB) ? readFileSync(APP_PUB, "utf8").trim() : null;
   if (pinned && pinned !== list.app) throw new Error("member list is signed by a different app key than the one pinned here");
-  if (!verify(null, Buffer.from(canonical(body(list))), loadPub(list.app), Buffer.from(list.sig, "base64"))) throw new Error("member list signature doesn't verify");
+  const data = canonical(body(list));
+  let good = false;
+  try { good = list.alg === "sshsig" ? sshVerify(list.app, data, list.sig) : !list.alg && verify(null, Buffer.from(data), loadPub(list.app), Buffer.from(list.sig, "base64")); } catch {}
+  if (!good) throw new Error("member list signature doesn't verify");
   const now = currentMembers();
   if (now && list.seq <= now.seq) throw new Error("member list is older than the one already here");
   if (!pinned) writeSecret(APP_PUB, list.app + "\n");
