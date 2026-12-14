@@ -278,3 +278,23 @@ test("replayed history ends each answered turn with an end row dated by its last
   const ends = n.items.filter((i) => i.kind === "turn_end");
   expect(ends.map((e) => e.at)).toEqual([Date.parse("2026-12-01T10:05:00.000Z"), Date.parse("2026-12-02T09:00:00.000Z")]);
 });
+
+group("tool calls the CLI skips when Claude asks first", () => {
+  const skip = "[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]";
+  const n = new Normalizer("/tmp");
+  n.feed({ type: "user", uuid: "u1", message: { content: "go" } });
+  n.feed({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "ask", name: "AskUserQuestion", input: { questions: [] } }] } });
+  n.feed({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "echo hi" } }] } });
+  n.feed({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "ask", content: "answered" }] }, tool_use_result: { answers: { q: "Red" } } });
+  n.feed({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", content: skip, is_error: true }] } });
+  n.feed({ type: "assistant", message: { id: "m2", content: [{ type: "tool_use", id: "b2", name: "Bash", input: { command: "ls" } }] } });
+  n.feed({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b2", content: skip, is_error: true }] } });
+
+  test("show as skipped with why, not as failed", () => {
+    expect(n.get("b1")).toMatchObject({ status: "skipped", verb: "Skipped", result: "Claude asked first" });
+  });
+
+  test("a skip with no question in its reply says only that the turn paused", () => {
+    expect(n.get("b2")).toMatchObject({ status: "skipped", result: "The turn paused before it ran" });
+  });
+});

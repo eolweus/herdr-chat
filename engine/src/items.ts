@@ -1,6 +1,7 @@
 export type Image = { type: string; data: string };
 
-export type ToolStatus = "waiting" | "running" | "ok" | "error";
+/** skipped: the CLI left it unrun because the turn paused first, as for a question. */
+export type ToolStatus = "waiting" | "running" | "ok" | "error" | "skipped";
 
 export type Question = {
   question: string;

@@ -138,7 +138,7 @@ export class Inbox {
       if (p.kind === "text") return div().w_full().child(md(p.id, p.text));
       const last = p.list.at(-1);
       return h_flex().gap(8).items_center().min_w(0).text_size(12.5).text_color(t.dim)
-        .child(div().flex_none().text_size(9).text_color(last.status === "error" ? t.blocked : t.done).child("●"))
+        .child(div().flex_none().text_size(9).text_color(last.status === "error" ? t.blocked : last.status === "skipped" ? t.dim : t.done).child(last.status === "skipped" ? "○" : "●"))
         .child(div().flex_none().font_semibold().text_color(t.muted).child(last.verb))
         .child(div().flex_1().min_w(0).truncate().child(last.meta))
         .when(p.list.length > 1, (el) => el.child(div().flex_none().child(`+${p.list.length - 1} more`)));

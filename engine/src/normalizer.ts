@@ -30,6 +30,7 @@ function startupError(msg: Msg) {
 const RESULT_LIMIT = 4000;
 const PROGRESS_DRIFT_MS = 3000;
 const HIDDEN_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+const SKIPPED = "[Tool call skipped:";
 
 export function commandsOf(list: Msg[] | undefined) {
   return (list ?? []).map((c) => ({ name: c.name, description: c.description ?? "", hint: c.argumentHint ?? "" }));
@@ -76,6 +77,8 @@ export class Normalizer {
   private streamed = new Map<string, Item[]>();
   private thinkingStart = new Map<string, number>();
   private hidden = new Set<string>();
+  private messageOf = new Map<string, string>();
+  private asked = new Set<string>();
   private n = 0;
   private turn: { id: string; reply: boolean; at: number } | null = null;
 
@@ -304,6 +307,8 @@ export class Normalizer {
     const list = this.streamed.get(m.id) ?? [];
     for (const b of m.content ?? []) {
       if (b.type === "tool_use") {
+        this.messageOf.set(b.id, m.id);
+        if (b.name === "AskUserQuestion") this.asked.add(m.id);
         if (b.name === "AskUserQuestion" && !this.byId.has(`q:${b.id}`)) {
           this.upsert({ id: `q:${b.id}`, kind: "question", questions: b.input?.questions ?? [], state: "pending" });
         }
@@ -351,10 +356,18 @@ export class Normalizer {
       const t = this.byId.get(r.tool_use_id);
       if (t?.kind !== "tool") continue;
       const d = describe(t.name, {}, this.cwd);
-      t.status = r.is_error ? "error" : "ok";
+      const text = textOf(r.content);
       delete t.progress;
+      if (r.is_error && text.startsWith(SKIPPED)) {
+        t.status = "skipped";
+        t.verb = "Skipped";
+        t.result = this.asked.has(this.messageOf.get(t.id) ?? "") ? "Claude asked first" : "The turn paused before it ran";
+        this.touch(t);
+        continue;
+      }
+      t.status = r.is_error ? "error" : "ok";
       t.verb = d.done;
-      t.result = textOf(r.content).slice(0, RESULT_LIMIT);
+      t.result = text.slice(0, RESULT_LIMIT);
       const images = imagesOf(r.content);
       if (images.length) t.images = images;
       this.touch(t);

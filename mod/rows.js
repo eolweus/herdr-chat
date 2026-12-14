@@ -41,6 +41,7 @@ const elapsed = (item) => (item.status === "running" && item.progress?.at ? cloc
 function dot(status, t) {
   if (status === "running") return div().w(14).text_size(11).text_color(t.working).frames(SPIN, 120);
   if (status === "waiting") return div().w(14).text_size(11).text_color(t.accent).child("●");
+  if (status === "skipped") return div().w(14).text_size(9).text_color(t.dim).child("○");
   return div().w(14).text_size(9).text_color(status === "error" ? t.blocked : t.done).child("●");
 }
 
@@ -192,8 +193,18 @@ function taskRow(item, t, view) {
         .child(div().text_size(12.5).child(f.title || f.name))))));
 }
 
+// Never ran, so nothing to open: the CLI held it back when the turn paused, and Claude decides again after.
+function skippedRow(item, t) {
+  return row().py(3).opacity(0.55).child(
+    h_flex().gap(8).items_center().text_size(13).min_w(0)
+      .child(dot("skipped", t))
+      .child(div().flex_none().font_semibold().text_color(t.muted).child(item.verb))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(item.meta ? `${item.meta} · ${item.result}` : item.result)));
+}
+
 export function toolRow(item, t, view, children) {
   if (item.task) return taskRow(item, t, view);
+  if (item.status === "skipped") return skippedRow(item, t);
   const open = view.expanded.has(item.id);
   const showResult = Boolean(item.result) && (item.status === "error" || !QUIET_TOOLS.includes(item.name));
   const canOpen = Boolean(item.detail || showResult || item.images?.length || children.length);
@@ -330,7 +341,9 @@ export function summarize(tools) {
 
 export function groupRow(group, t, view, children) {
   const open = view.expanded.has(group.id);
-  const tools = group.items.filter((i) => i.kind === "tool");
+  const all = group.items.filter((i) => i.kind === "tool");
+  const tools = all.filter((i) => i.status !== "skipped");
+  const skipped = all.length - tools.length;
   const running = tools.find((i) => i.status === "running" || i.status === "waiting");
   const failed = tools.filter((i) => i.status === "error").length;
   const thinking = group.items.find((i) => i.kind === "thinking" && i.streaming);
@@ -350,13 +363,14 @@ export function groupRow(group, t, view, children) {
       const bits = [{ text: p.text, color: null }, ...tail];
       bits[bits.length - 1].text += comma;
       return bits.map((b) => div().flex_none().when(Boolean(b.color), (el) => el.text_color(b.color)).child(b.text));
-    }) : [div().child(thinking ? "Thinking" : "Thought")])
+    }) : skipped ? [] : [div().child(thinking ? "Thinking" : "Thought")])
     .child(div().flex_none().text_size(12).child(open ? "⌄" : "›"))
     .when(Boolean(running), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${running.verb}${label(running) ? ` ${label(running)}` : ""}…`)))
     .when(!running, (el) => el.child(div().flex_1()))
     .when(Boolean(running && elapsed(running)), (el) => el.child(div().flex_none().text_size(12).child(elapsed(running))))
     .when(!open, (el) => el.child(stopButton(running, t, view)))
     .when(failed > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`${failed} failed`)))
+    .when(skipped > 0, (el) => el.child(div().flex_none().ml(6).child(parts.length ? `${skipped} skipped` : `Skipped ${skipped === 1 ? "a tool" : `${skipped} tools`}: ${all.find((i) => i.status === "skipped").result}`)))
     .children(thumbs.slice(0, 4).map((th, n) => div().id(`thumb-${group.id}-${n}`).flex_none().ml(4).w(40).h(26).rounded(4).border_1().border_color(t.border).overflow_hidden()
       .cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); view.viewTools(thumbs, n); })
       .child(image(th.path).size_full())));
