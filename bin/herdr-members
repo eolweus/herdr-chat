@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Hand out the signed list of machines and their public keys. Run on the Mac with the Herdr app.
+
+  herdr-members sync    collect every connected machine's public keys, sign the list on this Mac, send it to all
+  herdr-members ls      the list this machine holds
+"""
+import argparse
+import base64
+import json
+import os
+import shlex
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+URL = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777").rstrip("/")
+
+
+def fail(msg):
+    sys.exit(f"herdr-members: {msg}")
+
+
+def local(method, path, body=None):
+    token = Path("~/.config/herdr-chat/token").expanduser().read_text().strip()
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(URL + path, data, {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return json.loads(e.read() or b"{}") | {"status": e.code}
+
+
+def remote(machine, method, path, body=None):
+    data = base64.b64encode(json.dumps(body).encode()).decode() if body is not None else ""
+    send = f"printf %s {shlex.quote(data)} | base64 -d | " if body is not None else ""
+    script = (f"{send}curl -sS -m 30 -X {method} -H 'Content-Type: application/json' "
+              f"-H \"Authorization: Bearer $(cat ~/.config/herdr-chat/token)\" "
+              + ("--data-binary @- " if body is not None else "") + f"http://127.0.0.1:7777{path}")
+    r = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "60", "sh", "-c", script], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"error": (r.stderr or r.stdout).strip() or f"no answer from {machine}"}
+
+
+def machines():
+    out = subprocess.run(["hc", "machine", "ls", "--json"], capture_output=True, text=True, timeout=20).stdout
+    return [m["name"] for m in json.loads(out or "{}").get("machines", []) if m.get("state") == "connected"]
+
+
+def sync():
+    mine = local("GET", "/api/keys")
+    found = {mine.get("machine") or "mac": (None, mine)}
+    for m in machines():
+        found[m] = (m, remote(m, "GET", "/api/keys"))
+    members = []
+    for name, (_, keys) in found.items():
+        if keys.get("error") == "not found" or (not keys.get("error") and not keys.get("sign")):
+            print(f"{name}: left out (its engine is older than this; restart it)")
+            continue
+        if keys.get("error"):
+            print(f"{name}: left out ({keys['error']})")
+            continue
+        if keys.get("machine") and keys["machine"] != name:
+            print(f"{name}: left out (its engine calls itself {keys['machine']})")
+            continue
+        members.append({"machine": name, "sign": keys["sign"], "box": keys["box"]})
+    signed = local("POST", "/api/members/sign", {"members": members})
+    if not signed.get("list"):
+        fail(signed.get("error", "the Mac's engine didn't sign the list"))
+    for name, (where, _) in found.items():
+        if not any(x["machine"] == name for x in members):
+            continue
+        r = local("POST", "/api/members/set", {"list": signed["list"]}) if where is None else remote(where, "POST", "/api/members/set", {"list": signed["list"]})
+        print(f"{name}: " + ("pinned the app key and took the list" if r.get("pinned") else "took the list" if r.get("ok") else f"refused: {r.get('error')}"))
+
+
+def ls():
+    lst = local("GET", "/api/members").get("list")
+    if not lst:
+        return print("no member list here yet; run herdr-members sync on the Mac")
+    print(f"issued {lst['issued']}")
+    for m in lst["members"]:
+        print(f"  {m['machine']:<16} {m['sign'][-16:]}")
+
+
+a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+a.add_argument("cmd", choices=["sync", "ls"])
+o = a.parse_args()
+sync() if o.cmd == "sync" else ls()
