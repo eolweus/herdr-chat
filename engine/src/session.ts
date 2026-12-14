@@ -167,6 +167,10 @@ export class Session {
     return this.n.state;
   }
 
+  get isLoaded() {
+    return this.loaded;
+  }
+
   async load() {
     if (this.loaded) return;
     this.loaded = true;

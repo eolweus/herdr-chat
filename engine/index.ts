@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { Session, userSettings, type Client, type Handoff } from "./src/session";
 import { ReplaySession } from "./src/replay";
-import { agentFor, pastChats, searchChats } from "./src/agents";
+import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
+import { chatText, indexed, remember as index, render } from "./src/read";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
 import { projectServers } from "./src/projects";
@@ -83,6 +84,37 @@ function remember(s: Session) {
   if (s.state.session && s.state.cleared) s.n.setState({ cleared: null });
   panes[s.key] = { session: s.state.session, cwd: s.launch, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined, closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined, cleared: s.state.session ? undefined : was?.cleared };
   if (replay < 0) savePanes();
+  if (replay < 0 && s.state.session) index(s.state.session, { backend: s.backend, cwd: s.launch, key: s.key });
+}
+
+type Found = { backend: string; session: string; cwd: string; key?: string; live?: Session };
+
+// A pane key or a session id, from any backend, open or not.
+async function findChat(target: string): Promise<Found | null> {
+  const live = sessions.get(target), p = panes[target];
+  if (live?.state.session) return { backend: live.backend, session: live.state.session, cwd: live.launch, key: target, live };
+  if (p?.session) return { backend: p.backend ?? "claude", session: p.session, cwd: p.cwd, key: target };
+  const known = indexed(target);
+  if (known) return { backend: known.backend, session: target, cwd: known.cwd, key: known.key };
+  for (const [backend, a] of Object.entries(AGENTS)) {
+    const hit = (await a.past(null).catch(() => [])).find((c) => c.id === target);
+    if (hit) {
+      index(hit.id, { backend, cwd: hit.cwd });
+      return { backend, session: hit.id, cwd: hit.cwd };
+    }
+  }
+  return null;
+}
+
+async function readChat(target: string, tail: number) {
+  const f = await findChat(target);
+  if (!f) return { error: `no chat ${target} on this machine` };
+  let items;
+  try { items = f.live?.isLoaded ? f.live.n.items : await agentFor(f.backend).read(f.session, f.cwd); }
+  catch (e: any) { return { error: `couldn't read ${target} (${f.backend}): ${e?.message ?? e}` }; }
+  const p = f.key ? panes[f.key] : undefined;
+  const head = `# Herdr chat ${f.key ?? f.session} on ${process.env.HERDR_MACHINE ?? "this machine"} · ${f.cwd} · ${f.backend}` + (p?.closed ? `\n(closed ${p.closed})` : "");
+  return { text: render(head, chatText(items), tail), backend: f.backend, session: f.session };
 }
 
 function open(key: string, cwd: string, backend?: string): Session {
@@ -333,6 +365,11 @@ async function api(req: Request, path: string): Promise<Response> {
     const mark = typeof b.layer === "string" ? { layer: b.layer, chat: b.chat ? String(b.chat) : null, highlight: b.highlight ? String(b.highlight) : null } : null;
     for (const c of s.clients) c.send({ type: "show_file", path: file, line: Number(b.line) || null, ...(mark ? { mark } : {}) });
     return json({ ok: true });
+  }
+  if (path === "/api/read") {
+    if (b.kind !== "chat") return json({ error: `reading ${b.kind} through the engine isn't supported yet` }, 400);
+    const r = await readChat(String(b.target ?? ""), Number(b.tail ?? 80) || 0);
+    return json(r, "error" in r ? 404 : 200);
   }
   const key = String(b.key ?? "");
   if (!key) return json({ error: "key needed" }, 400);

@@ -5,6 +5,8 @@ import { AcpClient } from "./acp";
 import { AcpSession } from "./acp-session";
 import { hasAgy } from "./agy-cache";
 import { Session } from "./session";
+import type { Item } from "./items";
+import { claudeRead } from "./read";
 
 type Msg = Record<string, any>;
 type Chat = { id: string; title: string; when: number; branch: string | null; cwd: string };
@@ -16,6 +18,8 @@ type Agent = {
   past: (cwd: string | null, live?: Session) => Promise<Chat[]>;
   // Each chat whose messages contain q, with the text around it.
   grep: (q: string) => Promise<Map<string, string>>;
+  // A past chat as items, leaving nothing running.
+  read: (id: string, cwd: string) => Promise<Item[]>;
 };
 
 const HOME = process.env.HOME!;
@@ -131,9 +135,21 @@ async function agyGrep(q: string) {
   return found;
 }
 
+async function agyRead(id: string, cwd: string) {
+  const s = new AcpSession(`read:${id}`, cwd, id, () => {});
+  try {
+    await s.load();
+    const failed = s.n.items.find((i) => i.kind === "notice" && i.level === "error");
+    if (failed && !s.n.items.some((i) => i.kind === "user" || i.kind === "text")) throw new Error(failed.kind === "notice" ? failed.text : "");
+    return s.n.items;
+  } finally {
+    s.close();
+  }
+}
+
 export const AGENTS: Record<string, Agent> = {
-  claude: { Session, past: claudePast, grep: claudeGrep },
-  agy: { Session: AcpSession, past: agyPast, grep: agyGrep },
+  claude: { Session, past: claudePast, grep: claudeGrep, read: claudeRead },
+  agy: { Session: AcpSession, past: agyPast, grep: agyGrep, read: agyRead },
 };
 
 export const agentFor = (backend: string | undefined) => AGENTS[backend ?? "claude"] ?? AGENTS.claude!;
