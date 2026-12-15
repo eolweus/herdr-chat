@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Connect this setup's machines through a hub. Run on the Mac with the Herdr app.
+"""Connect this setup's machines through a hub. Run on the computer with the Herdr app.
 
   herdr-hub use <machine> [--yes]
                             make <machine> the hub: it goes in the signed member list, which every machine

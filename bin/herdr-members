@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hand out the signed list of machines and their public keys. Run on the Mac with the Herdr app.
+"""Hand out the signed list of machines and their public keys. Run on the computer with the Herdr app.
 
   herdr-members sync    collect every connected machine's public keys, sign the list on this Mac, send it to all
   herdr-members ls      the list this machine holds
@@ -162,7 +162,7 @@ def sync():
     print("signing the list (Touch ID if the app key asks for it)…")
     signed = local("POST", "/api/members/sign", payload, timeout=150)
     if not signed.get("list"):
-        fail(signed.get("error", "the Mac's engine didn't sign the list"))
+        fail(signed.get("error", "this engine didn't sign the list"))
     for name, (where, _) in found.items():
         if not any(x["machine"] == name for x in members):
             continue
@@ -312,7 +312,7 @@ def kind(m):
 def ls():
     lst = local("GET", "/api/members").get("list")
     if not lst:
-        return print("no member list here yet; run herdr-members sync on the Mac")
+        return print("no member list here yet; run herdr-members sync on the computer with the Herdr app")
     print(f"issued {lst['issued']}")
     for m in lst["members"]:
         print(f"  {m['machine']:<16} {kind(m):<8} {m['sign'][-16:]}")
