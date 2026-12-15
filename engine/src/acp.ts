@@ -109,12 +109,14 @@ export class AcpClient {
     return lastLine(this.stderr) ?? "";
   }
 
-  initialize(timeoutMs = 30_000) {
-    return this.request("initialize", {
+  async initialize(timeoutMs = 30_000, auth?: string) {
+    const r = await this.request("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "herdr-chat", version: "1" },
     }, timeoutMs);
+    if (auth && r?.authMethods?.some((m: { id: string }) => m.id === auth)) await this.request("authenticate", { methodId: auth }, timeoutMs);
+    return r;
   }
 
   kill() {

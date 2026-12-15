@@ -4,7 +4,7 @@ import type { Image, McpServer, McpTool, Model } from "./items";
 import { AcpClient, AcpError } from "./acp";
 import { AcpFeed, MODES, asClaudeTool, commandOf, modeOf, modelsOf, type Modes } from "./acp-feed";
 import { AGY, agyCache, agyCached, agyDefaultMode, agyModels, claudeModels, refreshGemini } from "./agy-cache";
-import { codexCache, codexCached, codexCommand, codexModels } from "./codex-cache";
+import { codexAuth, codexCache, codexCached, codexCommand, codexModels } from "./codex-cache";
 import { capsOf } from "./caps";
 import { screenAction } from "./screen";
 import { Session, type Answer, type Client } from "./session";
@@ -32,6 +32,8 @@ export type AcpKind = {
   initMs: number;
   afterTurn?: () => void;
   signIn?: string;
+  /** The sign-in the agent needs before it opens a session, from its advertised methods. */
+  auth?: () => string;
 };
 
 export const AGY_KIND: AcpKind = {
@@ -44,7 +46,7 @@ export const AGY_KIND: AcpKind = {
 export const CODEX_KIND: AcpKind = {
   backend: "codex", name: "Codex", command: codexCommand, modes: { default: "read-only", acceptEdits: "auto", bypassPermissions: "full-access" },
   fallbackModes: ["default", "acceptEdits", "bypassPermissions"], autoAs: "acceptEdits", effortId: "reasoning_effort", cached: codexCached, cache: codexCache,
-  models: codexModels, others: () => [...claudeModels(), ...agyModels()], signIn: "codex login",
+  models: codexModels, others: () => [...claudeModels(), ...agyModels()], signIn: "codex login", auth: codexAuth,
   // The first start may fetch codex-acp from npm.
   initMs: 120_000,
 };
@@ -130,7 +132,7 @@ export class AcpSession extends Session {
     c.onExit = () => this.exited(c);
     this.pid = c.pid;
     this.n.setState({ running: true });
-    await c.initialize(this.kind.initMs);
+    await c.initialize(this.kind.initMs, this.kind.auth?.());
     const first = !this.n.items.length;
     let r: Msg;
     if (this.sid) {

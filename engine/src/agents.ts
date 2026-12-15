@@ -107,7 +107,7 @@ const acpPast = (kind: AcpKind, has: () => boolean) => async (cwd: string | null
   const list = (async () => {
     const c = new AcpClient(cwd && existsSync(cwd) ? cwd : HOME, process.env, kind.command(), kind.backend);
     try {
-      await c.initialize(kind.initMs);
+      await c.initialize(kind.initMs, kind.auth?.());
       return await ask(c);
     } finally {
       c.kill();

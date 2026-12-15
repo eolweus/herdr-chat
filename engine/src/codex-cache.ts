@@ -31,3 +31,6 @@ function seeded(): Model[] {
 }
 
 export const codexModels = (): Model[] => hasCodex() ? tag(codexCached().models ?? seeded(), "codex") : [];
+
+// codex-acp opens no session until told which sign-in to use; a `codex login` wins over an API key.
+export const codexAuth = () => (!existsSync(`${process.env.CODEX_HOME ?? `${HOME}/.codex`}/auth.json`) && (process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY) ? "api-key" : "chat-gpt");
