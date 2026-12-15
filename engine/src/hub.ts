@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createCipheriv, createDecipheriv, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import type { ServerWebSocket } from "bun";
-import { currentMembers, loadPriv, loadPub, machineKeys, member, signAs, verifyFrom, writeSecret } from "./keys";
+import { currentMembers, HUB_URL, loadPriv, loadPub, machineKeys, member, setMembers, signAs, verifyFrom, writeSecret, type MemberList } from "./keys";
 
 const DIR = process.env.HERDR_CHAT_CONFIG ?? `${process.env.HOME}/.config/herdr-chat`;
 const CONFIG = `${DIR}/hub.json`;
+const state = () => process.env.HERDR_CHAT_STATE ?? `${process.env.HOME}/.local/state/herdr-chat`;
 const BEAT_MS = 10_000;
 const LATE_MS = 30_000;
 // Envelopes older than this, or this far in the future, are refused, and ids are remembered this long.
@@ -18,7 +19,12 @@ export type HubData = { hub: true; nonce: string; machine: string | null };
 const me = () => process.env.HERDR_MACHINE ?? "mac";
 const b64 = (b: Buffer) => b.toString("base64");
 
+// The app's choice in the signed member list wins; hub.json is for setups whose list doesn't name a hub.
+export const listDecides = () => { const l = currentMembers(); return Boolean(l && "hub" in l); };
+
 function config(): Config {
+  const l = currentMembers();
+  if (l && "hub" in l) return !l.hub ? {} : l.hub.machine === me() ? { serve: true } : { url: l.hub.url };
   try { return existsSync(CONFIG) ? JSON.parse(readFileSync(CONFIG, "utf8")) : {}; } catch { return {}; }
 }
 
@@ -84,6 +90,89 @@ async function deliver(e: Envelope, send: (env: Envelope) => void) {
 const conns = new Map<string, ServerWebSocket<HubData>>();
 const lastSeen = new Map<string, number>();
 
+// ---- Metadata rules: fixed, no model; the hub sees who talks to whom, never what ----
+
+const HOUR = 3_600_000;
+const BURST = { n: 60, ms: 5 * 60_000 };
+const CHAIN_MS = 10 * 60_000;
+const FAILED_JOINS = { n: 5, ms: 10 * 60_000 };
+type Relay = { from: string; to: string; kind: string; at: number };
+type Warning = { machine: string; rule: "burst" | "new-pair" | "chain" | "failed-joins"; detail: string; at: number };
+const relays: Relay[] = [];
+const failedJoins: { machine: string; at: number }[] = [];
+let warnings: Warning[] = [];
+const paused = new Set<string>();
+let pairs: { created: number; seen: string[] } | null = null;
+const PAIRS = () => `${state()}/hub-pairs.json`;
+
+function knownPairs() {
+  if (pairs) return pairs;
+  try { pairs = JSON.parse(readFileSync(PAIRS(), "utf8")); } catch {}
+  if (!pairs || !Array.isArray(pairs.seen)) pairs = { created: Date.now(), seen: [] };
+  return pairs;
+}
+
+function warn(w: Omit<Warning, "at">, pause = false) {
+  const at = Date.now();
+  if (warnings.some((x) => x.machine === w.machine && x.rule === w.rule && x.detail === w.detail && at - x.at < HOUR)) return;
+  warnings = [...warnings.filter((x) => at - x.at < 24 * HOUR), { ...w, at }].slice(-200);
+  if (pause) paused.add(w.machine);
+  console.warn(`hub: ${w.machine}: ${w.detail}${pause ? " (paused)" : ""}`);
+  try { mkdirSync(state(), { recursive: true }); appendFileSync(`${state()}/hub-warnings.jsonl`, JSON.stringify({ ...w, at, paused: pause }) + "\n"); } catch {}
+}
+
+// Replies and attachment pulls answer something already counted, so they don't count again.
+const counted = (kind: string) => kind === "read" || kind === "board";
+
+function record(e: Pick<Envelope, "from" | "to" | "kind">) {
+  const now = Date.now();
+  while (relays.length && now - relays[0]!.at > HOUR) relays.shift();
+  relays.push({ from: e.from, to: e.to, kind: e.kind, at: now });
+  if (!counted(e.kind)) return;
+  const recent = relays.filter((r) => r.from === e.from && counted(r.kind) && now - r.at < BURST.ms).length;
+  if (recent > BURST.n) warn({ machine: e.from, rule: "burst", detail: `${recent} reads and handoffs in ${BURST.ms / 60_000} min` }, true);
+  const known = knownPairs(), pair = `${e.from}>${e.to}`;
+  if (!known.seen.includes(pair)) {
+    known.seen.push(pair);
+    // The first hour after a hub starts keeping pairs is learning, not news.
+    if (now - known.created > HOUR) warn({ machine: e.from, rule: "new-pair", detail: `talked to ${e.to} for the first time` });
+    try { mkdirSync(state(), { recursive: true }); writeFileSync(PAIRS(), JSON.stringify(known)); } catch {}
+  }
+  if (e.kind === "board") {
+    const before = relays.find((r) => r.kind === "board" && r.to === e.from && r.from !== e.to && now - r.at < CHAIN_MS);
+    if (before) warn({ machine: e.from, rule: "chain", detail: `${before.from} → ${e.from} → ${e.to} within ${CHAIN_MS / 60_000} min` });
+  }
+}
+
+function joinFailed(machine: string) {
+  const now = Date.now();
+  failedJoins.push({ machine, at: now });
+  while (failedJoins.length && now - failedJoins[0]!.at > FAILED_JOINS.ms) failedJoins.shift();
+  const n = failedJoins.filter((f) => f.machine === machine).length;
+  if (n >= FAILED_JOINS.n) warn({ machine, rule: "failed-joins", detail: `${n} refused joins in ${FAILED_JOINS.ms / 60_000} min` });
+}
+
+function activity() {
+  const now = Date.now(), out: Record<string, { reads: number; board: number }> = {};
+  for (const r of relays) {
+    if (now - r.at > HOUR || !counted(r.kind)) continue;
+    const a = (out[`${r.from}>${r.to}`] ??= { reads: 0, board: 0 });
+    if (r.kind === "read") a.reads++;
+    else a.board++;
+  }
+  return out;
+}
+
+const watch = () => ({ activity: activity(), warnings, paused: [...paused] });
+
+// Clears a machine's warnings and lets it send again, after you've looked.
+export function clearWarnings(machine: string) {
+  warnings = warnings.filter((w) => w.machine !== machine);
+  paused.delete(machine);
+  broadcast();
+  return watch();
+}
+
 export const serving = () => Boolean(config().serve);
 
 function presence(): Presence[] {
@@ -95,7 +184,7 @@ function presence(): Presence[] {
 }
 
 function broadcast() {
-  const msg = JSON.stringify({ type: "presence", members: presence() });
+  const msg = JSON.stringify({ type: "presence", members: presence(), ...watch() });
   for (const ws of conns.values()) ws.send(msg);
 }
 
@@ -103,8 +192,15 @@ export function hubData(): HubData {
   return { hub: true, nonce: b64(randomBytes(24)), machine: null };
 }
 
+// A member still pointing here after the hub moved gets the newer signed list, which names the new hub.
+function moveAway(ws: ServerWebSocket<HubData>) {
+  const list = currentMembers();
+  if (list && "hub" in list) ws.send(JSON.stringify({ type: "moved", list }));
+  ws.close(list?.hub ? 4005 : 4004, list?.hub ? `the hub moved to ${list.hub.machine}` : "this engine isn't a hub");
+}
+
 export function hubOpen(ws: ServerWebSocket<HubData>) {
-  if (!serving()) return ws.close(4004, "this engine isn't a hub");
+  if (!serving()) return moveAway(ws);
   ws.send(JSON.stringify({ type: "challenge", nonce: ws.data.nonce, hub: me() }));
 }
 
@@ -112,25 +208,33 @@ export function hubMessage(ws: ServerWebSocket<HubData>, raw: string) {
   const m = JSON.parse(raw);
   if (!ws.data.machine) {
     if (m.type !== "join" || typeof m.machine !== "string") return ws.close(4001, "join first");
-    if (m.machine === me() || !verifyFrom(m.machine, { t: "join", nonce: ws.data.nonce, hub: me() }, String(m.sig ?? ""))) return ws.close(4003, "not a member");
+    if (m.machine === me() || !verifyFrom(m.machine, { t: "join", nonce: ws.data.nonce, hub: me() }, String(m.sig ?? ""))) {
+      if (/^[\w.-]{1,64}$/.test(m.machine)) joinFailed(m.machine);
+      return ws.close(4003, "not a member");
+    }
     conns.get(m.machine)?.close(4000, "replaced by a newer connection");
     ws.data.machine = m.machine;
     conns.set(m.machine, ws);
     lastSeen.set(m.machine, Date.now());
     console.log(`hub: ${m.machine} joined`);
-    ws.send(JSON.stringify({ type: "joined", hub: me() }));
+    ws.send(JSON.stringify({ type: "joined", hub: me(), list: currentMembers() }));
     return broadcast();
   }
   lastSeen.set(ws.data.machine, Date.now());
-  if (m.type === "beat") return ws.send(JSON.stringify({ type: "presence", members: presence() }));
+  if (m.type === "beat") return ws.send(JSON.stringify({ type: "presence", members: presence(), ...watch() }));
   if (m.type !== "send") return;
   const e = m.env as Envelope;
   // Only the hub's word that a member sent it is checked here; receivers check everything again.
   if (e?.from !== ws.data.machine || !verifyFrom(e.from, unsigned(e), e.sig)) return ws.close(4003, "envelope not signed by this member");
-  if (e.to === me()) return void deliver(e, (r) => ws.send(JSON.stringify({ type: "deliver", env: r })));
+  if (paused.has(e.from) && e.kind !== "reply") return ws.send(JSON.stringify({ type: "undeliverable", id: e.id, to: e.to, reason: `the hub paused ${e.from} until you look at it in the Machines tab` }));
+  if (e.to === me()) {
+    record(e);
+    return void deliver(e, (r) => ws.send(JSON.stringify({ type: "deliver", env: r })));
+  }
   const to = conns.get(e.to);
-  if (to) to.send(JSON.stringify({ type: "deliver", env: e }));
-  else ws.send(JSON.stringify({ type: "undeliverable", id: e.id, to: e.to }));
+  if (!to) return ws.send(JSON.stringify({ type: "undeliverable", id: e.id, to: e.to }));
+  record(e);
+  to.send(JSON.stringify({ type: "deliver", env: e }));
 }
 
 export function hubClose(ws: ServerWebSocket<HubData>) {
@@ -147,7 +251,17 @@ export function membersChanged() {
   const names = new Set((currentMembers()?.members ?? []).map((m) => m.machine));
   for (const [m, ws] of conns) if (!names.has(m)) ws.close(4003, "no longer a member");
   broadcast();
-  if (client) client.restart();
+  const before = client;
+  apply();
+  if (client && client === before) client.restart();
+}
+
+function adopt(list: MemberList | undefined) {
+  if (!list) return false;
+  try { setMembers(list); } catch { return false; }
+  console.log(`hub: took a newer member list from the hub${list.hub ? ` (hub: ${list.hub.machine})` : ""}`);
+  membersChanged();
+  return true;
 }
 
 // ---- Joining: the member side ----
@@ -158,6 +272,7 @@ class HubClient {
   error: string | null = null;
   since = Date.now();
   members: Presence[] = [];
+  watch: ReturnType<typeof watch> = { activity: {}, warnings: [], paused: [] };
   hub: string | null = null;
   private beat: ReturnType<typeof setInterval> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
@@ -185,11 +300,15 @@ class HubClient {
       if (m.type === "challenge") ws.send(JSON.stringify({ type: "join", machine: me(), sig: signAs({ t: "join", nonce: m.nonce, hub: m.hub }) }));
       else if (m.type === "joined") {
         this.set("connected");
+        if (m.list && m.list.seq > (currentMembers()?.seq ?? 0)) queueMicrotask(() => adopt(m.list));
         this.delay = 1000;
         this.beat = setInterval(() => ws.send(JSON.stringify({ type: "beat" })), BEAT_MS);
-      } else if (m.type === "presence") this.members = m.members;
+      } else if (m.type === "presence") {
+        this.members = m.members;
+        this.watch = { activity: m.activity ?? {}, warnings: m.warnings ?? [], paused: m.paused ?? [] };
+      } else if (m.type === "moved") queueMicrotask(() => adopt(m.list));
       else if (m.type === "deliver") void deliver(m.env, (r) => this.send(r));
-      else if (m.type === "undeliverable") waiting.get(m.id)?.done({ error: `${m.to} isn't connected to the hub` });
+      else if (m.type === "undeliverable") waiting.get(m.id)?.done({ error: m.reason ? String(m.reason) : `${m.to} isn't connected to the hub` });
     };
     ws.onclose = (ev) => {
       if (this.beat) clearInterval(this.beat);
@@ -226,26 +345,30 @@ class HubClient {
 
 let client: HubClient | null = null;
 
-export function startHub() {
-  const url = config().url;
-  if (url && !client) client = new HubClient(url);
+function apply() {
+  const c = config();
+  if (client && client.url !== c.url) { client.stop(); client = null; }
+  if (c.url && !client) client = new HubClient(c.url);
+  if (!c.serve) for (const ws of conns.values()) moveAway(ws);
 }
 
+export const startHub = apply;
+
 export function setHub(c: Config) {
+  if (listDecides()) throw new Error("the member list names the hub; change it with herdr-hub use, or in the Machines tab");
   const next: Config = { url: c.url ?? null, serve: Boolean(c.serve) };
-  if (next.url && !/^wss?:\/\/[^/]+\/hub$/.test(next.url)) throw new Error("a hub address looks like ws://host:7777/hub");
+  if (next.url && !HUB_URL.test(next.url)) throw new Error("a hub address looks like ws://host:7777/hub");
   writeSecret(CONFIG, JSON.stringify(next, null, 2));
-  client?.stop();
-  client = next.url ? new HubClient(next.url) : null;
-  if (!next.serve) for (const ws of conns.values()) ws.close(4004, "this engine isn't a hub anymore");
+  apply();
   return status();
 }
 
 export function status() {
   const c = config();
-  if (c.serve) return { role: "hub" as const, machine: me(), hub: me(), members: presence() };
-  if (client) return { role: "member" as const, machine: me(), hub: client.hub, url: client.url, state: client.state, since: client.since, error: client.error, members: client.members };
-  return { role: "none" as const, machine: me(), hub: null, members: [] };
+  const chosen = listDecides() ? currentMembers()?.hub ?? null : undefined;
+  if (c.serve) return { role: "hub" as const, machine: me(), hub: me(), chosen, members: presence(), ...watch() };
+  if (client) return { role: "member" as const, machine: me(), hub: client.hub, chosen, url: client.url, state: client.state, since: client.since, error: client.error, members: client.members, ...client.watch };
+  return { role: "none" as const, machine: me(), hub: null, chosen, members: [], activity: {}, warnings: [], paused: [] };
 }
 
 // Sends to another member and waits for its handler's answer; through the hub, or straight in when this is the hub.

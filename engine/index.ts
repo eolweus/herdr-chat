@@ -9,7 +9,7 @@ import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
 import { serveRead, readDoc, readTerm, setClosedByDefault } from "./src/serve";
 import * as board from "./src/board";
-import { hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
+import { clearWarnings, hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
 import { projectServers } from "./src/projects";
@@ -394,7 +394,8 @@ async function api(req: Request, path: string): Promise<Response> {
   if (path === "/api/members/sign") {
     // Only an engine nothing on the network can reach may hold the app key: the Mac's.
     if (!HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost")) return json({ error: "only an engine listening on 127.0.0.1 alone can sign member lists" }, 403);
-    try { return json({ list: await signMembers(Array.isArray(b.members) ? b.members : [], b.screen ? String(b.screen) : undefined) }); }
+    const hub = !("hub" in b) ? undefined : b.hub ? { machine: String(b.hub.machine ?? ""), url: String(b.hub.url ?? "") } : null;
+    try { return json({ list: await signMembers(Array.isArray(b.members) ? b.members : [], b.screen ? String(b.screen) : undefined, hub) }); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/members/set") {
@@ -405,6 +406,7 @@ async function api(req: Request, path: string): Promise<Response> {
     try { return json(setHub({ url: b.url ? String(b.url) : null, serve: Boolean(b.serve) })); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
+  if (path === "/api/hub/clear") return json(clearWarnings(String(b.machine ?? "")));
   if (path === "/api/hub/ping") {
     const at = Date.now();
     try { const r = await hubRequest(String(b.to ?? ""), "ping", { at }, 15_000); return json({ ok: !r?.error, ms: Date.now() - at, ...r }); }
