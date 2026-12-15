@@ -93,12 +93,12 @@ EOF
 else
   unit=~/.config/systemd/user/herdr-chat.service
   mkdir -p ${unit:h}
+  # systemd expands variables in ExecStart itself, so the shell's PATH variable is written with a doubled dollar.
   cat > $unit <<EOF
 [Unit]
 Description=herdr-chat engine
 
 [Service]
-# systemd expands $VAR itself, so the shell's $PATH is written $$PATH.
 ExecStart=$zsh -lc "${run//\$PATH/\$\$PATH}"
 Restart=always
 RestartSec=2
