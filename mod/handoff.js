@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import { markdown } from "./markdown.js";
-import { exec, notify, panes, run, setShared, shared, spaces } from "herdr";
+import { exec, machines, notify, panes, run, setShared, shared, spaces } from "herdr";
 
 export const HANDOFF = "#a970ff";
 // Matches the sidebar: one-off handoffs purple, orchestrated teal, standalone neutral.
@@ -71,27 +71,51 @@ function state(h, t) {
   return div().flex_none().text_size(12).text_color(t.dim).child("Idle");
 }
 
+// A post to "munin" starts a handoff (its chat is board:<id>); one to "munin/chat:<key>" goes into that chat.
+function postTarget(id, to) {
+  const [name, ...rest] = to.split("/");
+  const path = rest.join("/");
+  const key = path.startsWith("chat:") ? path.slice(5) : !path && id ? `board:${id}` : null;
+  const machine = machines().some((m) => m.name === name) ? name : null;
+  return { name, key, machine, followUp: Boolean(path) };
+}
+
+function openChat(target, h, near) {
+  if (h) return openHandoff(h, near);
+  const open = chatPane(target.key);
+  if (open) return run("pane.focus", { pane: open });
+  const space = spaceOf(near);
+  // A closed handoff's chat reopens from its saved session.
+  const reopen = target.key.startsWith("board:");
+  run("tab.new", { mod: "herdr-chat", props: { key: target.key, machine: target.machine, ...(reopen ? { reopen: true } : {}) }, ...(space ? { space } : {}) });
+}
+
 export function handoffCard(item, t, view) {
   const posted = (item.result ?? "").match(/posted (\S+) -> (\S+)/);
   const id = posted?.[1] ?? null;
   const to = posted?.[2] ?? quoted(item.detail ?? "", "--to") ?? "?";
-  const h = id ? live().find((x) => x.id === id) : null;
-  const title = h?.title ?? quoted(item.detail ?? "", "--title") ?? "Handoff";
-  const machine = h?.label ?? to.split("/")[0];
+  const target = postTarget(id, to);
+  const h = target.followUp ? live().find((x) => x.key === target.key) ?? null : id ? live().find((x) => x.id === id) ?? null : null;
+  const title = quoted(item.detail ?? "", "--title") ?? (target.followUp ? null : h?.title) ?? "Handoff";
+  const chat = h?.name ?? h?.title ?? (target.followUp ? target.key : null);
+  const machine = h?.label ?? target.name;
   const pending = item.status === "running" || item.status === "waiting";
   const failed = item.status === "error";
   const c = kindColor(h ?? { kind: quoted(item.detail ?? "", "--kind") });
+  const canOpen = !pending && !failed && Boolean(target.key);
   return h_flex().w_full().px(22).py(5).child(
     h_flex().id(`handoff-${item.id}`).w_full().gap(8).items_center().px(12).py(8).rounded(10)
       .border_1().border_color(c + "66").bg(c + "12")
-      .when(Boolean(h), (el) => el.cursor_pointer().hover((s) => s.bg(c + "24")).on_click(() => openHandoff(h, view.pane)))
+      .when(canOpen, (el) => el.cursor_pointer().hover((s) => s.bg(c + "24")).on_click(() => openChat(target, h, view.pane)))
       .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
-      .child(div().flex_none().text_size(13).font_semibold().text_color(c).child(pending ? "Handing off to" : failed ? "Couldn't hand off to" : "Handed off to"))
-      .child(chip(machine, h ? color(h.machine, t) : t.dim))
-      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(title))
-      .when(!pending && !failed, (el) => el.child(state(h, t)))
+      .child(div().flex_none().text_size(13).font_semibold().text_color(c).child(pending ? (target.followUp ? "Sending to" : "Handing off to") : failed ? "Couldn't send to" : target.followUp ? "Sent to" : "Handed off to"))
+      .child(chip(machine, color(h ? h.machine : target.machine, t)))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_size(13).text_color(t.foreground).child(title))
+        .when(Boolean(chat) && chat !== title, (el) => el.child(div().truncate().text_size(11.5).text_color(t.dim).child(`in the chat “${chat}”`))))
+      .when(!pending && !failed && (Boolean(h) || !target.key || target.key.startsWith("board:")), (el) => el.child(state(h, t)))
       .when(Boolean(h), (el) => el.child(doneButton(`handoff-done-${item.id}`, h, t)))
-      .when(Boolean(h), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child("Open ›"))));
+      .when(canOpen, (el) => el.child(div().flex_none().text_size(12).text_color(t.accent).child(h || !target.key.startsWith("board:") ? "Open chat ›" : "Reopen chat ›"))));
 }
 
 // The sender's title: another chat's, a terminal agent's, or the handoff it came from.
