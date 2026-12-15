@@ -1,9 +1,11 @@
 import { Database } from "bun:sqlite";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { AcpClient } from "./acp";
-import { AcpSession } from "./acp-session";
+import { AGY_KIND, AcpSession, CODEX_KIND, CodexSession, type AcpKind } from "./acp-session";
 import { hasAgy } from "./agy-cache";
+import { hasCodex } from "./codex-cache";
+import { capsOf } from "./caps";
 import { Session } from "./session";
 import type { Item } from "./items";
 import { claudeRead } from "./read";
@@ -13,6 +15,8 @@ type Chat = { id: string; title: string; when: number; branch: string | null; cw
 export type PastChat = Chat & { backend: string; snippet?: string };
 
 type Agent = {
+  name: string;
+  available: () => boolean;
   Session: new (key: string, cwd: string, session: string | null, onSession: (s: Session) => void) => Session;
   // Chats in one folder, or on the whole machine when cwd is null.
   past: (cwd: string | null, live?: Session) => Promise<Chat[]>;
@@ -25,6 +29,7 @@ type Agent = {
 const HOME = process.env.HOME!;
 const CLAUDE_DIR = `${process.env.CLAUDE_CONFIG_DIR ?? `${HOME}/.claude`}/projects`;
 const AGY_DIR = `${HOME}/.gemini/antigravity-cli/conversations`;
+const CODEX_DIR = `${process.env.CODEX_HOME ?? `${HOME}/.codex`}/sessions`;
 // The history pane looks this far back; older chats are rarely what you're after.
 const RECENT_MS = 90 * 86_400_000;
 const recent = (dir: string, glob: string) => {
@@ -42,7 +47,7 @@ async function rg(dir: string, files: string[], args: string[]) {
   clearTimeout(timer);
   const found = new Map<string, string>();
   for (const line of out.split("\n")) {
-    const m = line.match(/^((?:.*?\/)?([0-9a-f-]{36})\.(?:jsonl|db)):(.*)$/);
+    const m = line.match(/^(.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?:jsonl|db)):(.*)$/);
     if (m && !found.has(m[2]!)) found.set(m[2]!, m[3]!);
   }
   return found;
@@ -75,34 +80,43 @@ async function claudeGrep(q: string) {
   return found;
 }
 
-const agyLists = new Map<string, { at: number; list: Promise<Chat[]> }>();
+const lists = new Map<string, { at: number; list: Promise<Chat[]> }>();
+const PAGES = 8;
 
-// Without a running agy, a short-lived one lists them; empty chat panes ask often, so the answer is kept a little while.
-async function agyPast(cwd: string | null, live?: Session) {
-  if (!hasAgy()) return [];
+// Without a running agent, a short-lived one lists them; empty chat panes ask often, so the answer is kept a little while.
+const acpPast = (kind: AcpKind, has: () => boolean) => async (cwd: string | null, live?: Session) => {
+  if (!has()) return [];
   const ask = async (c: AcpClient) => {
-    const r = await c.request("session/list", cwd ? { cwd } : {}, 30_000);
-    return (r?.sessions ?? []).filter((x: Msg) => !cwd || x.cwd === cwd)
-      .map((x: Msg) => ({ id: x.sessionId, title: x.title || "Untitled", when: Date.parse(x.updatedAt) || 0, branch: null, cwd: x.cwd ?? "" }));
+    const out: Chat[] = [];
+    let cursor: string | undefined;
+    // Codex pages its list; the history pane only looks back RECENT_MS.
+    for (let page = 0; page < PAGES; page++) {
+      const r = await c.request("session/list", { ...(cwd && { cwd }), ...(cursor && { cursor }) }, 30_000);
+      out.push(...(r?.sessions ?? []).filter((x: Msg) => !cwd || x.cwd === cwd)
+        .map((x: Msg) => ({ id: x.sessionId, title: x.title || "Untitled", when: Date.parse(x.updatedAt) || 0, branch: null, cwd: x.cwd ?? "" })));
+      cursor = r?.nextCursor;
+      if (!cursor || cwd || (out.at(-1)?.when ?? 0) < Date.now() - RECENT_MS) break;
+    }
+    return out;
   };
-  const running = live instanceof AcpSession ? live.client : null;
+  const running = live instanceof AcpSession && live.kind === kind ? live.client : null;
   if (running && !running.exited) return ask(running);
-  const key = cwd ?? "";
-  const hit = agyLists.get(key);
+  const key = `${kind.backend}:${cwd ?? ""}`;
+  const hit = lists.get(key);
   if (hit && Date.now() - hit.at < 30_000) return hit.list;
   const list = (async () => {
-    const c = new AcpClient(cwd ?? HOME, process.env);
+    const c = new AcpClient(cwd && existsSync(cwd) ? cwd : HOME, process.env, kind.command(), kind.backend);
     try {
-      await c.initialize();
+      await c.initialize(kind.initMs);
       return await ask(c);
     } finally {
       c.kill();
     }
   })();
-  agyLists.set(key, { at: Date.now(), list });
-  list.catch(() => agyLists.delete(key));
+  lists.set(key, { at: Date.now(), list });
+  list.catch(() => lists.delete(key));
   return list;
-}
+};
 
 // Each agy conversation is a SQLite file; its steps hold the messages as protobuf with readable text, and the system prompt sits elsewhere.
 async function agyGrep(q: string) {
@@ -135,8 +149,23 @@ async function agyGrep(q: string) {
   return found;
 }
 
-async function agyRead(id: string, cwd: string) {
-  const s = new AcpSession(`read:${id}`, cwd, id, () => {});
+// Codex keeps each chat as a JSONL rollout; only what the person and Codex said, not tool output or instructions.
+async function codexGrep(q: string) {
+  if (!existsSync(CODEX_DIR)) return new Map<string, string>();
+  const any = `(?:[^"\\\\]|\\\\.)`;
+  const text = `"type":"(?:user_message|agent_message)","message":"${any}{0,4000}?${escape(q)}${any}{0,80}`;
+  const found = await rg(CODEX_DIR, recent(CODEX_DIR, "*/*/*/rollout-*.jsonl"), ["-e", text]);
+  for (const [id, raw] of found) {
+    let s = raw.replace(/^"type":"\w+","message":"/, "");
+    try { s = JSON.parse(`"${s.replace(/\\$/, "")}"`); } catch {}
+    found.set(id, around(s, q));
+  }
+  return found;
+}
+
+// A past chat through a short-lived agent's session/load.
+const acpRead = (Kind: new (key: string, cwd: string, session: string | null, onSession: (s: Session) => void) => AcpSession) => async (id: string, cwd: string) => {
+  const s = new Kind(`read:${id}`, cwd, id, () => {});
   try {
     await s.load();
     const failed = s.n.items.find((i) => i.kind === "notice" && i.level === "error");
@@ -145,12 +174,16 @@ async function agyRead(id: string, cwd: string) {
   } finally {
     s.close();
   }
-}
+};
 
 export const AGENTS: Record<string, Agent> = {
-  claude: { Session, past: claudePast, grep: claudeGrep, read: claudeRead },
-  agy: { Session: AcpSession, past: agyPast, grep: agyGrep, read: agyRead },
+  claude: { name: "Claude", available: () => true, Session, past: claudePast, grep: claudeGrep, read: claudeRead },
+  agy: { name: AGY_KIND.name, available: hasAgy, Session: AcpSession, past: acpPast(AGY_KIND, hasAgy), grep: agyGrep, read: acpRead(AcpSession) },
+  codex: { name: CODEX_KIND.name, available: hasCodex, Session: CodexSession, past: acpPast(CODEX_KIND, hasCodex), grep: codexGrep, read: acpRead(CodexSession) },
 };
+
+// For handoffs that need a backend with a capability, and for the pane.
+export const agentList = () => Object.entries(AGENTS).map(([backend, a]) => ({ backend, name: a.name, available: a.available(), caps: capsOf(backend) }));
 
 export const agentFor = (backend: string | undefined) => AGENTS[backend ?? "claude"] ?? AGENTS.claude!;
 

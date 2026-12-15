@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { Session, userSettings, type Client, type Handoff } from "./src/session";
 import { ReplaySession } from "./src/replay";
-import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
+import { AGENTS, agentFor, agentList, pastChats, searchChats } from "./src/agents";
 import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
 import { serveRead, readDoc, readTerm, setClosedByDefault } from "./src/serve";
@@ -363,6 +363,7 @@ async function api(req: Request, path: string): Promise<Response> {
   if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
   if (req.method === "GET" && path === "/api/hub") return json(hubStatus());
+  if (req.method === "GET" && path === "/api/agents") return json({ agents: agentList() });
   const url = new URL(req.url);
   if (req.method === "GET" && path === "/api/board/list") return json({ msgs: url.searchParams.get("re") ? board.list({ re: url.searchParams.get("re")!, all: true }) : board.list({ all: url.searchParams.get("all") === "1" }) });
   if (req.method === "GET" && path === "/api/board/inbox") return json({ msgs: board.inbox() });
