@@ -24,12 +24,14 @@ const machineOf = (addr: string) => String(addr ?? "").split("/", 1)[0]!;
 const ADDR = /^[\w.-]{1,64}(\/[\w.:-]{1,100})?$/;
 const ID = /^[\w-]{6,64}$/;
 const BACKEND = /^[a-z]{1,20}$/;
+// A Herdr space id, from a space reference; the app opens the handoff's chat there.
+export const SPACE = /^sp[0-9a-f]{8,64}$/;
 
 export type File = { name: string; hash: string; size: number };
 export type Msg = {
   v: 1; id: string; from: string; to: string; created: string; body: string; hops: number;
   title?: string; project?: string; worktree?: string; base?: string; kind?: string; push?: boolean; self_close?: boolean;
-  close?: string; re?: string; result?: string; repo?: string; files?: File[]; legacy?: boolean; backend?: string; sig: string;
+  close?: string; re?: string; result?: string; repo?: string; files?: File[]; legacy?: boolean; backend?: string; space?: string; sig: string;
 };
 // What only this machine knows about a message: whether it was sent, held, launched, closed.
 export type State = Record<string, any> & { status: string };
@@ -103,7 +105,7 @@ function attach(id: string, paths: string[]): File[] {
 
 export type PostInput = {
   to: string; body: string; from?: string; title?: string; project?: string; worktree?: string; base?: string; kind?: string;
-  push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; attach?: string[]; parent?: string; backend?: string;
+  push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; attach?: string[]; parent?: string; backend?: string; space?: string;
 };
 
 // A chat started by a handoff passes its own board key, so a chain of handoffs is counted.
@@ -111,6 +113,7 @@ export async function post(i: PostInput): Promise<Entry> {
   if (!i.to || !ADDR.test(i.to)) throw new Error("--to names a machine, like munin or munin/<agent>");
   if (i.from && !/^[\w.:-]{1,100}$/.test(i.from)) throw new Error(`bad sender ${i.from}`);
   if (i.backend && !BACKEND.test(i.backend)) throw new Error(`bad backend ${i.backend}`);
+  if (i.space && !SPACE.test(i.space)) throw new Error(`bad space ${i.space}; give a space reference's id, like sp1234…`);
   const parent = i.parent?.startsWith("board:") ? get(i.parent.slice(6)) : null;
   const id = newId();
   const m: Omit<Msg, "sig"> = {
@@ -120,6 +123,7 @@ export async function post(i: PostInput): Promise<Entry> {
     ...(i.base ? { base: i.base } : {}), ...(i.kind && i.kind !== "once" ? { kind: i.kind } : {}), ...(i.push ? { push: true } : {}),
     ...(i.self_close ? { self_close: true } : {}), ...(i.close ? { close: i.close } : {}), ...(i.re ? { re: i.re } : {}),
     ...(i.result ? { result: i.result } : {}), ...(i.repo ? { repo: i.repo } : {}), ...(i.backend && !i.re && !i.close ? { backend: i.backend } : {}),
+    ...(i.space && !i.re && !i.close ? { space: i.space } : {}),
   };
   const files = i.attach?.length ? attach(id, i.attach) : [];
   const msg: Msg = { ...m, ...(files.length ? { files } : {}), sig: "" };
@@ -175,6 +179,7 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
     if (!orig || orig.legacy || orig.re || machineOf(orig.to) !== me() || machineOf(orig.from) !== from) return refuse(from, m, "closing a handoff it didn't send");
   }
   if (m.backend !== undefined && !BACKEND.test(String(m.backend))) return refuse(from, m, "a bad backend");
+  if (m.space !== undefined && !SPACE.test(String(m.space))) return refuse(from, m, "a bad space");
   if (m.files?.some((f) => !/^[^/\\]{1,200}$/.test(f.name) || f.name.startsWith(".") || !/^[0-9a-f]{64}$/.test(f.hash) || !(f.size >= 0 && f.size <= MAX_FILE))) return refuse(from, m, "bad attachments");
   if ((m.files ?? []).reduce((n, f) => n + f.size, 0) > 2 * MAX_FILE) return refuse(from, m, "attachments too big");
   put(m, { status: m.files?.length ? "fetching" : "arrived" }, true);

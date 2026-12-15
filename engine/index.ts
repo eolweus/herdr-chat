@@ -467,7 +467,8 @@ async function api(req: Request, path: string): Promise<Response> {
     const s = open(key, cwd, backend && AGENTS[backend]?.available() ? backend : undefined);
     await s.load();
     const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
-    s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), kind, result: null, report: null };
+    const space = b.space && board.SPACE.test(String(b.space)) ? String(b.space) : undefined;
+    s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(space ? { space } : {}), kind, result: null, report: null };
     delete panes[key]?.closed;
     remember(s);
     if (b.mode) await s.set({ mode: String(b.mode) });

