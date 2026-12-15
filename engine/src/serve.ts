@@ -1,13 +1,14 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { currentMembers, type Policy, type ReadKind } from "./keys";
+import { machineName } from "./machine";
 
 const HOME = process.env.HOME!;
 const AUDIT = () => process.env.HERDR_CHAT_AUDIT ?? `${HOME}/.local/state/herdr-chat/audit.jsonl`;
 const KINDS: ReadKind[] = ["chat", "term", "doc"];
 const PER_MINUTE = 60;
 const MAX_BYTES = 4 * 1024 * 1024;
-const me = () => process.env.HERDR_MACHINE ?? "mac";
+const me = machineName;
 
 // Whatever a policy says, these are never served.
 const NEVER = [

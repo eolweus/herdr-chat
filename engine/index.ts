@@ -19,6 +19,7 @@ import { summarize } from "./src/summary";
 import { CONTINUE, Running, cutOff } from "./src/running";
 import type { Cleared, Item, Related } from "./src/items";
 import { relatedStore } from "./src/related";
+import { LEARNED_FILE, NAME as MACHINE_NAME, configuredName, machineName } from "./src/machine";
 
 let onMac = false;
 
@@ -28,12 +29,12 @@ const PORT = Number(process.env.HERDR_CHAT_PORT ?? 7777);
 const HOSTS = (process.env.HERDR_CHAT_HOSTS ?? "127.0.0.1").split(",").filter(Boolean);
 const TOKEN_FILE = `${HOME}/.config/herdr-chat/token`;
 const PANES_FILE = process.env.HERDR_CHAT_PANES ?? `${HOME}/.local/state/herdr-chat/panes.json`;
-const MACHINE_FILE = `${HOME}/.local/state/herdr-chat/machine`;
-if (!process.env.HERDR_MACHINE && existsSync(MACHINE_FILE)) process.env.HERDR_MACHINE = readFileSync(MACHINE_FILE, "utf8").trim() || undefined;
+const MACHINE_FILE = LEARNED_FILE;
+if (!process.env.HERDR_MACHINE) process.env.HERDR_MACHINE = configuredName() ?? undefined;
 
 // Only the app knows what it calls this machine, so panes tell the engine, and sessions and tools read it from there.
 function nameMachine(name: string) {
-  if (!/^[\w.-]{1,64}$/.test(name) || process.env.HERDR_MACHINE === name || replay >= 0) return;
+  if (!MACHINE_NAME.test(name) || process.env.HERDR_MACHINE === name || replay >= 0) return;
   process.env.HERDR_MACHINE = name;
   mkdirSync(dirname(MACHINE_FILE), { recursive: true });
   writeFileSync(MACHINE_FILE, name + "\n");
@@ -438,7 +439,7 @@ async function api(req: Request, path: string): Promise<Response> {
   if (path === "/api/read") {
     const machine = b.machine ? String(b.machine) : null;
     const req = { kind: b.kind, target: String(b.target ?? ""), tail: Number(b.tail ?? 80) || 0, lines: Number(b.lines ?? 0) || 0, start: Number(b.start ?? 1) || 1 };
-    if (machine && machine !== (process.env.HERDR_MACHINE ?? "mac")) {
+    if (machine && machine !== machineName()) {
       try { const r = await hubRequest(machine, "read", req, 180_000); return json(r ?? { error: "empty answer" }, r?.error ? 403 : 200); }
       catch (e: any) { return json({ error: String(e?.message ?? e), relay: false }, 502); }
     }

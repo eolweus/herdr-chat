@@ -2,6 +2,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { focused, panes, run, shared, spaces } from "herdr";
 import { openFile } from "./filelinks.js";
+import { localName, machineOf } from "./machine.js";
 
 // What "Copy reference" in the sidebar menu (herdr-mods' space-sections) puts on the clipboard.
 const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)/g;
@@ -9,7 +10,7 @@ const OPEN = "⟪", CLOSE = "⟫";
 
 // Same format as files-work's Copy reference (herdr-mods files-work/tab.js).
 export function docRef(path, machine, line) {
-  const m = machine ?? "mac", name = path.split("/").pop().replace(/["\\]/g, "\\$&");
+  const m = machine ?? localName(), name = path.split("/").pop().replace(/["\\]/g, "\\$&");
   const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
   return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: herdr-ref doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
 }
@@ -19,21 +20,21 @@ export function findRefs(text) {
     const [, kind, name, where, cmd, space, place, doc, docAt, docTarget] = m;
     if (doc !== undefined) {
       const [, machine, path, line] = docTarget.match(/^([^:]+):(.*?)(?::(\d+))?$/);
-      return { full: m[0], at: m.index, kind: "doc", name: doc || "untitled", where: docAt, machine: machine === "mac" ? null : machine, path: decodeURIComponent(path), line: line ? Number(line) : null };
+      return { full: m[0], at: m.index, kind: "doc", name: doc || "untitled", where: docAt, machine: machineOf(machine), path: decodeURIComponent(path), line: line ? Number(line) : null };
     }
     if (space !== undefined) {
       const chats = [...m[0].matchAll(/^- chat "((?:[^"\\]|\\.)*)" \(([^)]*)\).*herdr-ref chat (\S+)$/gm)];
       if (chats.length === 1) {
         const [, chat, at, target] = chats[0];
         const [machine, id] = target.split(":");
-        return { full: m[0], at: m.index, kind: "chat", name: chat || "untitled", where: at, machine: machine === "mac" ? null : machine, id };
+        return { full: m[0], at: m.index, kind: "chat", name: chat || "untitled", where: at, machine: machineOf(machine), id };
       }
       const [machine] = place.split(" · ");
-      return { full: m[0], at: m.index, kind: "space", name: space || "untitled", where: place, machine: machine === "mac" ? null : machine };
+      return { full: m[0], at: m.index, kind: "space", name: space || "untitled", where: place, machine: machineOf(machine) };
     }
     const target = cmd.split(" ").pop();
     const [machine, id] = kind === "chat" ? target.split(":") : target.split("/");
-    return { full: m[0], at: m.index, kind, name: name || "untitled", where, cmd, machine: machine === "mac" ? null : machine, id };
+    return { full: m[0], at: m.index, kind, name: name || "untitled", where, cmd, machine: machineOf(machine), id };
   });
 }
 

@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { createCipheriv, createDecipheriv, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import type { ServerWebSocket } from "bun";
 import { appPinned, boxSecret, currentMembers, HUB_URL, kindOf, loadPub, member, setMembers, signAs, verifyFrom, writeSecret, type MemberList } from "./keys";
+import { machineName } from "./machine";
 
 const DIR = process.env.HERDR_CHAT_CONFIG ?? `${process.env.HOME}/.config/herdr-chat`;
 const CONFIG = `${DIR}/hub.json`;
@@ -16,7 +17,7 @@ type Config = { url?: string | null; serve?: boolean };
 type Presence = { machine: string; connected: boolean; lastSeen: number | null };
 export type HubData = { hub: true; nonce: string; machine: string | null };
 
-const me = () => process.env.HERDR_MACHINE ?? "mac";
+const me = machineName;
 const b64 = (b: Buffer) => b.toString("base64");
 
 // The app's choice in the signed member list wins; hub.json is for setups whose list doesn't name a hub.

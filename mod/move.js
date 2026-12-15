@@ -2,11 +2,12 @@
 // The app reaches both machines itself, so the transcript is copied with scp and resumed through /api/adopt.
 
 import { appHome, exec, machines, notify, panes, props, readTextFile, run, spaces } from "herdr";
+import { isLocal, localName } from "./machine.js";
 
 const PORT = 7777;
 const enc = (p) => p.replace(/[^a-zA-Z0-9]/g, "-");
 const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
-const label = (m) => m ?? "mac";
+const label = (m) => m ?? localName();
 const at = (m, path) => (m ? `${m}:${path}` : path);
 
 async function engine(machine, own) {
@@ -41,9 +42,9 @@ async function probe(machine, dir) {
 }
 
 function machineArg(name) {
-  if (["mac", "local", "here", "this"].includes(name)) return null;
+  if (isLocal(name)) return null;
   if (machines().some((m) => m.name === name)) return name;
-  throw new Error(`no machine called ${name} (known: mac, ${machines().map((m) => m.name).filter(Boolean).join(", ")})`);
+  throw new Error(`no machine called ${name} (known: ${localName()}, ${machines().map((m) => m.name).filter(Boolean).join(", ")})`);
 }
 
 export async function moveChat(view, args) {

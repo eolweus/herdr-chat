@@ -3,6 +3,7 @@ import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { closeOverlay, props, run, theme } from "herdr";
 import { WebSocket } from "websocket";
 import { PROTOCOL, endpoint, openAuth } from "./engine.js";
+import { loadLocalName, localName } from "./machine.js";
 
 const ORDER = ["needs-auth", "failed", "pending", "connected", "disabled"];
 const STATUS = { "needs-auth": "Needs sign-in", failed: "Failed", pending: "Connecting…", connected: "Connected", disabled: "Disabled" };
@@ -50,9 +51,10 @@ export class McpDialog {
   async connect(cx) {
     try {
       const { url, token } = await endpoint(this.p.machine, this.p.engine);
+      await loadLocalName();
       this.ws = await WebSocket.connect(url);
       await this.ws.write(JSON.stringify({ type: "hello", v: PROTOCOL, token }));
-      await this.ws.write(JSON.stringify({ type: "open", key: this.p.key, cwd: this.p.cwd, machine: this.p.machine ?? "mac" }));
+      await this.ws.write(JSON.stringify({ type: "open", key: this.p.key, cwd: this.p.cwd, machine: this.p.machine ?? localName() }));
       this.send({ type: "mcp_list" });
       for (;;) {
         const raw = await this.ws.read();

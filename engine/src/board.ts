@@ -6,6 +6,7 @@ import { canonical, signAs, verifyFrom } from "./keys";
 import { on, request } from "./hub";
 import { screen } from "./screen";
 import { audit } from "./serve";
+import { machineName } from "./machine";
 
 const HOME = process.env.HOME!;
 const STATE = process.env.HERDR_CHAT_BOARD ?? `${HOME}/.local/state/herdr-chat/board.db`;
@@ -18,7 +19,7 @@ export const MAX_HOPS = 2;
 const LONG = ["orchestrated", "standalone"];
 const FINAL = ["done", "failed"];
 const ENDED = ["done", "failed", "rejected", "closed", "archived"];
-const me = () => process.env.HERDR_MACHINE ?? "mac";
+const me = machineName;
 const machineOf = (addr: string) => String(addr ?? "").split("/", 1)[0]!;
 // A machine, optionally with the chat or pane on it; anything else could smuggle text into commands chats are shown.
 const ADDR = /^[\w.-]{1,64}(\/[\w.:-]{1,100})?$/;

@@ -5,11 +5,12 @@
   herdr-ref term <machine>/<terminal> [--lines N]     the terminal's screen and history (2000 lines by default)
   herdr-ref doc <machine>:<path>[:<line>] [--lines N | --all]   the file, numbered, from a little above <line> (400 lines by default)
 
-<machine> is a Herdr machine name; "mac" is the Mac running the Herdr app.
+<machine> is a Herdr machine name, as the member list and the Herdr app call it.
 """
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -33,13 +34,16 @@ def remotes():
 
 
 def me():
-    if os.environ.get("HERDR_MACHINE"):
-        return os.environ["HERDR_MACHINE"]
-    for f in ("~/.local/state/herdr-chat/machine", "~/.config/agent-board/machine"):
+    return os.environ.get("HERDR_MACHINE") or fallback_name()
+
+def fallback_name():
+    """The name this machine goes by when the engine hasn't said: set by install.sh or the setup agent, else the host name."""
+    for f in ("~/.config/herdr-chat/machine", "~/.local/state/herdr-chat/machine", "~/.config/agent-board/machine"):
         p = Path(os.path.expanduser(f))
-        if p.exists() and p.read_text().strip():
-            return p.read_text().strip()
-    return "mac"
+        name = p.read_text().strip() if p.exists() else ""
+        if re.fullmatch(r"[\w.-]{1,64}", name):
+            return name
+    return re.sub(r"[^\w.-]", "-", os.uname().nodename.split(".")[0].lower())[:64] or "local"
 
 
 def route(machine):
@@ -138,7 +142,7 @@ def engine_read(target, tail):
 def chat(ref, tail):
     machine, _, key = ref.partition(":")
     if not key:
-        fail("a chat reference looks like munin:<key>")
+        fail("a chat reference looks like <machine>:<key>")
     if relayed(machine, {"kind": "chat", "target": key, "tail": tail}):
         return
     where = route(machine)
@@ -148,7 +152,7 @@ def chat(ref, tail):
             return print(text)
     else:
         args = f"chat {shlex.quote(ref)}" + (f" --tail {tail}" if tail else " --all")
-        script = f"if [ -x ~/.local/bin/herdr-ref ]; then exec ~/.local/bin/herdr-ref {args}; else exit 120; fi"
+        script = f"if [ -x ~/.config/herdr-chat/bin/herdr-ref ]; then exec ~/.config/herdr-chat/bin/herdr-ref {args}; elif [ -x ~/.local/bin/herdr-ref ]; then exec ~/.local/bin/herdr-ref {args}; else exit 120; fi"
         r = subprocess.run(["hc", "exec", "--on", where, "--timeout", "180", "sh", "-c", script], capture_output=True, text=True)
         if r.returncode != 120:
             sys.stdout.write(r.stdout)
@@ -183,7 +187,7 @@ def legacy_chat(machine, key, tail):
 def term(ref, lines):
     machine, _, t = ref.rpartition("/")
     if not t or not machine:
-        fail("a terminal reference looks like munin/t7")
+        fail("a terminal reference looks like <machine>/t7")
     if relayed(machine, {"kind": "term", "target": t, "lines": lines}):
         return
     where = route(machine)
@@ -197,7 +201,7 @@ def doc(ref, lines):
     if not line.isdigit():
         path, line = rest, ""
     if not path:
-        fail("a doc reference looks like munin:/path/to/file[:line]")
+        fail("a doc reference looks like <machine>:/path/to/file[:line]")
     path = unquote(path)
     start = max(1, int(line) - 10) if line else 1
     if relayed(machine, {"kind": "doc", "target": path, "start": start, "lines": lines}):

@@ -29,6 +29,7 @@ import { Find } from "./find.js";
 import { Since, sinceCard } from "./since.js";
 import { Inbox } from "./inbox.js";
 import { Vim } from "./vim.js";
+import { loadLocalName, localName, machineOf } from "./machine.js";
 
 const DATA = "data/herdr-chat";
 // Shorter looks are passing through: they don't warm the CLI, count as having seen the chat, or go in back/forward (chrome-work's DWELL_MS).
@@ -455,9 +456,10 @@ export default class HerdrChat extends View {
     while (!this.gone) {
       try {
         const { url, token } = await endpoint(this.machine);
+        await loadLocalName();
         this.ws = await WebSocket.connect(url);
         await this.ws.write(JSON.stringify({ type: "hello", v: PROTOCOL, token }));
-        await this.ws.write(JSON.stringify({ type: "open", key: this.key, cwd: this.cwd, machine: this.machine ?? "mac", ...(this.backend ? { backend: this.backend } : {}), ...(this.reopenHandoff ? { reopen: true } : {}) }));
+        await this.ws.write(JSON.stringify({ type: "open", key: this.key, cwd: this.cwd, machine: this.machine ?? localName(), ...(this.backend ? { backend: this.backend } : {}), ...(this.reopenHandoff ? { reopen: true } : {}) }));
         this.reopenHandoff = false;
         if (this.viewing) this.send({ type: "view", on: true });
         this.conn = "connected";
@@ -984,7 +986,7 @@ export default class HerdrChat extends View {
       this.clearInput();
       const m = reload[1];
       if (!m) return this.reload();
-      const machine = m === "all" || !["mac", "local", "here"].includes(m) ? m : null;
+      const machine = m === "all" ? m : machineOf(m);
       setShared("herdr-chat:reload", { at: Date.now(), machine });
       if (machine !== "all" && machine !== (this.machine ?? null)) return notify({ title: `Reloading the chats on ${machine ?? "this computer"}`, level: "info" });
       this.reloading = true;
@@ -1011,7 +1013,7 @@ export default class HerdrChat extends View {
       this.clearInput();
       const m = restart[1];
       if (m === "all") return [null, ...machines().filter((x) => x.name && x.layout === "ready").map((x) => x.name)].forEach((x) => this.restartEngine(x, cx));
-      return this.restartEngine(m === undefined ? this.machine : ["mac", "local", "here"].includes(m) ? null : m, cx);
+      return this.restartEngine(m === undefined ? this.machine : machineOf(m), cx);
     }
     if (!this.ws || (!text && !this.attachments.length && !this.quotes.length)) return;
     const encoding = this.attachments.filter((a) => a.data === null);

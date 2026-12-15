@@ -5,7 +5,7 @@
 # ///
 """Hand tasks between machines through the herdr-chat engines.
 
-  board post --to mac|munin[/agent|workspace] [--project P] [--worktree B [--base REF] [--bundle]]
+  board post --to <machine>[/agent|workspace] [--project P] [--worktree B [--base REF] [--bundle]]
              [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
              [--space <space id or reference>]
              [--may-push] [--self-close] [BODY|-]
@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import json
 import os
+import shutil
 import re
 import signal
 import subprocess
@@ -44,11 +45,11 @@ HOME = Path.home()
 WORK = HOME / ".local/share/agent-board/work"
 WAITING = HOME / ".local/share/agent-board/waiting"
 PROJECTS = Path(os.environ.get("HERDR_CHAT_PROJECTS", HOME / ".config/herdr-chat/projects.yaml"))
-OLD_BOARD = HOME / "obsidian-vault/notes/agents/board"
 OLD_KEY = HOME / ".config/agent-board/key"
 ENGINE = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777")
 ENGINE_TOKEN = HOME / ".config/herdr-chat/token"
-BOARD_CMD = "~/.local/bin/board"
+# How agents on this machine are told to run board: where it's on PATH, else the copy install.sh always links.
+BOARD_CMD = (lambda w: w.replace(str(HOME), "~", 1) if w else "~/.config/herdr-chat/bin/board")(shutil.which("board"))
 STALE_TTL = dt.timedelta(days=3)
 KINDS = ("once", "orchestrated", "standalone")
 LONG = ("orchestrated", "standalone")
@@ -81,10 +82,16 @@ def parse_time(v):
 
 
 def me():
-    if os.environ.get("HERDR_MACHINE"):
-        return os.environ["HERDR_MACHINE"]
-    f = HOME / ".local/state/herdr-chat/machine"
-    return f.read_text().strip() if f.exists() and f.read_text().strip() else "mac"
+    return os.environ.get("HERDR_MACHINE") or fallback_name()
+
+def fallback_name():
+    """The name this machine goes by when the engine hasn't said: set by install.sh or the setup agent, else the host name."""
+    for f in ("~/.config/herdr-chat/machine", "~/.local/state/herdr-chat/machine", "~/.config/agent-board/machine"):
+        p = Path(os.path.expanduser(f))
+        name = p.read_text().strip() if p.exists() else ""
+        if re.fullmatch(r"[\w.-]{1,64}", name):
+            return name
+    return re.sub(r"[^\w.-]", "-", os.uname().nodename.split(".")[0].lower())[:64] or "local"
 
 
 def log(*a):
@@ -296,8 +303,8 @@ def cmd_post(a):
                self_close=a.self_close, base=a.base, kind=kind, push=a.may_push, backend=a.backend, space=space_id(a.space))
     note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
     print(f"posted {msg.fm['id']} -> {a.to}{note}")
-    if a.to.split("/", 1)[0] == "mac" and me() != "mac":
-        print("handoffs to the Mac wait for approval in the Herdr app")
+    if (to := a.to.split("/", 1)[0]) != me():
+        print(f"if {to} is the machine running the Herdr app, the handoff waits for approval there")
 
 
 def cmd_reply(a):
@@ -774,7 +781,7 @@ def cmd_listen(a):
 
 def cmd_import(a):
     """The old vault board: copy what's still open into this machine's engine, so replies and closes keep working."""
-    folder = Path(a.folder).expanduser() if a.folder else OLD_BOARD
+    folder = Path(a.folder).expanduser()
     key = OLD_KEY.read_bytes().strip() if OLD_KEY.exists() else None
     msgs = []
     for p in sorted(folder.glob("*.md")) + sorted((folder / "archive").glob("*.md")):
@@ -845,7 +852,7 @@ def main():
     sub.add_parser("listen").set_defaults(fn=cmd_listen)
     sub.add_parser("gc").set_defaults(fn=cmd_gc)
     s = sub.add_parser("import")
-    s.add_argument("folder", nargs="?")
+    s.add_argument("folder", help="the old file board, e.g. a notes vault's agents/board folder")
     s.set_defaults(fn=cmd_import)
     a = p.parse_args()
     a.fn(a)

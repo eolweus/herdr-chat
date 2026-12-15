@@ -1,10 +1,11 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { notify, shared } from "herdr";
+import { localName } from "./machine.js";
 
 // The same line the sidebar's Copy reference makes (herdr-mods space-sections), for this chat.
 function chatRef(view) {
-  const m = view.machine ?? "mac";
+  const m = view.machine ?? localName();
   const info = view.pane ? shared(`herdr-chat:info:${view.pane}`) : null;
   const title = (view.state.title ?? info?.title ?? "untitled").replace(/["\\]/g, "\\$&");
   return `Herdr chat "${title}" (${m} · ${info?.folder || view.cwd || "?"}). Read it with: herdr-ref chat ${m}:${view.key}`;

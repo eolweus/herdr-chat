@@ -2,6 +2,7 @@ import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, r
 import { tmpdir } from "node:os";
 import { createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import { dirname } from "node:path";
+import { machineName } from "./machine";
 
 const DIR = process.env.HERDR_CHAT_CONFIG ?? `${process.env.HOME}/.config/herdr-chat`;
 const MACHINE_KEY = `${DIR}/machine-key.json`;
@@ -41,7 +42,7 @@ export function canonical(v: unknown): string {
 
 type Stored = { sign: { pub: string; priv: string }; box: { pub: string; priv: string } };
 let mine: Stored | null = null;
-const me = () => process.env.HERDR_MACHINE ?? "mac";
+const me = machineName;
 
 function fileKeys(create = true): Stored | null {
   if (mine) return mine;
@@ -66,7 +67,7 @@ export type Hardware = {
 
 function helperHardware(): Hardware {
   const mac = process.platform === "darwin";
-  const bin = process.env.HERDR_CHAT_KEY_HELPER ?? (mac ? `${process.env.HOME}/.local/bin/herdr-se` : `${import.meta.dir}/../../helpers/herdr-tpm`);
+  const bin = process.env.HERDR_CHAT_KEY_HELPER ?? `${import.meta.dir}/../../helpers/${mac ? "herdr-se/herdr-se" : "herdr-tpm"}`;
   const key = `${DIR}/machine-key.${mac ? "se" : "tpm"}`;
   let pub: { sign: string; box: string } | null = null;
   const run = async (args: string[], stdin?: Buffer) => {

@@ -12,6 +12,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -60,7 +61,16 @@ def machines():
 
 
 def me():
-    return local("GET", "/api/keys").get("machine") or "mac"
+    return local("GET", "/api/keys").get("machine") or fallback_name()
+
+def fallback_name():
+    """The name this machine goes by when the engine hasn't said: set by install.sh or the setup agent, else the host name."""
+    for f in ("~/.config/herdr-chat/machine", "~/.local/state/herdr-chat/machine", "~/.config/agent-board/machine"):
+        p = Path(os.path.expanduser(f))
+        name = p.read_text().strip() if p.exists() else ""
+        if re.fullmatch(r"[\w.-]{1,64}", name):
+            return name
+    return re.sub(r"[^\w.-]", "-", os.uname().nodename.split(".")[0].lower())[:64] or "local"
 
 
 def call(machine, method, path, body=None):
