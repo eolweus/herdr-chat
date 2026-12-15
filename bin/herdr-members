@@ -20,6 +20,9 @@
   herdr-members restore <machine>
                         let an isolated machine back on at the next sync
   herdr-members push    send the list this Mac holds to connected machines that hold an older one
+  herdr-members hardware [<machine>]
+                        move a machine (this Mac by default) to a P-256 key in its Secure Enclave or TPM, then sync;
+                        it keeps signing with its file key until it holds the new list, then deletes the file key
 """
 import argparse
 import base64
@@ -268,17 +271,32 @@ def push():
         print(f"{m}: " + ("took the list" if r.get("ok") else f"refused: {r.get('error')}"))
 
 
+def hardware(target):
+    me = local("GET", "/api/keys").get("machine") or "mac"
+    target = target or me
+    r = local("POST", "/api/keys/hardware", {}) if target == me else remote(target, "POST", "/api/keys/hardware", {})
+    if r.get("error"):
+        fail(f"{target}: " + ("its engine is older than this; restart it" if r["error"] == "not found" else r["error"]))
+    print(f"{target}: {r.get('kind')} key ready")
+    sync()
+
+
+# A P-256 SPKI is 91 bytes, an Ed25519 one 44.
+def kind(m):
+    return "p256" if len(base64.b64decode(m["sign"])) == 91 else "ed25519"
+
+
 def ls():
     lst = local("GET", "/api/members").get("list")
     if not lst:
         return print("no member list here yet; run herdr-members sync on the Mac")
     print(f"issued {lst['issued']}")
     for m in lst["members"]:
-        print(f"  {m['machine']:<16} {m['sign'][-16:]}")
+        print(f"  {m['machine']:<16} {kind(m):<8} {m['sign'][-16:]}")
 
 
 a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-a.add_argument("cmd", choices=["sync", "ls", "repin", "policy", "screen", "isolate", "restore", "push"])
+a.add_argument("cmd", choices=["sync", "ls", "repin", "policy", "screen", "isolate", "restore", "push", "hardware"])
 a.add_argument("target", nargs="?")
 a.add_argument("reader", nargs="?")
 a.add_argument("--app-key")
@@ -292,6 +310,8 @@ if o.cmd == "policy" and o.target:
     set_policy(o.target, o.reader, o.kinds, o.folders, o.none, o.default)
 elif o.cmd == "screen":
     set_screen(o.target)
+elif o.cmd == "hardware":
+    hardware(o.target)
 elif o.cmd in ("isolate", "restore"):
     if not o.target:
         fail(f"{o.cmd} needs a machine name")
