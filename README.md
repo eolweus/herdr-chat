@@ -1,26 +1,56 @@
 # herdr-chat
 
-Claude Code as a chat pane in the Herdr app, run by an engine on each machine through the Agent SDK. Tool calls fold into one line, edits show as diffs, images can be pasted, and the side panel shows context use, files changed and MCP servers.
+Coding agents as chat panes in the Herdr app: Claude Code, ChatGPT through Codex, and Gemini through Antigravity. An
+engine on each machine runs the sessions and keeps them going while no pane is open. Tool calls fold into one line,
+edits show as diffs, images can be pasted, and the side panel shows context use, files changed and MCP servers.
 
 ![herdr-chat](mod/screenshot.png)
 
-- `engine/`: the Bun server that runs Claude sessions and keeps them going while no pane is open.
-- `mod/`: the Herdr mod, linked as `~/.config/herdr-app/mods/herdr-chat`.
-- `scripts/install.sh`: installs the engine as a launchd or systemd service on a machine, and links `bin/` tools (`herdr-ref`) into `~/.local/bin`.
+## Set it up with an agent
 
-## Install
+The easiest way in is to let an agent install it and ask you what it needs. Paste this into Claude Code or Codex on the
+Mac where you run the Herdr app:
 
-Needs [Bun](https://bun.sh), the Herdr app, and Claude Code signed in on each machine that runs chats.
+```text
+Set up herdr-chat for me. Clone https://github.com/eolweus/herdr-chat to ~/projects/herdr-chat (or update it if it's
+already there), then follow SETUP.md in it step by step. Ask me the questions it lists instead of guessing, and tell me
+which parts are optional.
+```
+
+It checks what's installed, signs you in to the agents you want, installs the engine, and asks whether you use more
+than one machine. Using several machines, and the hub that connects them, is optional. Someone with one machine sets up
+nothing beyond the install.
+
+## Install by hand
+
+Needs [Bun](https://bun.sh), [uv](https://docs.astral.sh/uv), Python 3, the Herdr app, and at least one of Claude Code,
+Codex or Antigravity signed in.
 
 ```sh
 git clone https://github.com/eolweus/herdr-chat ~/projects/herdr-chat
-~/projects/herdr-chat/scripts/install.sh
+~/projects/herdr-chat/scripts/install.sh --name <what to call this machine>
 ```
 
-The script starts the engine as a service (launchd on macOS, a systemd user unit on Linux) and links the mod into `~/.config/herdr-app/mods`. Then open a Claude chat from the launcher in [herdr-mods](https://github.com/eolweus/herdr-mods) (Cmd+T), or with `herdr-app do tab.new` and `mod: "herdr-chat"`.
+The installer starts the engine and the board listener as services (launchd on macOS, systemd user units on Linux),
+links the tools into `~/.local/bin`, links the `machine-handoff` skill into `~/.claude/skills`, and links the mods into
+the Herdr app. Run it again to update. `--help` lists its options. Then open a chat from the launcher in
+[herdr-mods](https://github.com/eolweus/herdr-mods) (Cmd+T), or with `herdr-app do tab.new` and `mod: "herdr-chat"`.
 
-For a remote machine you've added to Herdr, run the same script there with `HERDR_CHAT_HOSTS` set to the address the engine should listen on (for example a VPN address). The mod reaches it at that machine's ssh hostname on port 7777, or at the URL you give it in `~/.config/herdr-app/data/herdr-chat/machines.json`, e.g. `{"server": "ws://10.0.0.2:7777"}`. Each engine makes its own token, which the mod reads over ssh.
+For more machines, and handoffs between them, see [SETUP.md](SETUP.md) from step 4.
 
-Handoffs between chats use a `board` command on your PATH when it's there; without it everything else works as usual.
+## What's in here
 
-To write a message in your editor, bind a key to the `herdr-chat.edit` command in `~/.config/herdr-app/keys.json`, e.g. `"cmd-g": "herdr-chat.edit"` under `global`. It opens the draft in `$EDITOR` beside the chat, copies each save back into the composer, and returns there when you quit.
+- `engine/`: the Bun server that runs the sessions, one per machine.
+- `mod/` and `history/`: the Herdr mods for chats and chat history.
+- `bin/`: `board` (handoffs between chats and machines), `herdr-ref` (read a chat, terminal or file from a copied
+  reference), and `herdr-members` and `herdr-hub` (who belongs, and the hub between machines).
+- `skills/machine-handoff`: tells an agent how to hand work to another machine with `board`.
+- `helpers/`: Secure Enclave and TPM helpers for hardware-backed machine keys.
+- `docs/machines-hub.md`: how machines, the hub, handoffs and reads work, and their security.
+
+Config lives in `~/.config/herdr-chat`: `machine` (this machine's name), `env` (extra environment for the engine),
+`projects.yaml` (where repos live on each machine), and the keys and member list.
+
+To write a message in your editor, bind a key to the `herdr-chat.edit` command in `~/.config/herdr-app/keys.json`, e.g.
+`"cmd-g": "herdr-chat.edit"` under `global`. It opens the draft in `$EDITOR` beside the chat, copies each save back into
+the composer, and returns there when you quit.

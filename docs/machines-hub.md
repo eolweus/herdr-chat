@@ -113,6 +113,8 @@ The engine keeps a session index, `~/.local/state/herdr-chat/sessions.json`: eac
 
 ### Two kinds of hub
 
+Only the worker hub is built so far. The hub-only node, `install.sh --hub` and the pairing code are still a design (step 4b).
+
 | | Worker hub | Hub-only node |
 |---|---|---|
 | What it is | A machine you added to Herdr, whose engine also takes the hub role | A machine that only runs the hub: a Raspberry Pi, a NAS, a small cloud server |
@@ -298,7 +300,7 @@ A machine key in a file can be copied by anything that reads it, and the copy wo
 
 | Machine | Where the key goes | Helper |
 |---|---|---|
-| Mac | The Secure Enclave, made without Touch ID or any other access control, so it signs and decrypts silently. `~/.config/herdr-chat/machine-key.se` (600) holds the enclave's wrapped keys, which only this Mac's enclave can use. | `herdr-se`, a small Swift CLI (`helpers/herdr-se/main.swift`) that `install.sh` builds with `swiftc` into `~/.local/bin`. An ad-hoc-signed build can use the enclave; no entitlement or Keychain is needed. |
+| Mac | The Secure Enclave, made without Touch ID or any other access control, so it signs and decrypts silently. `~/.config/herdr-chat/machine-key.se` (600) holds the enclave's wrapped keys, which only this Mac's enclave can use. | `herdr-se`, a small Swift CLI (`helpers/herdr-se/main.swift`) that `install.sh` builds with `swiftc` next to its source, as `helpers/herdr-se/herdr-se`. An ad-hoc-signed build can use the enclave; no entitlement or Keychain is needed. |
 | Linux with a TPM 2.0 | The TPM, with no PIN: the keys are wrapped by the owner hierarchy's standard ECC primary, which the TPM makes again from its seed when needed, in `~/.config/herdr-chat/machine-key.tpm/` (700). The loaded keys are cached there as saved contexts and loaded again after the TPM restarts. No persistent handles, so nothing else in the `tss` group can use the key without these files. | `helpers/herdr-tpm`, a script around `tpm2-tools` (`tpm2_sign`, `tpm2_ecdhzgen`); the user needs `/dev/tpmrm0`, so the `tss` group. |
 | VM | A virtual TPM (`swtpm` in KVM/QEMU, "TPM State" in Proxmox, the cloud providers' vTPMs), as for Linux. It protects against anything inside the VM, not against root on the host, which can read the vTPM's state. munin has one. | As for Linux |
 | No hardware | The file, as today | None |
@@ -326,7 +328,7 @@ Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P
 | `~/dotfiles/bin/board` (and `agent-board/projects.yaml`) | `herdr-chat/bin/board`, with `projects.yaml` moving to `~/.config/herdr-chat/` |
 | References say `~/dotfiles/bin/herdr-ref` | References say `herdr-ref` |
 
-`scripts/install.sh` links `bin/*` into `~/.local/bin` and warns if that's not on `PATH`. Old references that still say `~/dotfiles/bin/herdr-ref` keep working while the dotfiles copy exists. The pill matching already accepts any path ending in `herdr-ref`.
+`scripts/install.sh` links `bin/*` into `$HERDR_CHAT_BIN` (`~/.local/bin` unless set) and warns if that's not on `PATH`. Old references that still say `~/dotfiles/bin/herdr-ref` keep working while the dotfiles copy exists. The pill matching already accepts any path ending in `herdr-ref`.
 
 ## Migration from today's setup
 
