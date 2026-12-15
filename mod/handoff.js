@@ -98,7 +98,7 @@ export function handoffCard(item, t, view) {
   const target = postTarget(id, to);
   const h = target.followUp ? live().find((x) => x.key === target.key) ?? null : id ? live().find((x) => x.id === id) ?? null : null;
   const title = quoted(item.detail ?? "", "--title") ?? (target.followUp ? null : h?.title) ?? "Handoff";
-  const chat = h?.name ?? h?.title ?? (target.followUp ? target.key : null);
+  const chat = (target.followUp ? chatTitle(target.key) : null) ?? h?.name ?? h?.title ?? (target.followUp ? target.key : null);
   const machine = h?.label ?? target.name;
   const pending = item.status === "running" || item.status === "waiting";
   const failed = item.status === "error";
@@ -219,23 +219,35 @@ export function loadKickoffs(view, cx) {
   }
 }
 
-function senderName(k) {
-  const key = k.sender.replace(/^chat:/, "");
+// A handoff chat's engine name is "Board handoff <id>" until it renames itself, so its handoff title reads better.
+function chatTitle(key) {
   const h = live().find((x) => x.key === key);
-  if (h) return h.name ?? h.title;
-  const pane = panes().find((p) => p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`)?.key === key);
-  return (pane && (shared(`herdr-chat:info:${pane.pane}`)?.title ?? pane.title)) || null;
+  if (h) return h.title ?? h.name;
+  const pane = chatPane(key);
+  return (pane && (shared(`herdr-chat:info:${pane}`)?.title ?? panes().find((p) => p.pane === pane)?.title)) || null;
+}
+
+// The chat a message came from, as a link that focuses it or opens it again.
+function chatLink(id, machine, sender, fallback, arrow, t, view) {
+  const target = sender.startsWith("chat:") ? postTarget(null, `${machine}/${sender}`) : null;
+  const name = (target && chatTitle(target.key)) ?? fallback;
+  const h = target && live().find((x) => x.key === target.key);
+  return div().id(id).min_w(0).truncate()
+    .when(Boolean(target), (el) => el.cursor_pointer().text_color(t.accent).hover((s) => s.underline())
+      .tooltip(chatPane(target.key) ? "Go to this chat" : "Open this chat")
+      .on_click((_e, cx) => { cx.stop_propagation(); openChat(target, h, view.pane); }))
+    .when(!target, (el) => el.text_color(t.muted))
+    .child(target ? `${name ?? "the chat"} ${arrow}` : name ?? sender);
 }
 
 export function kickoffRow(item, k, t, view) {
   const body = view.kickoffs?.get(k.id);
-  const name = senderName(k);
   return v_flex().id(`kickoff-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(HANDOFF)
     .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
       .child(div().flex_none().text_size(14).font_bold().text_color(HANDOFF).child("⤷"))
       .child(div().flex_none().font_semibold().text_color(HANDOFF).child("Handoff from"))
       .child(chip(k.machine, color(k.machine, t)))
-      .when(Boolean(name), (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(name)))
+      .child(chatLink(`kickoff-from-${item.id}`, k.machine, k.sender, null, "↩", t, view))
       .child(div().flex_1())
       .when(!k.signed, (el) => el.child(chip("unsigned", t.blocked))))
     .child(body
@@ -260,15 +272,12 @@ export function reportRow(item, r, t, view) {
   const h = live().find((x) => x.id === r.id) ?? null;
   const c = h ? kindColor(h) : KIND_COLORS.orchestrated;
   const sc = { blocked: t.blocked, failed: t.ansi1, done: c }[r.status] ?? t.muted;
-  const name = senderName(r) ?? r.title;
   return v_flex().id(`report-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(c)
     .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
       .child(div().flex_none().text_size(14).font_bold().text_color(c).child("↩"))
       .child(div().flex_none().font_semibold().text_color(c).child("Report from"))
       .child(chip(r.machine, color(r.machine, t)))
-      .child(div().id(`report-open-${item.id}`).min_w(0).truncate().text_color(t.muted)
-        .when(Boolean(h), (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(() => openHandoff(h, view.pane)))
-        .child(h ? `${name} ›` : name))
+      .child(chatLink(`report-from-${item.id}`, r.machine, r.sender, r.title, "›", t, view))
       .child(div().flex_1())
       .child(chip(REPORT_STATUS[r.status] ?? r.status, sc)))
     .child(markdown(`report-${item.id}`, r.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
