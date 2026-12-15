@@ -39,7 +39,7 @@ type Pending = {
 };
 
 type Priority = "now" | "next" | "later";
-type Waiting = { id: string; text: string; images: Image[]; priority: Priority; human?: boolean };
+type Waiting = { id: string; text: string; images: Image[]; priority: Priority; human?: boolean; deferred?: boolean };
 type Entry = { id: string; text: string; images: Image[]; human?: boolean };
 
 const FLUSH_MS = 50;
@@ -426,7 +426,21 @@ export class Session {
   prompt(text: string, images: Image[], id?: string, priority?: Priority, human?: boolean) {
     const entry = { id: id && UUID.test(id) && !this.n.get(id) ? id : randomUUID(), text, images, human };
     if (!this.state.busy || !this.q) return this.send(entry);
+    // The CLI withdraws an open question when a message arrives, so one not typed by the person (a handoff report) waits for the answer.
+    if (!human && this.pending.size) {
+      this.waiting.set(entry.id, { ...entry, priority: "next", deferred: true });
+      this.changed();
+      return;
+    }
     this.hand({ ...entry, priority: priority === "later" ? "later" : "next" });
+  }
+
+  private release() {
+    if (this.pending.size || !this.q) return;
+    for (const w of [...this.waiting.values()].filter((x) => x.deferred)) {
+      this.waiting.delete(w.id);
+      this.hand({ ...w, deferred: false });
+    }
   }
 
   private hand(w: Waiting) {
@@ -438,7 +452,7 @@ export class Session {
   // "now" would also abort an open permission prompt, so that waits for the next tool result instead.
   async sendNow(id: string) {
     const w = this.waiting.get(id);
-    if (!w || !this.q) return;
+    if (!w || !this.q || w.deferred) return;
     if (!(await (this.q as any).cancelAsyncMessage(id).catch(() => false))) return;
     this.waiting.delete(id);
     this.hand({ ...w, id: randomUUID(), priority: this.pending.size ? "next" : "now" });
@@ -446,6 +460,11 @@ export class Session {
 
   async unqueue(id: string) {
     if (!this.waiting.has(id) || !this.q) return;
+    if (this.waiting.get(id)!.deferred) {
+      this.waiting.delete(id);
+      this.changed();
+      return;
+    }
     if (await (this.q as any).cancelAsyncMessage(id).catch(() => false)) this.waiting.delete(id);
     this.changed();
   }
@@ -754,6 +773,7 @@ export class Session {
     const row = p.tool ? this.n.get(p.tool) : undefined;
     if (row?.kind === "tool" && row.status === "waiting") { row.status = "running"; this.n.touch(row); }
     p.resolve({ behavior: "deny", message: "Withdrawn" });
+    this.release();
     this.schedule();
   }
 
@@ -821,6 +841,7 @@ export class Session {
         : { behavior: "deny", message: a.message || "The user denied this." });
     }
     this.n.touch(item);
+    this.release();
     this.schedule();
   }
 
@@ -834,6 +855,7 @@ export class Session {
     }
     this.pending.clear();
     for (const id of [...this.elicits.keys()]) this.settle(id, "cancelled", { action: "cancel" });
+    this.release();
   }
 
   // Kills one running Bash command; the turn goes on with it failed.
