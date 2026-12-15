@@ -51,22 +51,44 @@ Each engine keeps the messages it sent or received in SQLite (`~/.local/state/he
 
 ## Chat backends
 
-herdr-chat is model-agnostic. Claude runs through the Agent SDK and Antigravity through ACP, and ChatGPT is to come through Codex and ACP. Everything in this doc (references, the hub, handoffs, security) talks to the engine, never to a backend, so a new backend gets all of it by meeting one contract.
+herdr-chat is model-agnostic. Claude runs through the Agent SDK, Antigravity through ACP (`agy acp`), and ChatGPT through Codex's ACP adapter (`codex-acp`). Antigravity and Codex share the ACP plumbing (`acp.ts`, `acp-feed.ts`, `acp-session.ts`); what differs between them is one `AcpKind` each. Everything in this doc (references, the hub, handoffs, security) talks to the engine, never to a backend, so a new backend gets all of it by meeting one contract.
 
 ### The contract
 
 | Every backend must | Claude | Antigravity | ChatGPT (Codex) |
 |---|---|---|---|
-| Start and resume a chat with a folder and environment | Agent SDK | ACP | ACP, through `codex-acp` |
-| Stream the chat as the engine's items | yes | yes | ACP |
-| `read(session)`: a past chat as items, without keeping anything running | transcript files, no CLI | `session/load`, then exit | ACP `session/load` |
-| `past(folder)` and `grep(text)`: list and search its chats | yes | yes | ACP `session/list` |
+| Start and resume a chat with a folder and environment | Agent SDK | ACP | ACP: an installed `codex-acp`, else `bun x @zed-industries/codex-acp` (or `HERDR_CHAT_CODEX_ACP`); `session/new`, `session/load` the first time, `session/resume` after |
+| Stream the chat as the engine's items | yes | yes | yes; its tool calls come as argv (`bash -lc …`) and its output as a JSON string, both mapped like agy's |
+| `read(session)`: a past chat as items, without keeping anything running | transcript files, no CLI | `session/load`, then exit | `session/load`, then exit; works even when Codex isn't signed in |
+| `past(folder)` and `grep(text)`: list and search its chats | yes | yes | `past`: `session/list`, filtered by folder, paged by `nextCursor`. `grep`: `session/list` has no text search, so the engine searches the user and agent messages in Codex's rollout files (`~/.codex/sessions`) |
 | Route every tool permission request through the engine | `canUseTool` | `request_permission` | `request_permission` |
 | Take an opening note (moved machines, started by a handoff from X) | yes | yes | yes |
 
+Codex's approval presets show as the nearest Claude Code modes: Read Only as Manual, Default (workspace edits and sandboxed commands) as Accept edits, Full Access as Bypass permissions. A handoff that asks for auto mode gets Default. Its models and reasoning levels come from `codex-acp`, and before the first Codex chat from the Codex CLI's `models_cache.json`. When Codex isn't signed in, a turn ends with Codex's error and "Run `codex login` on <machine>".
+
 ### Capabilities
 
-Each backend declares what else it has, and the UI and handoffs use them where present: auto mode's per-action checks, MCP elicitation, forks and rewind, compaction, side chats, images, thinking levels, usage limits, web search. A feature shows only when the chat's backend has it. A handoff can ask for any backend, a named one, or one with a capability (for example "needs per-action checks"); otherwise the receiving machine's default backend runs it.
+Each backend declares what else it has in `engine/src/caps.ts`. Every chat's state carries its backend's set as `caps`, and `GET /api/agents` lists each backend with its name, whether this machine can run it, and its set. The pane shows a feature only when the chat's backend has it.
+
+| Capability | Claude | Antigravity | Codex |
+|---|---|---|---|
+| `autoChecks`: auto mode's per-action classifier | yes | no | no |
+| `elicitation`: MCP servers asking for input | yes | no | no |
+| `rewind`: forks, rewinding a chat and its files | yes | no | no |
+| `compaction` | yes | `/compact` | `/compact` |
+| `side`: `/btw` side chats | yes | no | no |
+| `images` | yes | yes | yes |
+| `thinking`: thinking levels | yes | `thought_level` | `reasoning_effort` |
+| `limits`: plan usage limits | yes | `agy -p /usage` | no |
+| `webSearch` | yes | yes (browser agent) | yes (Codex's web search) |
+| `mcp`: managing MCP servers from the pane | yes | no | no |
+| `remote`: Remote Control | yes | per machine | no |
+| `move`: `/move` to another machine | yes | no | no |
+| `worktree`: start in a new worktree | yes | no | no |
+| `stopTool`: stop one shell command | yes | no | no |
+| `ultracode` | yes | no | no |
+
+A handoff can name its backend (`board post --backend claude|agy|codex`, a signed field of the message, shown on the approval card); one the receiving machine can't run falls back to its default, Claude. Asking for a backend by capability ("needs per-action checks") isn't built yet.
 
 ### Finding any chat
 
@@ -227,7 +249,7 @@ The aims, in order:
 | **Screening** | On arrival, the receiving engine asks the screening model (Haiku by default; set in the Machines tab, any backend's small model) whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. No flag means nothing changes. The check can only hold a handoff, never clear one, because whoever wrote the handoff also wrote what the checker reads. If the screen can't run, the handoff is held too. The model is the member list's `screen` field until the Machines tab sets it. |
 | **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count. This stops a compromised machine from chaining through every machine on its own. |
 | **Approvals** | All go to the Mac app, whichever machine the handoff was for. One place to look. |
-| **Backends without per-action checks** | Antigravity and Codex lack auto mode's classifier. For handoff chats on them, the engine checks each permission request with the screening model instead, so they don't fall back to asking for everything. |
+| **Backends without per-action checks** | Antigravity and Codex lack auto mode's classifier. For handoff chats on them, the engine checks each permission request with the screening model instead, so they don't fall back to asking for everything. The screen sees the exact command or request (not the agent's title for it), the sender and the folder, between random markers, and never the handoff's text. Only a plain OK lets the action run, once; a flag, an unclear answer, a request too long to read in full or a screen that can't run asks the person, with the reason on the card. Chats in Manual or Plan mode aren't screened: they ask for everything, as unsigned handoffs do. What the agent runs without asking (Codex's sandboxed commands in its workspace, agy's own auto mode) never reaches the engine, so it isn't screened either. |
 
 ### Reads
 
@@ -301,6 +323,7 @@ Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P
 | Encryption between workers | An X25519 key per machine next to its signing key, public halves in the member list, Bun's built-in crypto |
 | Read scope | The per-member read policies (see Reads) |
 | Antigravity and ChatGPT | Full members through the backend contract |
+| Does `codex-acp` cover the contract? | Yes, tested against 0.16.0: `initialize` advertises `loadSession` and `session/list`, `resume` and `close`; `session/load` replays a chat without signing in. Permission requests come through `request_permission`; no turn has run here yet (the Mac's Codex sign-in had expired), so those, and Codex's edit and web search calls, are mapped from the ACP spec rather than a recording. It has no text search (the engine greps Codex's rollout files), no forks or rewind, no MCP elicitation, and nothing for usage limits or remote control. The npm package is deprecated in favour of `@agentclientprotocol/codex-acp`. |
 | Hardware machine keys | P-256 in the Secure Enclave or a TPM where there is one, Ed25519/X25519 files elsewhere; both kinds in the member list |
 
 ## Open questions
@@ -308,7 +331,6 @@ Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P
 - How long do the workers' copies of open handoffs stay after a handoff closes?
 - Should a hub-only node ship as a Docker image too, or only `install.sh --hub`? Later; `install.sh --hub` first.
 - Can people other than you join a hub? Out of scope for now: one person.
-- Does `codex-acp` cover everything the contract needs?
 
 ## Build order
 
