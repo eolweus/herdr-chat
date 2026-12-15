@@ -129,6 +129,17 @@ def sync():
         if reads is not None:
             entry["reads"] = reads
         members.append(entry)
+    # A machine that's only unreachable right now keeps its place; only isolate takes one off.
+    held = (local("GET", "/api/members").get("list") or {}).get("members", [])
+    for old in held:
+        if old["machine"] in isolated or any(x["machine"] == old["machine"] for x in members):
+            continue
+        entry = {"machine": old["machine"], "sign": old["sign"], "box": old["box"]}
+        reads = reads_for(old["machine"], me)
+        if reads is not None:
+            entry["reads"] = reads
+        members.append(entry)
+        print(f"{old['machine']}: kept from the current list")
     hub = cfg.get("hub")
     if hub and not any(x["machine"] == hub["machine"] for x in members):
         fail(f"the hub, {hub['machine']}, isn't in the list; pick another with herdr-hub use, or reconnect it")
