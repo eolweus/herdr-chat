@@ -8,6 +8,7 @@ import { AGENTS, agentFor, agentList, pastChats, searchChats } from "./src/agent
 import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, moveToHardware, publicKeys, setMembers, signMembers } from "./src/keys";
 import { serveRead, readDoc, readTerm, setClosedByDefault } from "./src/serve";
+import { screenAllowsHere } from "./src/acp-session";
 import * as board from "./src/board";
 import { clearWarnings, hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
@@ -18,6 +19,8 @@ import { summarize } from "./src/summary";
 import { CONTINUE, Running, cutOff } from "./src/running";
 import type { Cleared, Item, Related } from "./src/items";
 import { relatedStore } from "./src/related";
+
+let onMac = false;
 
 const PROTOCOL = 3;
 const HOME = process.env.HOME!;
@@ -61,6 +64,8 @@ else {
   const isMac = process.env.HERDR_CHAT_APPROVE_HANDOFFS === "1" || existsSync(`${process.env.HERDR_CHAT_CONFIG ?? `${HOME}/.config/herdr-chat`}/app-key.ssh.pub`)
     || HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost");
   setClosedByDefault(isMac);
+  onMac = isMac;
+  screenAllowsHere(!isMac);
   board.startBoard({ approveAll: isMac });
   startHub();
   refreshLimits();
@@ -456,7 +461,8 @@ async function api(req: Request, path: string): Promise<Response> {
   if (path === "/api/handoff") {
     const cwd = String(b.cwd || HOME);
     if (!existsSync(cwd)) return json({ error: `${cwd} doesn't exist on this machine` }, 400);
-    const backend = b.backend ? String(b.backend) : undefined;
+    // On the Mac a handoff runs on Claude, whose auto mode checks each action; another backend's own auto mode wouldn't ask.
+    const backend = b.backend && !onMac ? String(b.backend) : undefined;
     // A backend this machine can't run gives the handoff to its default one.
     const s = open(key, cwd, backend && AGENTS[backend]?.available() ? backend : undefined);
     await s.load();

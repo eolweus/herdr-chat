@@ -61,6 +61,10 @@ async function daemon(...args: string[]) {
 }
 const daemonRunning = async () => /Daemon state = (active|running)/.test(await daemon("status").catch(() => ""));
 
+let screenAllows = true;
+// The Mac never lets a model's OK stand in for you.
+export const screenAllowsHere = (yes: boolean) => void (screenAllows = yes);
+
 // A chat run by an ACP agent (Antigravity's `agy acp`, `codex-acp`); the pane sees the same items and state as for Claude.
 export class AcpSession extends Session {
   override readonly backend: string = "agy";
@@ -192,7 +196,7 @@ export class AcpSession extends Session {
 
   // Handoff chats stand in a screen for auto mode's checks, unless their mode asks before everything.
   get screens() {
-    return Boolean(this.handoff) && !this.state.caps.autoChecks && !["default", "plan"].includes(this.state.mode);
+    return screenAllows && Boolean(this.handoff) && !this.state.caps.autoChecks && !["default", "plan"].includes(this.state.mode);
   }
 
   private async request(method: string, p: Msg): Promise<unknown> {
