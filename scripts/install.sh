@@ -8,6 +8,17 @@ hosts=${HERDR_CHAT_HOSTS:-127.0.0.1}
 cd $engine
 bun install >/dev/null
 
+# Hardware machine keys: the Secure Enclave helper on a Mac, the TPM one on Linux. Before the engine starts, which may use them.
+mkdir -p ~/.local/bin
+if [[ $(uname) == Darwin ]]; then
+  se=~/.local/bin/herdr-se
+  if command -v swiftc >/dev/null && [[ ! -x $se || $root/helpers/herdr-se/main.swift -nt $se ]]; then
+    swiftc -O -o $se.new $root/helpers/herdr-se/main.swift && mv $se.new $se && echo "keys: built $se"
+  fi
+else
+  ln -sfn $root/helpers/herdr-tpm ~/.local/bin/herdr-tpm
+fi
+
 bun=$(command -v bun)
 run="export PATH='$HOME/.local/bin:$PATH'; cd '$engine' && HERDR_CHAT_HOSTS='$hosts' exec '$bun' run index.ts"
 
