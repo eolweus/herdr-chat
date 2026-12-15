@@ -3,6 +3,7 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
+import { markdown } from "./markdown.js";
 import { exec, notify, panes, run, setShared, shared, spaces } from "herdr";
 
 export const HANDOFF = "#a970ff";
@@ -126,9 +127,10 @@ function messagePopover(view, meta, c, t) {
         .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(meta.title ?? "Handoff"))
         .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`from ${String(meta.from ?? "").split("/")[0] || "?"}`)))
-      .child(div().id("handoff-message-body").flex_1().min_h(0).overflow_y_scroll().px(14).py(10)
-        .text_size(12.5).line_height(19).text_color(text ? t.foreground : t.dim).whitespace_normal()
-        .child(text || (text === "" ? "The original message isn't on this machine any more." : "Loading…"))));
+      .child(v_flex().id("handoff-message-body").flex_1().min_h(0).overflow_y_scroll().px(14).py(10)
+        .child(text
+          ? markdown("handoff-message", text, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx) })
+          : div().text_size(12.5).text_color(t.dim).child(text === "" ? "The original message isn't on this machine any more." : "Loading…"))));
 }
 
 export function handoffStrip(view, t) {
