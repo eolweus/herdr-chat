@@ -42,8 +42,8 @@ from pathlib import Path
 import yaml
 
 HOME = Path.home()
-WORK = HOME / ".local/share/agent-board/work"
-WAITING = HOME / ".local/share/agent-board/waiting"
+WORK = HOME / ".local/share/herdr-chat/work"
+WAITING = HOME / ".local/state/herdr-chat/waiting"
 PROJECTS = Path(os.environ.get("HERDR_CHAT_PROJECTS", HOME / ".config/herdr-chat/projects.yaml"))
 OLD_KEY = HOME / ".config/agent-board/key"
 ENGINE = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777")
@@ -86,7 +86,7 @@ def me():
 
 def fallback_name():
     """The name this machine goes by when the engine hasn't said: set by install.sh or the setup agent, else the host name."""
-    for f in ("~/.config/herdr-chat/machine", "~/.local/state/herdr-chat/machine", "~/.config/agent-board/machine"):
+    for f in ("~/.config/herdr-chat/machine", "~/.local/state/herdr-chat/machine"):
         p = Path(os.path.expanduser(f))
         name = p.read_text().strip() if p.exists() else ""
         if re.fullmatch(r"[\w.-]{1,64}", name):
