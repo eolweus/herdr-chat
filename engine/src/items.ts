@@ -42,6 +42,8 @@ export type Item =
       plan?: string;
       remember: boolean;
       state: "pending" | "allowed" | "denied" | "withdrawn";
+      /** The screening model's verdict, for handoff chats on backends without auto mode's checks. */
+      screen?: { ok: boolean; reason?: string };
     }
   | {
       id: string;

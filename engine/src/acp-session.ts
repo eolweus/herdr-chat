@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Image, McpServer, McpTool, Model } from "./items";
 import { AcpClient, AcpError } from "./acp";
-import { AcpFeed, MODES, asClaudeTool, modeOf, modelsOf, type Modes } from "./acp-feed";
+import { AcpFeed, MODES, asClaudeTool, commandOf, modeOf, modelsOf, type Modes } from "./acp-feed";
 import { AGY, agyCache, agyCached, agyDefaultMode, agyModels, claudeModels, refreshGemini } from "./agy-cache";
 import { codexCache, codexCached, codexCommand, codexModels } from "./codex-cache";
 import { capsOf } from "./caps";
+import { screenAction } from "./screen";
 import { Session, type Answer, type Client } from "./session";
 import { describe } from "./tools";
 
@@ -189,6 +190,11 @@ export class AcpSession extends Session {
     if (!this.replaying) this.schedule();
   }
 
+  // Handoff chats stand in a screen for auto mode's checks, unless their mode asks before everything.
+  get screens() {
+    return Boolean(this.handoff) && !this.state.caps.autoChecks && !["default", "plan"].includes(this.state.mode);
+  }
+
   private async request(method: string, p: Msg): Promise<unknown> {
     if (method !== "session/request_permission") throw new Error(`${method} isn't supported`);
     const options: Msg[] = p.options ?? [];
@@ -207,10 +213,27 @@ export class AcpSession extends Session {
           else resolve({ outcome: { outcome: "selected", optionId: pick("reject_once", "reject_always") } });
         },
       });
-      const row = this.n.get(toolId);
-      if (row?.kind === "tool") { row.status = "waiting"; this.n.touch(row); }
-      this.n.upsert({ id, kind: "permission", tool: name, verb: d.running, meta: d.meta, detail: d.detail, remember: Boolean(pick("allow_always")), state: "pending" });
-      this.flush();
+      const card = { id, kind: "permission" as const, tool: name, verb: d.running, meta: d.meta, detail: d.detail, remember: Boolean(pick("allow_always")) };
+      const ask = (screen?: { ok: false; reason: string }) => {
+        if (!this.pending.has(id)) return;
+        const row = this.n.get(toolId);
+        if (row?.kind === "tool") { row.status = "waiting"; this.n.touch(row); }
+        this.n.upsert({ ...card, state: "pending", ...(screen && { screen }) });
+        this.flush();
+      };
+      if (!this.screens) return ask();
+      // Only the screen's plain OK lets it run; a flag, an unclear answer or a failure asks the person.
+      screenAction({ from: this.handoff!.from, folder: this.cwd, tool: name, command: commandOf(call.rawInput ?? call.args ?? {}) ?? input.command, call })
+        .catch((e) => `the screen couldn't run (${e?.message ?? e})`)
+        .then((flag) => {
+          const pending = this.pending.get(id);
+          if (!pending) return;
+          if (flag) return ask({ ok: false, reason: flag });
+          this.pending.delete(id);
+          this.n.upsert({ ...card, state: "allowed", screen: { ok: true } });
+          pending.resolve({ behavior: "allow" } as any);
+          this.schedule();
+        });
     });
   }
 
