@@ -7,7 +7,7 @@ type Msg = Record<string, any>;
 const HOME = process.env.HOME!;
 const CACHE = `${DIR}/codex.json`;
 // Pinned, so starting a chat never runs a newer npm release than the one checked here.
-const PACKAGE = "@zed-industries/codex-acp@0.16.0";
+const PACKAGE = "@agentclientprotocol/codex-acp@2.15.0";
 
 // An installed codex-acp, else the npm package through Bun, which fetches it once.
 export function codexCommand(): string[] {

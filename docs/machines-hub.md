@@ -57,7 +57,7 @@ herdr-chat is model-agnostic. Claude runs through the Agent SDK, Antigravity thr
 
 | Every backend must | Claude | Antigravity | ChatGPT (Codex) |
 |---|---|---|---|
-| Start and resume a chat with a folder and environment | Agent SDK | ACP | ACP: an installed `codex-acp`, else `bun x @zed-industries/codex-acp` (or `HERDR_CHAT_CODEX_ACP`); `session/new`, `session/load` the first time, `session/resume` after |
+| Start and resume a chat with a folder and environment | Agent SDK | ACP | ACP: an installed `codex-acp`, else `bun x @agentclientprotocol/codex-acp@2.15.0`, pinned (or `HERDR_CHAT_CODEX_ACP`); `session/new`, `session/load` the first time, `session/resume` after |
 | Stream the chat as the engine's items | yes | yes | yes; its tool calls come as argv (`bash -lc …`) and its output as a JSON string, both mapped like agy's |
 | `read(session)`: a past chat as items, without keeping anything running | transcript files, no CLI | `session/load`, then exit | `session/load`, then exit; works even when Codex isn't signed in |
 | `past(folder)` and `grep(text)`: list and search its chats | yes | yes | `past`: `session/list`, filtered by folder, paged by `nextCursor`. `grep`: `session/list` has no text search, so the engine searches the user and agent messages in Codex's rollout files (`~/.codex/sessions`) |
@@ -347,7 +347,7 @@ Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P
 | Encryption between workers | An X25519 key per machine next to its signing key, public halves in the member list, Bun's built-in crypto |
 | Read scope | The per-member read policies (see Reads) |
 | Antigravity and ChatGPT | Full members through the backend contract |
-| Does `codex-acp` cover the contract? | Yes, tested against 0.16.0: `initialize` advertises `loadSession` and `session/list`, `resume` and `close`; `session/load` replays a chat without signing in. Permission requests come through `request_permission`; no turn has run here yet (the Mac's Codex sign-in had expired), so those, and Codex's edit and web search calls, are mapped from the ACP spec rather than a recording. It has no text search (the engine greps Codex's rollout files), no forks or rewind, no MCP elicitation, and nothing for usage limits or remote control. The npm package is deprecated in favour of `@agentclientprotocol/codex-acp`. |
+| Does `codex-acp` cover the contract? | Yes, tested against `@agentclientprotocol/codex-acp` 2.15.0, which bundles Codex 0.177.4 and replaced the deprecated `@zed-industries/codex-acp`: `initialize` advertises `loadSession` and `session/list`, `resume`, `close`, `fork` and `delete`, plus quota and steering. Permission requests come through `request_permission`; no turn has run here yet, so those, and Codex's edit and web search calls, are mapped from the ACP spec rather than a recording. The engine still greps Codex's rollout files for text search, and offers no forks, rewind or MCP elicitation for Codex yet. |
 | Hardware machine keys | P-256 in the Secure Enclave or a TPM where there is one, Ed25519/X25519 files elsewhere; both kinds in the member list |
 
 ## Open questions
