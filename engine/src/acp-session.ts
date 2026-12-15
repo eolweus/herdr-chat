@@ -61,9 +61,9 @@ async function daemon(...args: string[]) {
 }
 const daemonRunning = async () => /Daemon state = (active|running)/.test(await daemon("status").catch(() => ""));
 
-let screenAllows = true;
-// The Mac never lets a model's OK stand in for you.
-export const screenAllowsHere = (yes: boolean) => void (screenAllows = yes);
+// Off until the engine knows it isn't the Mac's: there, a model's OK never stands in for you.
+let screenAllows = false;
+export const allowScreening = (yes: boolean) => void (screenAllows = yes);
 
 // A chat run by an ACP agent (Antigravity's `agy acp`, `codex-acp`); the pane sees the same items and state as for Claude.
 export class AcpSession extends Session {

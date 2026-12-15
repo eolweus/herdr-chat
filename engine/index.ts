@@ -8,7 +8,7 @@ import { AGENTS, agentFor, agentList, pastChats, searchChats } from "./src/agent
 import { chatText, indexed, remember as index, render } from "./src/read";
 import { currentMembers, moveToHardware, publicKeys, setMembers, signMembers } from "./src/keys";
 import { serveRead, readDoc, readTerm, setClosedByDefault } from "./src/serve";
-import { screenAllowsHere } from "./src/acp-session";
+import { allowScreening } from "./src/acp-session";
 import * as board from "./src/board";
 import { clearWarnings, hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
@@ -65,7 +65,7 @@ else {
     || HOSTS.every((h) => h === "127.0.0.1" || h === "::1" || h === "localhost");
   setClosedByDefault(isMac);
   onMac = isMac;
-  screenAllowsHere(!isMac);
+  allowScreening(!isMac);
   board.startBoard({ approveAll: isMac });
   startHub();
   refreshLimits();

@@ -160,7 +160,7 @@ function joinFailed(machine: string) {
   failedJoins.push({ machine, at: now });
   while (failedJoins.length && now - failedJoins[0]!.at > FAILED_JOINS.ms) failedJoins.shift();
   const n = failedJoins.filter((f) => f.machine === machine).length;
-  if (n >= FAILED_JOINS.n) warn({ machine, rule: "failed-joins", detail: `${n} refused joins in ${FAILED_JOINS.ms / 60_000} min` });
+  if (n >= FAILED_JOINS.n) warn({ machine, rule: "failed-joins", detail: `${FAILED_JOINS.n} or more refused joins in ${FAILED_JOINS.ms / 60_000} min` });
 }
 
 function activity() {
@@ -222,7 +222,7 @@ export function hubMessage(ws: ServerWebSocket<HubData>, raw: string) {
   if (!ws.data.machine) {
     if (m.type !== "join" || typeof m.machine !== "string") return ws.close(4001, "join first");
     if (m.machine === me() || !verifyFrom(m.machine, { t: "join", nonce: ws.data.nonce, hub: me() }, String(m.sig ?? ""))) {
-      if (/^[\w.-]{1,64}$/.test(m.machine)) joinFailed(m.machine);
+      if (serving() && /^[\w.-]{1,64}$/.test(m.machine)) joinFailed(m.machine);
       return ws.close(4003, "not a member");
     }
     // Only a member that proved itself learns where the hub went, and the list that says so.

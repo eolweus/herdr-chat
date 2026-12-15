@@ -17,7 +17,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 
 const { Normalizer } = await import("../src/normalizer");
 const { AcpFeed, asClaudeTool, commandOf, modelsOf } = await import("../src/acp-feed");
-const { CodexSession, CODEX_KIND } = await import("../src/acp-session");
+const { CodexSession, CODEX_KIND, allowScreening } = await import("../src/acp-session");
 const { screenAction } = await import("../src/screen");
 const { CAPS } = await import("../src/caps");
 const { agentList } = await import("../src/agents");
@@ -103,8 +103,13 @@ function chat(o: { handoff?: boolean; mode?: string } = {}) {
   return { s, ask: (id: string, script: string) => (s as any).request("session/request_permission", permission(id, script)) as Promise<any> };
 }
 
+test("until the engine says it isn't the Mac's, the screen never allows", () => {
+  allowScreening(false);
+  expect(chat().s.screens).toBe(false);
+});
+
 group("screening a handoff chat's permission requests", () => {
-  beforeEach(() => { prompts.length = 0; answer = () => "OK"; });
+  beforeEach(() => { prompts.length = 0; answer = () => "OK"; allowScreening(true); });
 
   test("the screen's OK lets the action run once, and the chat records it", async () => {
     const { s, ask } = chat();
