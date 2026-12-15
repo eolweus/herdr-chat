@@ -177,7 +177,7 @@ const acpRead = (Kind: new (key: string, cwd: string, session: string | null, on
 };
 
 export const AGENTS: Record<string, Agent> = {
-  claude: { name: "Claude", available: () => true, Session, past: claudePast, grep: claudeGrep, read: claudeRead },
+  claude: { name: "Claude", available: () => Boolean(Bun.which("claude") || existsSync(`${HOME}/.local/bin/claude`)), Session, past: claudePast, grep: claudeGrep, read: claudeRead },
   agy: { name: AGY_KIND.name, available: hasAgy, Session: AcpSession, past: acpPast(AGY_KIND, hasAgy), grep: agyGrep, read: acpRead(AcpSession) },
   codex: { name: CODEX_KIND.name, available: hasCodex, Session: CodexSession, past: acpPast(CODEX_KIND, hasCodex), grep: codexGrep, read: acpRead(CodexSession) },
 };
