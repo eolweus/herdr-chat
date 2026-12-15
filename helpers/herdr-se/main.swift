@@ -28,8 +28,10 @@ func create(_ file: String) {
   guard SecureEnclave.isAvailable else { fail("this Mac has no Secure Enclave") }
   if FileManager.default.fileExists(atPath: file) { fail("\(file) exists") }
   do {
-    // No access control beyond the default device-only use, so signing and decrypting never ask for Touch ID.
-    let k: Keys = (try SecureEnclave.P256.Signing.PrivateKey(), try SecureEnclave.P256.KeyAgreement.PrivateKey())
+    // Usable after the first unlock since boot, so the engine keeps working while the screen is locked; no Touch ID.
+    var err: Unmanaged<CFError>?
+    guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, &err) else { fail("couldn't make the key's access control: \(String(describing: err))") }
+    let k: Keys = (try SecureEnclave.P256.Signing.PrivateKey(accessControl: access), try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access))
     let json = try JSONEncoder().encode(Stored(sign: k.sign.dataRepresentation.base64EncodedString(), box: k.box.dataRepresentation.base64EncodedString()))
     guard FileManager.default.createFile(atPath: file, contents: json, attributes: [.posixPermissions: 0o600]) else { fail("can't write \(file)") }
     print(pub(k))
