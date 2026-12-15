@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createCipheriv, createDecipheriv, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import type { ServerWebSocket } from "bun";
-import { currentMembers, HUB_URL, loadPriv, loadPub, machineKeys, member, setMembers, signAs, verifyFrom, writeSecret, type MemberList } from "./keys";
+import { boxSecret, currentMembers, HUB_URL, kindOf, loadPub, member, setMembers, signAs, verifyFrom, writeSecret, type MemberList } from "./keys";
 
 const DIR = process.env.HERDR_CHAT_CONFIG ?? `${process.env.HOME}/.config/herdr-chat`;
 const CONFIG = `${DIR}/hub.json`;
@@ -32,23 +32,23 @@ function keyFor(secret: Buffer, e: Pick<Envelope, "id" | "from" | "to">) {
   return Buffer.from(hkdfSync("sha256", secret, Buffer.from(e.id), Buffer.from(`herdr-chat hub v1 ${e.from}>${e.to}`), 32));
 }
 
-// A fresh key per envelope, so the hub relays bytes it can't read, and the signature says who sent it.
-export function seal(to: string, kind: string, payload: unknown): Envelope {
+// A fresh key per envelope, of the receiver's kind, so the hub relays bytes it can't read, and the signature says who sent it.
+export async function seal(to: string, kind: string, payload: unknown): Promise<Envelope> {
   const them = member(to);
   if (!them) throw new Error(`${to} isn't in the member list`);
-  const eph = generateKeyPairSync("x25519");
+  const eph = kindOf(them) === "p256" ? generateKeyPairSync("ec", { namedCurve: "prime256v1" }) : generateKeyPairSync("x25519");
   const head = { v: 1 as const, id: randomUUID(), from: me(), to, ts: Date.now(), kind };
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", keyFor(diffieHellman({ privateKey: eph.privateKey, publicKey: loadPub(them.box) }), head), iv);
   const ct = Buffer.concat([c.update(JSON.stringify(payload)), c.final(), c.getAuthTag()]);
   const env = { ...head, eph: b64(eph.publicKey.export({ type: "spki", format: "der" }) as Buffer), iv: b64(iv), ct: b64(ct) };
-  return { ...env, sig: signAs(env) };
+  return { ...env, sig: await signAs(env) };
 }
 
 const unsigned = ({ sig: _, ...rest }: Envelope) => rest;
 const seen = new Map<string, number>();
 
-export function open(e: Envelope): unknown {
+export async function open(e: Envelope): Promise<unknown> {
   if (e?.v !== 1 || e.to !== me()) throw new Error("not for this machine");
   if (!verifyFrom(e.from, unsigned(e), e.sig)) throw new Error(`signature from ${e.from} doesn't verify`);
   const now = Date.now();
@@ -57,7 +57,7 @@ export function open(e: Envelope): unknown {
   if (seen.has(e.id)) throw new Error("replayed envelope");
   seen.set(e.id, now);
   const raw = Buffer.from(e.ct, "base64");
-  const d = createDecipheriv("aes-256-gcm", keyFor(diffieHellman({ privateKey: loadPriv(machineKeys().box.priv), publicKey: loadPub(e.eph) }), e), Buffer.from(e.iv, "base64"));
+  const d = createDecipheriv("aes-256-gcm", keyFor(await boxSecret(loadPub(e.eph)), e), Buffer.from(e.iv, "base64"));
   d.setAuthTag(raw.subarray(raw.length - 16));
   return JSON.parse(Buffer.concat([d.update(raw.subarray(0, raw.length - 16)), d.final()]).toString());
 }
@@ -72,7 +72,7 @@ on("ping", (_from, p) => ({ pong: p?.at ?? null }));
 // Handlers' answers go back as a "reply" envelope naming the request.
 async function deliver(e: Envelope, send: (env: Envelope) => void) {
   let payload: any;
-  try { payload = open(e); } catch (err) { console.warn(`hub: refused envelope ${e?.id} from ${e?.from}: ${err}`); return; }
+  try { payload = await open(e); } catch (err) { console.warn(`hub: refused envelope ${e?.id} from ${e?.from}: ${err}`); return; }
   if (e.kind === "reply") {
     const w = waiting.get(payload?.re);
     // Only the machine a request went to may answer it; the hub sees request ids and could otherwise.
@@ -80,9 +80,8 @@ async function deliver(e: Envelope, send: (env: Envelope) => void) {
     return;
   }
   const h = handlers.get(e.kind);
-  if (!h) return send(seal(e.from, "reply", { re: e.id, body: { error: `no handler for ${e.kind}` } }));
-  const body = await Promise.resolve(h(e.from, payload)).catch((err) => ({ error: String(err?.message ?? err) }));
-  send(seal(e.from, "reply", { re: e.id, body }));
+  const body = !h ? { error: `no handler for ${e.kind}` } : await Promise.resolve(h(e.from, payload)).catch((err) => ({ error: String(err?.message ?? err) }));
+  try { send(await seal(e.from, "reply", { re: e.id, body })); } catch (err) { console.warn(`hub: couldn't answer ${e.id} from ${e.from}: ${err}`); }
 }
 
 // ---- Serving: the hub side ----
@@ -297,7 +296,7 @@ class HubClient {
     ws.onmessage = (ev) => {
       const m = JSON.parse(String(ev.data));
       if (m.type === "challenge") this.hub = String(m.hub ?? "") || null;
-      if (m.type === "challenge") ws.send(JSON.stringify({ type: "join", machine: me(), sig: signAs({ t: "join", nonce: m.nonce, hub: m.hub }) }));
+      if (m.type === "challenge") void signAs({ t: "join", nonce: m.nonce, hub: m.hub }).then((sig) => ws.send(JSON.stringify({ type: "join", machine: me(), sig })), (err) => { console.warn(`hub: couldn't sign the join: ${err}`); ws.close(1000); });
       else if (m.type === "joined") {
         this.set("connected");
         if (m.list && m.list.seq > (currentMembers()?.seq ?? 0)) queueMicrotask(() => adopt(m.list));
@@ -372,8 +371,8 @@ export function status() {
 }
 
 // Sends to another member and waits for its handler's answer; through the hub, or straight in when this is the hub.
-export function request(to: string, kind: string, payload: unknown, timeout = 30_000): Promise<any> {
-  const e = seal(to, kind, payload);
+export async function request(to: string, kind: string, payload: unknown, timeout = 30_000): Promise<any> {
+  const e = await seal(to, kind, payload);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { waiting.delete(e.id); reject(new Error(`no answer from ${to}`)); }, timeout);
     waiting.set(e.id, { to, done: (body) => { clearTimeout(timer); waiting.delete(e.id); resolve(body); } });

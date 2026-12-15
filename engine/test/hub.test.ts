@@ -7,22 +7,22 @@ const hub = await import("../src/hub");
 await Bun.sleep(2);
 k.setMembers(await k.signMembers([{ machine: "a", ...k.publicKeys() }]));
 
-test("an envelope opens once, for its recipient, and only untouched", () => {
-  const e = hub.seal("a", "ping", { secret: "s3cret" });
+test("an envelope opens once, for its recipient, and only untouched", async () => {
+  const e = await hub.seal("a", "ping", { secret: "s3cret" });
   expect(e.ct).not.toContain("s3cret");
-  expect(hub.open(structuredClone(e))).toEqual({ secret: "s3cret" });
-  expect(() => hub.open(e)).toThrow(/replayed/);
-  const t = hub.seal("a", "ping", { x: 1 });
+  expect(await hub.open(structuredClone(e))).toEqual({ secret: "s3cret" });
+  expect(hub.open(e)).rejects.toThrow(/replayed/);
+  const t = await hub.seal("a", "ping", { x: 1 });
   const flipped = Buffer.from(t.ct, "base64");
   flipped[0] = flipped[0]! ^ 1;
-  expect(() => hub.open({ ...t, ct: flipped.toString("base64") })).toThrow(/signature/);
-  expect(() => hub.open({ ...hub.seal("a", "ping", {}), to: "b" })).toThrow(/not for this machine/);
-  expect(() => hub.open({ ...hub.seal("a", "ping", {}), from: "b" })).toThrow(/signature/);
-  expect(() => hub.seal("b", "ping", {})).toThrow(/member list/);
+  expect(hub.open({ ...t, ct: flipped.toString("base64") })).rejects.toThrow(/signature/);
+  expect(hub.open({ ...(await hub.seal("a", "ping", {})), to: "b" })).rejects.toThrow(/not for this machine/);
+  expect(hub.open({ ...(await hub.seal("a", "ping", {})), from: "b" })).rejects.toThrow(/signature/);
+  expect(hub.seal("b", "ping", {})).rejects.toThrow(/member list/);
 });
 
-test("old envelopes are refused", () => {
-  const e = hub.seal("a", "ping", {});
+test("old envelopes are refused", async () => {
+  const e = await hub.seal("a", "ping", {});
   const old = { ...e, ts: e.ts - 10 * 60_000 };
-  expect(() => hub.open(old)).toThrow(/signature/);
+  expect(hub.open(old)).rejects.toThrow(/signature/);
 });

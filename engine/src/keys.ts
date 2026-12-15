@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
+import { createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import { dirname } from "node:path";
 
 const DIR = process.env.HERDR_CHAT_CONFIG ?? `${process.env.HOME}/.config/herdr-chat`;
@@ -53,8 +53,27 @@ export function machineKeys(): Stored {
 
 export const publicKeys = () => ({ sign: machineKeys().sign.pub, box: machineKeys().box.pub });
 
-export function signAs(data: unknown) {
+// Files hold Ed25519 and X25519; Secure Enclaves and TPMs only do P-256, for both.
+export type KeyKind = "ed25519" | "p256";
+const isP256 = (k: KeyObject) => k.asymmetricKeyType === "ec" && k.asymmetricKeyDetails?.namedCurve === "prime256v1";
+
+export function kindOf(m: { sign: string; box: string }): KeyKind {
+  const s = loadPub(m.sign), x = loadPub(m.box);
+  if (s.asymmetricKeyType === "ed25519" && x.asymmetricKeyType === "x25519") return "ed25519";
+  if (isP256(s) && isP256(x)) return "p256";
+  throw new Error("machine keys are Ed25519 with X25519, or both P-256");
+}
+
+export const verifyWith = (pub: KeyObject, data: Buffer, sig: Buffer) => verify(isP256(pub) ? "sha256" : null, data, pub, sig);
+
+export async function signAs(data: unknown) {
   return b64(sign(null, Buffer.from(canonical(data)), loadPriv(machineKeys().sign.priv)));
+}
+
+// The shared secret with an envelope's ephemeral key, from this machine's box key of the same kind.
+export async function boxSecret(eph: KeyObject): Promise<Buffer> {
+  if (eph.asymmetricKeyType === "x25519") return diffieHellman({ privateKey: loadPriv(machineKeys().box.priv), publicKey: eph });
+  throw new Error("this machine has no key for that envelope");
 }
 
 // Commands go on stdin so the key never shows in the process list.
@@ -115,8 +134,7 @@ export async function signMembers(members: Member[], screen?: string, hub?: HubC
   if (hub && (!members.some((m) => m.machine === hub.machine) || !HUB_URL.test(hub.url))) throw new Error("the hub must be a member, at an address like ws://host:7777/hub");
   for (const m of members) {
     if (!/^[\w.-]{1,64}$/.test(m.machine)) throw new Error(`bad machine name ${m.machine}`);
-    loadPub(m.sign);
-    loadPub(m.box);
+    kindOf(m);
     for (const [reader, p] of Object.entries(m.reads ?? {})) {
       if (!Array.isArray(p?.kinds) || !p.kinds.every((k) => ["chat", "term", "doc"].includes(k))) throw new Error(`bad read kinds for ${reader} on ${m.machine}`);
       if (!Array.isArray(p.folders) || !p.folders.every((f) => typeof f === "string" && (f === "~" || f.startsWith("~/") || f.startsWith("/")))) throw new Error(`bad read folders for ${reader} on ${m.machine}`);
@@ -159,5 +177,5 @@ export function member(machine: string) {
 
 export function verifyFrom(machine: string, data: unknown, sig: string) {
   const m = member(machine);
-  return Boolean(m && verify(null, Buffer.from(canonical(data)), loadPub(m.sign), Buffer.from(sig, "base64")));
+  try { return Boolean(m && verifyWith(loadPub(m.sign), Buffer.from(canonical(data)), Buffer.from(sig, "base64"))); } catch { return false; }
 }

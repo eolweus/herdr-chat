@@ -414,9 +414,9 @@ async function api(req: Request, path: string): Promise<Response> {
   }
   if (path.startsWith("/api/board/")) {
     try {
-      if (path === "/api/board/post") return json({ msg: board.post(b as board.PostInput) });
+      if (path === "/api/board/post") return json({ msg: await board.post(b as board.PostInput) });
       if (path === "/api/board/set") return json({ state: board.listenerSet(String(b.id), b.state ?? {}) });
-      if (path === "/api/board/approve") return json({ state: board.approve(String(b.id), Boolean(b.approve), b.note ? String(b.note) : "") });
+      if (path === "/api/board/approve") return json({ state: await board.approve(String(b.id), Boolean(b.approve), b.note ? String(b.note) : "") });
       if (path === "/api/board/import") return json({ imported: (Array.isArray(b.msgs) ? b.msgs : []).filter((m: any) => board.importLegacy(m)).length });
     } catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
     return json({ error: "not found" }, 404);
