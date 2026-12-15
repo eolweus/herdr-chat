@@ -179,6 +179,7 @@ async function reopen(d: Data, s: Session, session: string | null, cwd: string, 
 }
 
 type Data = { authed: boolean; session: Session | null; client: Client };
+const viewers = new Set<Data>();
 
 function authed(t: unknown) {
   const b = Buffer.from(String(t ?? ""));
@@ -337,11 +338,13 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
 const json = (o: unknown, status = 200) => Response.json(o, { status });
 
 function handoffs() {
-  return Object.entries(panes).filter(([, p]) => p.handoff && !p.closed).map(([key, p]) => {
+  // A handoff closed while its tab stays open is still that tab's handoff, so the sidebar keeps it under its sender.
+  const shown = new Set([...viewers].map((d) => d.session?.key));
+  return Object.entries(panes).filter(([key, p]) => p.handoff && (!p.closed || shown.has(key))).map(([key, p]) => {
     const s = sessions.get(key);
     return {
       key, cwd: p.cwd, session: p.session, ...p.handoff!, message: undefined,
-      status: s?.activity ?? "idle", title: p.handoff!.title, name: s?.state.title ?? null,
+      status: s?.activity ?? "idle", title: p.handoff!.title, name: s?.state.title ?? null, closed: p.closed ?? null,
     };
   });
 }
@@ -537,6 +540,7 @@ for (const hostname of HOSTS) {
       open(ws) {
         if ("hub" in ws.data) return hubOpen(ws as unknown as ServerWebSocket<HubData>);
         ws.data.client = { send: (o) => ws.send(JSON.stringify(o)) };
+        viewers.add(ws.data);
       },
       async message(ws, raw) {
         if ("hub" in ws.data) {
@@ -557,6 +561,7 @@ for (const hostname of HOSTS) {
       },
       close(ws, code, reason) {
         if ("hub" in ws.data) return hubClose(ws as unknown as ServerWebSocket<HubData>);
+        viewers.delete(ws.data);
         if (ws.data.session) console.log(`close ${ws.data.session.key} ${code}${reason ? ` ${reason}` : ""}`);
         ws.data.session?.detach(ws.data.client);
       },
