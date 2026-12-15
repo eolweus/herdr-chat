@@ -26,7 +26,7 @@ import { openRemoteUrl } from "./html.js";
 import { SidePanel } from "./side.js";
 import { bodyOf, splitQuotes, withQuotes } from "./quote.js";
 import { Find } from "./find.js";
-import { Since, sinceCard } from "./since.js";
+import { Since, cardItems, sinceCard } from "./since.js";
 import { Inbox } from "./inbox.js";
 import { Vim } from "./vim.js";
 import { loadLocalName, localName, machineOf } from "./machine.js";
@@ -134,7 +134,7 @@ export default class HerdrChat extends View {
     this.pickId = null;
     this.resumeId = p.resume ?? null;
     this.reopenHandoff = p.reopen === true;
-    this.since = new Since();
+    this.since = new Since(this.key);
     this.vim = new Vim({ read: () => this.cx?.read_from_clipboard(), write: (s) => this.cx?.write_to_clipboard(s) });
     this.vim.known = this.input.value();
     this.fakeAway = typeof p.since === "number" ? p.since : null;
@@ -626,25 +626,23 @@ export default class HerdrChat extends View {
     this.shown = shown;
     if (this.fakeAway && this.items.length > 2 && !this.state.busy) {
       const at = this.items.findIndex((i) => i.kind === "user");
-      this.since.left = { at: Date.now() - this.fakeAway, ids: new Set(this.items.slice(0, Math.max(1, at + 1)).map((i) => i.id)) };
+      this.since.seen = { at: Date.now() - this.fakeAway, last: this.items[Math.max(0, at)].id };
       this.since.here = false;
+      this.since.changedAt = 0;
       this.fakeAway = null;
     }
     this.tickTimers(cx);
     // The engine starts a stopped chat's CLI once it has been looked at for a moment, and keeps it while it is.
     const viewing = shown && Date.now() - this.shownSince >= VIEW_MS;
     if (viewing !== this.viewing) { this.viewing = viewing; this.send({ type: "view", on: viewing }); }
-    const back = this.since.tick(viewing && (windowActive() || this.sinceTest), this.items);
-    if (back && !this.sinceOn()) this.since.hide();
-    else if (back && !back.asked) {
-      back.asked = uuid();
-      this.send({ type: "summarize", id: back.asked, from: back.from });
-      cx.notify();
-    } else if (back) cx.notify();
-    const early = this.sinceOn() && this.conn === "connected" ? this.since.early(this.items) : null;
-    if (early) {
-      early.asked = uuid();
-      this.send({ type: "summarize", id: early.asked, from: early.from });
+    // A reloaded mod file keeps the old module's object, which lacks the methods used here.
+    if (!(this.since instanceof Since)) this.since = new Since(this.key);
+    const here = viewing && (windowActive() || this.sinceTest);
+    const due = this.since.tick(here, this.items, !this.state.busy || Boolean(this.pending()));
+    if (due && (!this.sinceOn() || this.conn !== "connected")) this.since.pending = null;
+    else if (due) {
+      due.asked = uuid();
+      this.send({ type: "summarize", id: due.asked, from: due.from });
     }
     this.pageAndImages(cx);
   }
@@ -1060,7 +1058,6 @@ export default class HerdrChat extends View {
       this.state = { ...this.state, busy: true };
     }
     this.send({ type: "prompt", id, text, images, priority });
-    this.since.hide();
     this.following = true;
     this.stick = true;
   }
@@ -1509,7 +1506,7 @@ export default class HerdrChat extends View {
 
   setSince(on, cx) {
     setShared("herdr-chat:since-off", !on);
-    if (!on) this.since.hide();
+    if (!on) this.since.hide(this.items);
     cx?.notify();
     notify({ title: on ? "Catch-up on" : "Catch-up off", body: on ? "" : "No more \"Since you left\" summaries in any chat. /since turns them back on." });
   }
@@ -1729,7 +1726,8 @@ export default class HerdrChat extends View {
   }
 
   jumpBack(cx) {
-    const ids = this.since.card?.ids;
+    const c = this.since.card;
+    const ids = c && new Set(cardItems(c, this.items).map((i) => i.id));
     const has = (b) => ids?.has(b.id) || ids?.has(b.item?.id) || b.items?.some((i) => ids?.has(i.id));
     const block = (this.lastShown ?? []).find(has);
     if (block) this.scrollToRow(block.id);
@@ -1885,9 +1883,9 @@ export default class HerdrChat extends View {
             .on_size_change((size, cx) => this.measured(i.id, size.height, cx, i.kind))
             .child(this.renderItem(i, t, children).max_w(880))))))
         .when(Boolean(this.since.card), (el) => el.child(v_flex().id("since-row").w_full().items_center().px(16).pt(4).pb(12)
-          .child(sinceCard(this.since.card, this.items, this.state.busy, t, {
+          .child(sinceCard(this.since.card, this.items, Boolean(this.since.pending?.asked), t, {
             onJump: (cx) => this.jumpBack(cx),
-            onHide: (cx) => { this.since.hide(); cx.notify(); },
+            onHide: (cx) => { this.since.hide(this.items); cx.notify(); },
             onOff: (cx) => this.setSince(false, cx),
           }))))
         .when(Boolean(staged), (el) => el.child(v_flex().id("staged").absolute().top(0).left(0).right(0).items_center().invisible()
