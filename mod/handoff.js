@@ -12,7 +12,8 @@ const KIND_COLORS = { orchestrated: "#22a99a", standalone: "#8c929c" };
 const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
 const KIND_NAMES = { orchestrated: "Orchestrated handoff", standalone: "Standalone handoff" };
 
-const BOARD_SHOW = 'b=~/.local/bin/board; [ -x "$b" ] || b=board; "$b" show "$1"';
+// install.sh always links board here; ssh commands don't get the login PATH.
+const BOARD_SHOW = 'b=~/.config/herdr-chat/bin/board; [ -x "$b" ] || b=~/.local/bin/board; [ -x "$b" ] || b=board; "$b" show "$1"';
 const live = () => shared("handoffs") ?? [];
 const color = (machine, t) => (shared("machine.colors") ?? {})[machine ?? "local"] ?? t.dim;
 const chip = (text, c) => div().flex_none().px(5).h(16).rounded(4).flex().items_center().bg(c + "26").text_color(c).text_size(10.5).font_semibold().child(text);
@@ -240,4 +241,36 @@ export function kickoffRow(item, k, t, view) {
     .child(body
       ? markdown(`kickoff-${item.id}`, body, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx) })
       : div().text_size(12.5).text_color(t.dim).child(body === "" ? item.text : "Loading the message…"));
+}
+
+const REPORT = /^Report from handoff (\S+) \((.*)\), status (\w+), sent by (\S+):\n\n([\s\S]*?)\n\nTo answer or give it more work, run `[^`]*` with your message\. When you need nothing more from it, run `[^`]*`\.$/;
+
+export function handoffReport(item) {
+  const m = item.kind === "user" ? item.text?.trim().match(REPORT) : null;
+  if (!m) return null;
+  const [machine, ...rest] = m[4].split("/");
+  const att = m[5].match(/\n\nAttached \(([^)]*)\): (.*)$/);
+  const body = att ? m[5].slice(0, att.index) : m[5];
+  return { id: m[1], title: m[2], status: m[3], machine, sender: rest.join("/"), body: body.trim(), files: att?.[1] ?? null, filesAt: att?.[2] ?? null };
+}
+
+const REPORT_STATUS = { update: "Update", blocked: "Needs you", done: "✓ Done", failed: "✗ Failed" };
+
+export function reportRow(item, r, t, view) {
+  const h = live().find((x) => x.id === r.id) ?? null;
+  const c = h ? kindColor(h) : KIND_COLORS.orchestrated;
+  const sc = { blocked: t.blocked, failed: t.ansi1, done: c }[r.status] ?? t.muted;
+  const name = senderName(r) ?? r.title;
+  return v_flex().id(`report-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(c)
+    .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
+      .child(div().flex_none().text_size(14).font_bold().text_color(c).child("↩"))
+      .child(div().flex_none().font_semibold().text_color(c).child("Report from"))
+      .child(chip(r.machine, color(r.machine, t)))
+      .child(div().id(`report-open-${item.id}`).min_w(0).truncate().text_color(t.muted)
+        .when(Boolean(h), (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(() => openHandoff(h, view.pane)))
+        .child(h ? `${name} ›` : name))
+      .child(div().flex_1())
+      .child(chip(REPORT_STATUS[r.status] ?? r.status, sc)))
+    .child(markdown(`report-${item.id}`, r.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
+    .when(Boolean(r.files), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`Attached ${r.files}${r.filesAt && !r.filesAt.startsWith("not ") ? ` · ${r.filesAt}` : ""}`)));
 }
