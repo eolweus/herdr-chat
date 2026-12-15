@@ -13,6 +13,13 @@
                         change who may read <machine>, then sync. Nobody may read the Mac unless allowed here;
                         other machines let every member read all of ~ until a policy names who may.
                         Terminals are only served to readers allowed all of ~. Secrets are never served.
+  herdr-members screen [<model>]
+                        the model that screens incoming handoffs on every machine (haiku by default), then sync
+  herdr-members isolate <machine> [--yes]
+                        take a machine off the list everywhere: the hub drops it and nobody takes its handoffs or reads
+  herdr-members restore <machine>
+                        let an isolated machine back on at the next sync
+  herdr-members push    send the list this Mac holds to connected machines that hold an older one
 """
 import argparse
 import base64
@@ -72,6 +79,22 @@ def policies():
         return {}
 
 
+SETUP = Path("~/.config/herdr-chat/setup.json").expanduser()
+
+
+# What the app decides for every machine: the hub, the screening model and who's isolated.
+def setup():
+    try:
+        return json.loads(SETUP.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_setup(s):
+    SETUP.write_text(json.dumps(s, indent=2) + "\n")
+    SETUP.chmod(0o600)
+
+
 def reads_for(name, me):
     p = policies()
     if name in p:
@@ -83,7 +106,12 @@ def sync():
     mine = local("GET", "/api/keys")
     me = mine.get("machine") or "mac"
     found = {mine.get("machine") or "mac": (None, mine)}
+    cfg = setup()
+    isolated = set(cfg.get("isolated", []))
     for m in machines():
+        if m in isolated:
+            print(f"{m}: left out (isolated; herdr-members restore {m} lets it back)")
+            continue
         found[m] = (m, remote(m, "GET", "/api/keys"))
     members = []
     for name, (_, keys) in found.items():
@@ -101,8 +129,12 @@ def sync():
         if reads is not None:
             entry["reads"] = reads
         members.append(entry)
+    hub = cfg.get("hub")
+    if hub and not any(x["machine"] == hub["machine"] for x in members):
+        fail(f"the hub, {hub['machine']}, isn't in the list; pick another with herdr-hub use, or reconnect it")
+    payload = {"members": members, **({"screen": cfg["screen"]} if cfg.get("screen") else {}), **({"hub": hub} if "hub" in cfg else {})}
     print("signing the list (Touch ID if the app key asks for it)…")
-    signed = local("POST", "/api/members/sign", {"members": members}, timeout=150)
+    signed = local("POST", "/api/members/sign", payload, timeout=150)
     if not signed.get("list"):
         fail(signed.get("error", "the Mac's engine didn't sign the list"))
     for name, (where, _) in found.items():
@@ -189,6 +221,53 @@ def set_policy(target, reader, kinds, folders, none, default):
     sync()
 
 
+def set_screen(model):
+    cfg = setup()
+    if not model:
+        return print(f"screening model: {cfg.get('screen') or 'haiku (default)'}")
+    if not all(c.isalnum() or c in "._:-" for c in model) or len(model) > 80:
+        fail("a model name like haiku, sonnet or claude-haiku-5-5")
+    cfg["screen"] = model
+    save_setup(cfg)
+    sync()
+
+
+def isolate(target, yes):
+    me = local("GET", "/api/keys").get("machine") or "mac"
+    if not target or target == me:
+        fail("name another machine; the Mac signs the list and can't be isolated")
+    cfg = setup()
+    if (cfg.get("hub") or {}).get("machine") == target:
+        fail(f"{target} is the hub; move the hub first with herdr-hub use <machine>")
+    if not yes and input(f"Type {target} to take it off every machine's list: ").strip() != target:
+        fail("stopped")
+    cfg["isolated"] = sorted(set(cfg.get("isolated", [])) | {target})
+    save_setup(cfg)
+    sync()
+
+
+def restore(target):
+    cfg = setup()
+    cfg["isolated"] = [m for m in cfg.get("isolated", []) if m != target]
+    save_setup(cfg)
+    print(f"{target} goes back on the list at the next sync")
+
+
+def push():
+    lst = local("GET", "/api/members").get("list")
+    if not lst:
+        fail("this Mac holds no list yet; run herdr-members sync")
+    names = {m["machine"] for m in lst["members"]}
+    for m in machines():
+        if m not in names:
+            continue
+        theirs = (remote(m, "GET", "/api/members").get("list") or {}).get("seq", 0)
+        if theirs >= lst["seq"]:
+            continue
+        r = remote(m, "POST", "/api/members/set", {"list": lst})
+        print(f"{m}: " + ("took the list" if r.get("ok") else f"refused: {r.get('error')}"))
+
+
 def ls():
     lst = local("GET", "/api/members").get("list")
     if not lst:
@@ -199,7 +278,7 @@ def ls():
 
 
 a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-a.add_argument("cmd", choices=["sync", "ls", "repin", "policy"])
+a.add_argument("cmd", choices=["sync", "ls", "repin", "policy", "screen", "isolate", "restore", "push"])
 a.add_argument("target", nargs="?")
 a.add_argument("reader", nargs="?")
 a.add_argument("--app-key")
@@ -211,5 +290,11 @@ a.add_argument("--default", action="store_true")
 o = a.parse_args()
 if o.cmd == "policy" and o.target:
     set_policy(o.target, o.reader, o.kinds, o.folders, o.none, o.default)
+elif o.cmd == "screen":
+    set_screen(o.target)
+elif o.cmd in ("isolate", "restore"):
+    if not o.target:
+        fail(f"{o.cmd} needs a machine name")
+    isolate(o.target, o.yes) if o.cmd == "isolate" else restore(o.target)
 else:
     {"sync": sync, "ls": ls, "repin": lambda: repin(o.app_key, o.yes), "policy": show_policy}[o.cmd]()

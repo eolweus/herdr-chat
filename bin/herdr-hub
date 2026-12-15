@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Connect this setup's machines through a hub. Run on the Mac with the Herdr app.
 
-  herdr-hub use <machine>   make <machine> the hub and point every other machine at it
-  herdr-hub none            no hub: each machine on its own
+  herdr-hub use <machine> [--yes]
+                            make <machine> the hub: it goes in the signed member list, which every machine
+                            follows; one offline now is sent on by the old hub, or by the new one, when it returns
+  herdr-hub none [--yes]    no hub: each machine on its own
   herdr-hub status          the hub as this machine sees it
   herdr-hub ping <machine>  a round trip through the hub
 """
@@ -71,33 +73,47 @@ def address(machine):
     return f"ws://{host}:{PORT}/hub"
 
 
-def use(hub):
+SETUP = Path("~/.config/herdr-chat/setup.json").expanduser()
+
+
+def setup():
+    try:
+        return json.loads(SETUP.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def choose(hub, yes):
+    cfg = setup()
+    now = (cfg.get("hub") or {}).get("machine")
+    name = hub["machine"] if hub else "none"
+    if (now or "none") == name:
+        return print(f"the hub is already {name}")
+    if not yes and input(f"The hub moves from {now or 'none'} to {name}. Type {name} to go on: ").strip() != name:
+        fail("stopped")
+    cfg["hub"] = hub
+    SETUP.write_text(json.dumps(cfg, indent=2) + "\n")
+    SETUP.chmod(0o600)
+    r = subprocess.run(["herdr-members", "sync"])
+    if r.returncode:
+        fail("the list wasn't signed or sent; the hub hasn't changed anywhere yet")
+    time.sleep(2)
+    status()
+
+
+def use(hub, yes):
     everyone = [me(), *machines()]
     if hub not in everyone:
         fail(f"{hub} isn't a connected machine ({', '.join(everyone)})")
     if hub == me():
         fail("this Mac's engine only listens on 127.0.0.1, so it can't be the hub; pick another machine")
-    members = local("GET", "/api/members").get("list") or {}
-    names = {m["machine"] for m in members.get("members", [])}
-    missing = [m for m in everyone if m not in names]
-    if missing:
-        fail(f"not in the member list yet: {', '.join(missing)}; run herdr-members sync first")
-    r = call(hub, "POST", "/api/hub/set", {"serve": True})
-    print(f"{hub}: " + ("is the hub" if r.get("role") == "hub" else f"refused: {r.get('error')}"))
-    url = address(hub)
-    for m in everyone:
-        if m == hub:
-            continue
-        r = call(m, "POST", "/api/hub/set", {"url": url})
-        print(f"{m}: " + (f"joining {url}" if r.get("role") == "member" else f"refused: {r.get('error')}"))
-    time.sleep(2)
-    status()
+    if hub in setup().get("isolated", []):
+        fail(f"{hub} is isolated")
+    choose({"machine": hub, "url": address(hub)}, yes)
 
 
-def none():
-    for m in [me(), *machines()]:
-        r = call(m, "POST", "/api/hub/set", {})
-        print(f"{m}: " + ("on its own" if r.get("role") == "none" else f"refused: {r.get('error')}"))
+def none(yes):
+    choose(None, yes)
 
 
 def ago(ms):
@@ -130,7 +146,8 @@ def ping(to):
 a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 a.add_argument("cmd", choices=["use", "none", "status", "ping"])
 a.add_argument("machine", nargs="?")
+a.add_argument("--yes", action="store_true")
 o = a.parse_args()
 if o.cmd in ("use", "ping") and not o.machine:
     fail(f"{o.cmd} needs a machine name")
-{"use": lambda: use(o.machine), "none": none, "status": status, "ping": lambda: ping(o.machine)}[o.cmd]()
+{"use": lambda: use(o.machine, o.yes), "none": lambda: none(o.yes), "status": status, "ping": lambda: ping(o.machine)}[o.cmd]()
