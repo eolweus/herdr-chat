@@ -6,7 +6,7 @@ import { Session, userSettings, type Client, type Handoff } from "./src/session"
 import { ReplaySession } from "./src/replay";
 import { AGENTS, agentFor, pastChats, searchChats } from "./src/agents";
 import { chatText, indexed, remember as index, render } from "./src/read";
-import { currentMembers, publicKeys, setMembers, signMembers } from "./src/keys";
+import { currentMembers, moveToHardware, publicKeys, setMembers, signMembers } from "./src/keys";
 import { serveRead, readDoc, readTerm, setClosedByDefault } from "./src/serve";
 import * as board from "./src/board";
 import { clearWarnings, hubClose, hubData, hubMessage, hubOpen, membersChanged, on as onHub, request as hubRequest, setHub, startHub, status as hubStatus, type HubData } from "./src/hub";
@@ -51,6 +51,10 @@ process.on("SIGTERM", () => {
 const replay = process.argv.indexOf("--replay");
 if (replay >= 0) { ReplaySession.fixture = process.argv[replay + 1]!; relatedStore.off = true; }
 else {
+  if (process.env.HERDR_CHAT_HARDWARE_KEYS === "1") {
+    try { const k = await moveToHardware(); console.log(`keys: ${k.kind} machine key ready; herdr-members sync on the Mac publishes it`); }
+    catch (e) { console.warn(`keys: staying on the file key: ${e}`); }
+  }
   publicKeys();
   onHub("read", (from, p) => serveRead(from, p, { chat: readChat, chatCwd: async (t) => (await findChat(t))?.cwd ?? null }));
   // The Mac's engine (it holds the app key, or nothing on the network can reach it): every handoff waits for you, and readers need a policy.
@@ -390,6 +394,10 @@ async function api(req: Request, path: string): Promise<Response> {
     const mark = typeof b.layer === "string" ? { layer: b.layer, chat: b.chat ? String(b.chat) : null, highlight: b.highlight ? String(b.highlight) : null } : null;
     for (const c of s.clients) c.send({ type: "show_file", path: file, line: Number(b.line) || null, ...(mark ? { mark } : {}) });
     return json({ ok: true });
+  }
+  if (path === "/api/keys/hardware") {
+    try { return json({ machine: process.env.HERDR_MACHINE ?? null, ...(await moveToHardware()) }); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/members/sign") {
     // Only an engine nothing on the network can reach may hold the app key: the Mac's.

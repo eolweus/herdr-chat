@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import { dirname } from "node:path";
@@ -41,17 +41,97 @@ export function canonical(v: unknown): string {
 
 type Stored = { sign: { pub: string; priv: string }; box: { pub: string; priv: string } };
 let mine: Stored | null = null;
+const me = () => process.env.HERDR_MACHINE ?? "mac";
 
-export function machineKeys(): Stored {
+function fileKeys(create = true): Stored | null {
   if (mine) return mine;
   if (existsSync(MACHINE_KEY)) return (mine = JSON.parse(readFileSync(MACHINE_KEY, "utf8")));
+  if (!create) return null;
   const s = generateKeyPairSync("ed25519"), x = generateKeyPairSync("x25519");
   mine = { sign: { pub: pubOf(s.publicKey), priv: privOf(s.privateKey) }, box: { pub: pubOf(x.publicKey), priv: privOf(x.privateKey) } };
   writeSecret(MACHINE_KEY, JSON.stringify(mine));
   return mine;
 }
 
-export const publicKeys = () => ({ sign: machineKeys().sign.pub, box: machineKeys().box.pub });
+// A P-256 signing and agreement key pair that never leaves the Secure Enclave or TPM; a helper process uses it.
+export type Hardware = {
+  kind: string;
+  available(): boolean;
+  exists(): boolean;
+  create(): Promise<void>;
+  pub(): { sign: string; box: string };
+  sign(msg: Buffer): Promise<Buffer>;
+  ecdh(peer: Buffer): Promise<Buffer>;
+};
+
+function helperHardware(): Hardware {
+  const mac = process.platform === "darwin";
+  const bin = process.env.HERDR_CHAT_KEY_HELPER ?? (mac ? `${process.env.HOME}/.local/bin/herdr-se` : `${import.meta.dir}/../../helpers/herdr-tpm`);
+  const key = `${DIR}/machine-key.${mac ? "se" : "tpm"}`;
+  let pub: { sign: string; box: string } | null = null;
+  const run = async (args: string[], stdin?: Buffer) => {
+    const p = Bun.spawn([bin, key, ...args], { stdin: stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
+    const timer = setTimeout(() => p.kill(), 20_000);
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    clearTimeout(timer);
+    if (code !== 0) throw new Error(err.trim() || `${bin} ${args[0]} failed (${code})`);
+    return out.trim();
+  };
+  const tpm = () => { try { accessSync("/dev/tpmrm0", constants.R_OK | constants.W_OK); return Boolean(Bun.which("tpm2_sign")); } catch { return false; } };
+  return {
+    kind: mac ? "secure-enclave" : "tpm",
+    available: () => existsSync(bin) && (mac || tpm()),
+    exists: () => existsSync(key),
+    create: async () => { pub = JSON.parse(await run(["create"])); },
+    pub: () => {
+      if (pub) return pub;
+      const r = Bun.spawnSync([bin, key, "pub"], { stdout: "pipe", stderr: "pipe" });
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString().trim() || `${bin} pub failed`);
+      return (pub = JSON.parse(r.stdout.toString()));
+    },
+    sign: async (msg) => Buffer.from(await run(["sign"], msg), "base64"),
+    ecdh: async (peer) => Buffer.from(await run(["ecdh", b64(peer)]), "base64"),
+  };
+}
+
+let hw: Hardware | null = null;
+const hardware = () => (hw ??= helperHardware());
+// Tests stand a software key in for the hardware; undefined goes back to the real helper.
+export const useHardware = (h: Hardware | undefined) => void (hw = h ?? null);
+
+// Until the member list names the hardware key, the file key goes on signing, so a machine can move without breaking.
+function signsWithHardware() {
+  if (!hardware().exists()) return false;
+  return !fileKeys(false) || member(me())?.sign === hardware().pub().sign;
+}
+
+export function publicKeys(): { kind: string; sign: string; box: string } {
+  if (hardware().exists()) return { kind: hardware().kind, ...hardware().pub() };
+  const f = fileKeys()!;
+  return { kind: "file", sign: f.sign.pub, box: f.box.pub };
+}
+
+let moving: Promise<void> | null = null;
+
+// Makes the hardware key; `herdr-members sync` then publishes it, and the file key is deleted once the list holds it.
+export async function moveToHardware() {
+  const h = hardware();
+  if (!h.exists()) {
+    if (!h.available()) throw new Error("no Secure Enclave or TPM this engine can use here (or its helper isn't installed; run scripts/install.sh)");
+    await (moving ??= h.create().finally(() => { moving = null; }));
+  }
+  return publicKeys();
+}
+
+function retireFileKey() {
+  const m = member(me());
+  if (!m || !hardware().exists() || !existsSync(MACHINE_KEY)) return;
+  const p = hardware().pub();
+  if (m.sign !== p.sign || m.box !== p.box) return;
+  rmSync(MACHINE_KEY, { force: true });
+  mine = null;
+  console.log(`keys: the member list now names this machine's ${hardware().kind} key; deleted the file key`);
+}
 
 // Files hold Ed25519 and X25519; Secure Enclaves and TPMs only do P-256, for both.
 export type KeyKind = "ed25519" | "p256";
@@ -67,13 +147,18 @@ export function kindOf(m: { sign: string; box: string }): KeyKind {
 export const verifyWith = (pub: KeyObject, data: Buffer, sig: Buffer) => verify(isP256(pub) ? "sha256" : null, data, pub, sig);
 
 export async function signAs(data: unknown) {
-  return b64(sign(null, Buffer.from(canonical(data)), loadPriv(machineKeys().sign.priv)));
+  const msg = Buffer.from(canonical(data));
+  if (signsWithHardware()) return b64(await hardware().sign(msg));
+  return b64(sign(null, msg, loadPriv(fileKeys()!.sign.priv)));
 }
 
 // The shared secret with an envelope's ephemeral key, from this machine's box key of the same kind.
 export async function boxSecret(eph: KeyObject): Promise<Buffer> {
-  if (eph.asymmetricKeyType === "x25519") return diffieHellman({ privateKey: loadPriv(machineKeys().box.priv), publicKey: eph });
-  throw new Error("this machine has no key for that envelope");
+  const f = eph.asymmetricKeyType === "x25519" ? fileKeys(false) : null;
+  if (f) return diffieHellman({ privateKey: loadPriv(f.box.priv), publicKey: eph });
+  if (!isP256(eph) || !hardware().exists()) throw new Error("this machine has no key for that envelope");
+  const z = await hardware().ecdh(eph.export({ type: "spki", format: "der" }) as Buffer);
+  return z.length < 32 ? Buffer.concat([Buffer.alloc(32 - z.length), z]) : z;
 }
 
 // Commands go on stdin so the key never shows in the process list.
@@ -168,6 +253,7 @@ export function setMembers(list: MemberList): { ok: true; pinned: boolean } {
   if (now && list.seq <= now.seq) throw new Error("member list is older than the one already here");
   if (!pinned) writeSecret(APP_PUB, list.app + "\n");
   writeSecret(MEMBERS, JSON.stringify(list, null, 2));
+  retireFileKey();
   return { ok: true, pinned: !pinned };
 }
 
