@@ -16,7 +16,7 @@ import { Panel } from "./panel.js";
 import { FileView } from "./fileview.js";
 import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
-import { handoffCard, handoffStrip, isHandoffPost } from "./handoff.js";
+import { handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
 import { moveChat } from "./move.js";
 import { McpDialog } from "./mcp.js";
 import { AGENTS, agentIcon, availableModes, modelLabel } from "./composer.js";
@@ -594,6 +594,7 @@ export default class HerdrChat extends View {
       }
       await this.upsert(i, true);
     }
+    if (m.type === "snapshot" || m.type === "upsert" || m.type === "older" || m.type === "newer" || m.type === "around") loadKickoffs(this, cx);
   }
 
   tick(cx) {

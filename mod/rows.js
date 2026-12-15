@@ -5,6 +5,7 @@ import { quoteBlock, splitQuotes } from "./quote.js";
 import { refPills, userText } from "./refs.js";
 import { stripTabDocs } from "./tabdocs.js";
 import { referencesRow } from "./docmark.js";
+import { kickoff, kickoffRow } from "./handoff.js";
 
 const DIFF_TOOLS = ["Edit", "MultiEdit", "Write"];
 const QUIET_TOOLS = ["Edit", "MultiEdit", "Write", "Read", "NotebookEdit", "TodoWrite"];
@@ -119,6 +120,8 @@ function agentRow(item, msgs, t, view) {
 export function userRow(item, t, view) {
   const msgs = agentMessages(item.text);
   if (msgs?.length) return agentRow(item, msgs, t, view);
+  const k = kickoff(item);
+  if (k) return row().items_end().pt(10).pb(2).child(kickoffRow(item, k, t, view));
   const c = view.confirm?.id === item.id ? view.confirm : null;
   const { quotes, body: full } = splitQuotes(item.text);
   const body = stripTabDocs(full);

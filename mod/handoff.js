@@ -12,6 +12,7 @@ const KIND_COLORS = { orchestrated: "#22a99a", standalone: "#8c929c" };
 const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
 const KIND_NAMES = { orchestrated: "Orchestrated handoff", standalone: "Standalone handoff" };
 
+const BOARD_SHOW = 'b=~/.local/bin/board; [ -x "$b" ] || b=board; "$b" show "$1"';
 const live = () => shared("handoffs") ?? [];
 const color = (machine, t) => (shared("machine.colors") ?? {})[machine ?? "local"] ?? t.dim;
 const chip = (text, c) => div().flex_none().px(5).h(16).rounded(4).flex().items_center().bg(c + "26").text_color(c).text_size(10.5).font_semibold().child(text);
@@ -107,7 +108,7 @@ function loadMessage(view, meta, cx) {
   view.handoffMessage = null;
   cx.spawn(async (cx) => {
     try {
-      const r = await exec("sh", ["-lc", 'board show "$1"', "sh", String(meta.id)], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
+      const r = await exec("sh", ["-c", BOARD_SHOW, "sh", String(meta.id)], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
       view.handoffMessage = r?.code === 0 ? String(r.stdout).split("\n\n---\n\n").pop().trim() : "";
     } catch { view.handoffMessage = ""; }
     cx.notify();
@@ -162,4 +163,57 @@ export function handoffStrip(view, t) {
     .child(chip(h?.label ?? (view.machine ?? "this computer"), color(view.machine, t)))
     .when(Boolean(h), (el) => el.child(state(h, t)))
     .when(Boolean(h), (el) => el.child(doneButton("handoff-strip-done", h, t, () => { view.leaving = true; })));
+}
+
+const KICKOFF = /^Handoff (\S+) from (\S+) \((signed|UNSIGNED[^)]*)\)\. Run `[^`]*board show (\S+)` and carry out the task it describes\.$/;
+
+export function kickoff(item) {
+  const m = item.kind === "user" && item.text?.length < 400 ? item.text.trim().match(KICKOFF) : null;
+  if (!m || m[1] !== m[4]) return null;
+  const [machine, ...rest] = m[2].split("/");
+  return { id: m[1], machine, sender: rest.join("/"), signed: m[3] === "signed" };
+}
+
+// The kickoff only names the board message; the message itself is read from the board where this chat runs.
+export function loadKickoffs(view, cx) {
+  view.kickoffs ??= new Map();
+  for (const item of view.items) {
+    const k = item.kind === "user" ? kickoff(item) : null;
+    if (!k || view.kickoffs.has(k.id)) continue;
+    view.kickoffs.set(k.id, null);
+    cx.spawn(async (cx) => {
+      let body = "";
+      try {
+        const r = await exec("sh", ["-c", BOARD_SHOW, "sh", k.id], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
+        const out = r?.code === 0 ? String(r.stdout) : "";
+        body = (out.includes("\n\n---\n\n") ? out.split("\n\n---\n\n").pop() : out.split("\n\n").slice(1).join("\n\n")).trim();
+      } catch {}
+      view.kickoffs.set(k.id, body);
+      cx.notify();
+    });
+  }
+}
+
+function senderName(k) {
+  const key = k.sender.replace(/^chat:/, "");
+  const h = live().find((x) => x.key === key);
+  if (h) return h.name ?? h.title;
+  const pane = panes().find((p) => p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`)?.key === key);
+  return (pane && (shared(`herdr-chat:info:${pane.pane}`)?.title ?? pane.title)) || null;
+}
+
+export function kickoffRow(item, k, t, view) {
+  const body = view.kickoffs?.get(k.id);
+  const name = senderName(k);
+  return v_flex().id(`kickoff-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(HANDOFF)
+    .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
+      .child(div().flex_none().text_size(14).font_bold().text_color(HANDOFF).child("⤷"))
+      .child(div().flex_none().font_semibold().text_color(HANDOFF).child("Handoff from"))
+      .child(chip(k.machine, color(k.machine, t)))
+      .when(Boolean(name), (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(name)))
+      .child(div().flex_1())
+      .when(!k.signed, (el) => el.child(chip("unsigned", t.blocked))))
+    .child(body
+      ? markdown(`kickoff-${item.id}`, body, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx) })
+      : div().text_size(12.5).text_color(t.dim).child(body === "" ? item.text : "Loading the message…"));
 }
