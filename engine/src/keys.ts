@@ -118,6 +118,7 @@ export async function moveToHardware() {
   const h = hardware();
   if (!h.exists()) {
     if (!h.available()) throw new Error("no Secure Enclave or TPM this engine can use here (or its helper isn't installed; run scripts/install.sh)");
+    mkdirSync(DIR, { recursive: true });
     await (moving ??= h.create().finally(() => { moving = null; }));
   }
   return publicKeys();
