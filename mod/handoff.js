@@ -101,21 +101,25 @@ function senderTitle(h) {
 }
 
 // Handoffs from before the engine kept the message: read it from the board on that machine.
-function loadMessage(view, meta) {
+function loadMessage(view, meta, cx) {
   if (meta.message || view.handoffMessage !== undefined) return;
   view.handoffMessage = null;
-  exec("sh", ["-lc", 'board show "$1"', "sh", String(meta.id)], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 })
-    .then((r) => { view.handoffMessage = r?.code === 0 ? String(r.stdout).split("\n\n---\n\n").pop().trim() : ""; })
-    .catch(() => { view.handoffMessage = ""; });
+  cx.spawn(async (cx) => {
+    try {
+      const r = await exec("sh", ["-lc", 'board show "$1"', "sh", String(meta.id)], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
+      view.handoffMessage = r?.code === 0 ? String(r.stdout).split("\n\n---\n\n").pop().trim() : "";
+    } catch { view.handoffMessage = ""; }
+    cx.notify();
+  });
 }
 
 function messagePopover(view, meta, c, t) {
   const text = meta.message ?? view.handoffMessage;
   const trigger = div().id("handoff-message").flex_none().px(7).h(20).rounded(5).flex().items_center().cursor_pointer()
-    .text_size(12).text_color(view.messageOpen ? t.foreground : t.muted).bg(view.messageOpen ? c + "33" : "transparent").hover((s) => s.bg(c + "26"))
+    .text_size(12).text_color(view.messageOpen ? t.foreground : t.muted).when(Boolean(view.messageOpen), (el) => el.bg(c + "33")).hover((s) => s.bg(c + "26"))
     .child("Message");
   return Popover.new("handoff-message-pop").anchor("top_left").open(Boolean(view.messageOpen))
-    .on_open_change((open, cx) => { view.messageOpen = open; if (open) loadMessage(view, meta); cx.notify(); })
+    .on_open_change((open, cx) => { view.messageOpen = open; if (open) loadMessage(view, meta, cx); cx.notify(); })
     .trigger(trigger)
     .content(v_flex().mt(6).w(520).max_h(440).rounded(12).border_1().border_color(t.border).bg(t.surface).shadow_lg()
       .child(h_flex().px(14).pt(12).pb(8).gap(8).items_center().border_b_1().border_color(t.border)
