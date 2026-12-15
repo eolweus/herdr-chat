@@ -1,5 +1,6 @@
 import type { BackgroundTask, Image, Item, ItemOf, State } from "./items";
 import { describe } from "./tools";
+import { CAPS } from "./caps";
 
 type Msg = Record<string, any>;
 
@@ -42,7 +43,7 @@ export function commandsOf(list: Msg[] | undefined) {
 }
 
 export function newState(): State {
-  return { backend: "claude", busy: false, status: null, mode: "default", model: "", context: { used: 0, max: 0 }, queue: [], session: null, usage: null, commands: [], models: [], modes: null, mcp: [], remote: null, title: null, effort: null, worktree: false, ultracode: false, fast: false, outputs: [], related: [], tasks: [], prs: [], repos: [], first: null, memory: null, running: false, cleared: null };
+  return { backend: "claude", caps: CAPS.claude!, busy: false, status: null, mode: "default", model: "", context: { used: 0, max: 0 }, queue: [], session: null, usage: null, commands: [], models: [], modes: null, mcp: [], remote: null, title: null, effort: null, worktree: false, ultracode: false, fast: false, outputs: [], related: [], tasks: [], prs: [], repos: [], first: null, memory: null, running: false, cleared: null };
 }
 
 function textOf(content: unknown): string {
