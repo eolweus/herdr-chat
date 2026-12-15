@@ -26,6 +26,8 @@ while (( $# )); do
 done
 
 mac=$([[ $(uname) == Darwin ]] && echo 1 || echo)
+# Without a systemd user session (a container, WSL without systemd) the engine and listener are started by hand.
+systemd=$([[ -z $mac ]] && systemctl --user show-environment >/dev/null 2>&1 && echo 1 || echo)
 mkdir -p $cfg/bin $bin
 
 # What's here. Bun runs the engine; each agent CLI is optional, but chats need at least one.
@@ -90,7 +92,7 @@ if [[ -n $mac ]]; then
 EOF
   relaunch com.herdr-chat.engine $plist
   echo "engine: launchd com.herdr-chat.engine, log ~/Library/Logs/herdr-chat.log"
-else
+elif [[ -n $systemd ]]; then
   unit=~/.config/systemd/user/herdr-chat.service
   mkdir -p ${unit:h}
   # systemd expands variables in ExecStart itself, so the shell's PATH variable is written with a doubled dollar.
@@ -115,11 +117,9 @@ EOF
   echo "engine: systemd herdr-chat.service, log: journalctl --user -u herdr-chat"
 fi
 
-# The board listener starts handoffs that arrive for this machine. It replaces the one older setups ran from dotfiles.
+# The board listener starts handoffs that arrive for this machine.
 listen="export PATH='$cfg/bin:$bin:$HOME/.local/bin':\$PATH; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; exec '$root/bin/board' listen"
 if [[ -n $mac ]]; then
-  old=~/Library/LaunchAgents/com.erling.board-listen.plist
-  if [[ -f $old ]]; then launchctl bootout gui/$(id -u)/com.erling.board-listen 2>/dev/null || true; rm -f $old; echo "board: stopped the old com.erling.board-listen"; fi
   plist=~/Library/LaunchAgents/com.herdr-chat.board.plist
   cat > $plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -138,13 +138,7 @@ if [[ -n $mac ]]; then
 EOF
   relaunch com.herdr-chat.board $plist
   echo "board: launchd com.herdr-chat.board, log ~/Library/Logs/herdr-chat-board.log"
-else
-  for old in board-listen.service board-gc.timer; do
-    if systemctl --user is-enabled $old >/dev/null 2>&1 || systemctl --user is-active $old >/dev/null 2>&1; then
-      systemctl --user disable --now $old >/dev/null 2>&1 || true
-      echo "board: stopped the old $old"
-    fi
-  done
+elif [[ -n $systemd ]]; then
   cat > ~/.config/systemd/user/herdr-chat-board.service <<EOF
 [Unit]
 Description=herdr-chat board listener
@@ -163,10 +157,13 @@ EOF
   systemctl --user restart herdr-chat-board.service
   loginctl enable-linger $USER 2>/dev/null || true
   echo "board: systemd herdr-chat-board.service, log: journalctl --user -u herdr-chat-board"
+else
+  echo "no systemd user session, so nothing starts on its own. Run these two, each in its own terminal or under your own supervisor:"
+  echo "  cd ${engine/#$HOME/~} && HERDR_CHAT_HOSTS=$hosts bun run index.ts"
+  echo "  board listen"
 fi
 
 # The tools: always in ~/.config/herdr-chat/bin, where the app and other machines look, and in --bin for your shell.
-rm -f ~/.local/bin/herdr-tpm(N@)
 for tool in $root/bin/*(N); do
   ln -sfn $tool $cfg/bin/${tool:t}
   ln -sfn $tool $bin/${tool:t}
@@ -192,5 +189,7 @@ if [[ -d $mods ]]; then
   echo "mods: linked $mods/herdr-chat and $mods/chat-history"
 fi
 
-for _ in {1..20}; do [[ -s $cfg/token ]] && break; sleep 0.25; done
-[[ -s $cfg/token ]] && echo "token: $cfg/token" || echo "token: not written yet, check the log"
+if [[ -n $mac || -n $systemd ]]; then
+  for _ in {1..20}; do [[ -s $cfg/token ]] && break; sleep 0.25; done
+  [[ -s $cfg/token ]] && echo "token: $cfg/token" || echo "token: not written yet, check the log"
+fi
