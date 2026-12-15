@@ -229,6 +229,16 @@ def known_projects():
         return {}
 
 
+def remember_project(repo, path):
+    table = known_projects()
+    if (table.get(repo) or {}).get(me()) == tilde(path):
+        return
+    table.setdefault(repo, {})[me()] = tilde(path)
+    PROJECTS.parent.mkdir(parents=True, exist_ok=True)
+    head = "# Where repos live on each machine, keyed by owner/repo. The board adds a clone here when it finds one.\n"
+    PROJECTS.write_text(head + yaml.safe_dump(table, sort_keys=True))
+
+
 def tilde(path):
     path = str(path)
     return re.sub(r"^/(?:Users|home)/[^/]+(?=/|$)", "~", path)
@@ -333,6 +343,8 @@ def cmd_close(a):
 
 
 def cmd_paths(a):
+    if not known_projects():
+        print(f"No repos recorded in {tilde(PROJECTS)} yet; the board finds a clone by its git remote and records it there.")
     for repo, paths in known_projects().items():
         print(repo)
         for machine, path in paths.items():
@@ -564,7 +576,9 @@ def local_project(m):
         path = str(HOME / foreign.group(1))
     if os.path.isdir(path):
         return path
-    clone = mapped_project(m.fm["project"], m.fm.get("repo")) or (find_clone(m.fm["repo"]) if m.fm.get("repo") else None)
+    clone = mapped_project(m.fm["project"], m.fm.get("repo"))
+    if not clone and m.fm.get("repo") and (clone := find_clone(m.fm["repo"])):
+        remember_project(m.fm["repo"], clone)
     if clone:
         log("project", m.fm["project"], "not here, using clone", clone, m.fm["id"])
         m.set(local_project=clone)
