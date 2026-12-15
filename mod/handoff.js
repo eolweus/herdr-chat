@@ -2,7 +2,7 @@
 // The sidebar (spaces-tree) publishes every engine's handoffs, with their sender resolved, as shared "handoffs".
 
 import { div } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex, Popover } from "gpui-base";
 import { exec, notify, panes, run, setShared, shared, spaces } from "herdr";
 
 export const HANDOFF = "#a970ff";
@@ -100,6 +100,33 @@ function senderTitle(h) {
   return chat?.title ?? panes().find((p) => p.pane === h.parent)?.title ?? null;
 }
 
+// Handoffs from before the engine kept the message: read it from the board on that machine.
+function loadMessage(view, meta) {
+  if (meta.message || view.handoffMessage !== undefined) return;
+  view.handoffMessage = null;
+  exec("sh", ["-lc", 'board show "$1"', "sh", String(meta.id)], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 })
+    .then((r) => { view.handoffMessage = r?.code === 0 ? String(r.stdout).split("\n\n---\n\n").pop().trim() : ""; })
+    .catch(() => { view.handoffMessage = ""; });
+}
+
+function messagePopover(view, meta, c, t) {
+  const text = meta.message ?? view.handoffMessage;
+  const trigger = div().id("handoff-message").flex_none().px(7).h(20).rounded(5).flex().items_center().cursor_pointer()
+    .text_size(12).text_color(view.messageOpen ? t.foreground : t.muted).bg(view.messageOpen ? c + "33" : "transparent").hover((s) => s.bg(c + "26"))
+    .child("Message");
+  return Popover.new("handoff-message-pop").anchor("top_left").open(Boolean(view.messageOpen))
+    .on_open_change((open, cx) => { view.messageOpen = open; if (open) loadMessage(view, meta); cx.notify(); })
+    .trigger(trigger)
+    .content(v_flex().mt(6).w(520).max_h(440).rounded(12).border_1().border_color(t.border).bg(t.surface).shadow_lg()
+      .child(h_flex().px(14).pt(12).pb(8).gap(8).items_center().border_b_1().border_color(t.border)
+        .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(meta.title ?? "Handoff"))
+        .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`from ${String(meta.from ?? "").split("/")[0] || "?"}`)))
+      .child(div().id("handoff-message-body").flex_1().min_h(0).overflow_y_scroll().px(14).py(10)
+        .text_size(12.5).line_height(19).text_color(text ? t.foreground : t.dim).whitespace_normal()
+        .child(text || (text === "" ? "The original message isn't on this machine any more." : "Loading…"))));
+}
+
 export function handoffStrip(view, t) {
   const meta = view.handoff;
   if (!meta) return null;
@@ -123,6 +150,7 @@ export function handoffStrip(view, t) {
     .when(Boolean(sender), (el) => el.child(div().id("handoff-sender").min_w(0).truncate().text_color(t.muted)
       .when(Boolean(back), (s) => s.cursor_pointer().hover((x) => x.text_color(t.foreground)).on_click(() => run("pane.focus", { pane: back })))
       .child(back ? `${sender} ↩` : sender)))
+    .child(messagePopover(view, meta, c, t))
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).when(Boolean(note), (el) => el.child(`· ${note}`)))
     .child(div().flex_none().text_color(t.dim).child("running on"))
     .child(chip(h?.label ?? (view.machine ?? "this computer"), color(view.machine, t)))
