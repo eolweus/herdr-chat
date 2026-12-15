@@ -4,6 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import { markdown } from "./markdown.js";
+import { openFile } from "./filelinks.js";
 import { exec, machines, notify, panes, run, setShared, shared, spaces } from "herdr";
 
 export const HANDOFF = "#a970ff";
@@ -281,5 +282,20 @@ export function reportRow(item, r, t, view) {
       .child(div().flex_1())
       .child(chip(REPORT_STATUS[r.status] ?? r.status, sc)))
     .child(markdown(`report-${item.id}`, r.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
-    .when(Boolean(r.files), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`Attached ${r.files}${r.filesAt && !r.filesAt.startsWith("not ") ? ` · ${r.filesAt}` : ""}`)));
+    .when(Boolean(r.files), (el) => el.child(attachments(item, r, t, view)));
+}
+
+// board names the folder it fetched them into, or "not fetched yet".
+function attachments(item, r, t, view) {
+  const dir = r.filesAt && !r.filesAt.startsWith("not ") ? r.filesAt.replace(/\/?$/, "/") : null;
+  return h_flex().flex_wrap().gap(6).items_center().text_size(11.5).text_color(t.dim)
+    .child("Attached")
+    .children(r.files.split(", ").map((name, i) => {
+      const el = div().id(`report-file-${item.id}-${i}`).px(7).h(20).flex().items_center().rounded(6).border_1().border_color(t.border).text_color(t.muted).child(name);
+      return dir
+        ? el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`Open ${dir}${name}`)
+          .on_click((_e, cx) => { cx.stop_propagation(); openFile(cx, `${dir}${name}`, view.machine, { beside: view.pane }); })
+        : el.tooltip("Not fetched yet");
+    }))
+    .when(!dir, (el) => el.child("· not fetched yet"));
 }
