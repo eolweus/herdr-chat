@@ -120,7 +120,7 @@ export class Panel {
       .child(row("folder", a.folder ?? "No folder"))
       .when(Boolean(a.branch), (el) => el.child(row("git-branch", a.branch)))
       .when(Boolean(a.terminal && a.remote), (el) => el.child(row("smartphone", "Remote Control on", link("remote-link", "Open", () => exec("open", [a.remote])))))
-      .when(!a.terminal, (el) => el.child(h_flex().id("remote-row").cursor_pointer().on_click(() => target("herdr-chat.remote"))
+      .when(!a.terminal && a.canRemote !== false, (el) => el.child(h_flex().id("remote-row").cursor_pointer().on_click(() => target("herdr-chat.remote"))
         .tooltip(a.backend === "agy"
           ? "Antigravity's remote control is per machine: every Antigravity chat here shows up at antigravity.google.com"
           : a.remote ? "Open on claude.ai/code and in the Claude app on your phone" : "Continue this chat from claude.ai/code or your phone")

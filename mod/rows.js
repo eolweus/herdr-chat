@@ -55,7 +55,7 @@ function iconButton(id, icon, tip, t, onClick, on) {
 
 // Shown under the message the pointer is on; the row keeps its height so nothing jumps.
 function messageActions(item, t, view) {
-  const saved = UUID.test(item.id) && Boolean(view.state.session) && view.claudeOnly();
+  const saved = UUID.test(item.id) && Boolean(view.state.session) && view.has("rewind");
   const idle = !view.state.busy && !view.pending();
   return h_flex().h(26).mt(4).gap(2).items_center().justify_end()
     .when(view.hoverUser === item.id, (el) => el
@@ -160,7 +160,7 @@ export function thinkingRow(item, t, view) {
 }
 
 function stopButton(item, t, view) {
-  if (item?.status !== "running" || item.name !== "Bash" || !view.claudeOnly()) return div();
+  if (item?.status !== "running" || item.name !== "Bash" || !view.has("stopTool")) return div();
   return div().id(`stop-${item.id}`).flex_none().px(8).py(1).rounded(6).border_1().border_color(t.border).text_size(11.5).text_color(t.muted)
     .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.blocked)).tooltip("Stop this command; Claude carries on and sees it as stopped")
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); view.send({ type: "stop_tool", item: item.id }); })

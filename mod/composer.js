@@ -17,10 +17,10 @@ const EFFORT_NOTE = { medium: ["Recommended", null], max: ["⚠ 3.5× or more us
 const agentOf = (m) => m.backend ?? "claude";
 const ownModels = (s) => (s.models ?? []).filter((m) => agentOf(m) === (s.backend ?? "claude"));
 const otherModels = (s) => (s.models ?? []).filter((m) => agentOf(m) !== (s.backend ?? "claude") && m.value !== "default" && !m.value.startsWith("claude-"));
-export const AGENTS = { claude: "Claude", agy: "Antigravity" };
+export const AGENTS = { claude: "Claude", agy: "Antigravity", codex: "Codex" };
 
 // Coloured logos are images; one-colour glyphs take the text colour.
-const ICONS = { claude: { svg: "icons/claude.svg" }, agy: { image: "icons/antigravity.svg" } };
+const ICONS = { claude: { svg: "icons/claude.svg" }, agy: { image: "icons/antigravity.svg" }, codex: { svg: "mods/herdr-chat/icons/bot.svg" } };
 export const agentIcon = (backend, size, color) => {
   const i = ICONS[backend] ?? ICONS.claude;
   return i.image ? image(i.image).size(size).flex_none() : svg(i.svg).size(size).flex_none().text_color(color);
@@ -211,16 +211,15 @@ function modelMenu(view, t) {
       .on_click((_e, cx) => { view.modelSub = "effort"; cx.notify(); })
       .child(div().flex_1().child("Effort"))
       .child(div().text_color(t.dim).child(effort ? EFFORTS[effort] : "Default")).child(div().text_color(t.dim).child("›"))))
-    .when(otherModels(s).length > 0, (el) => {
-      const other = agentOf(otherModels(s)[0]);
+    .children([...new Set(otherModels(s).map(agentOf))].map((other) => {
       const locked = view.started();
-      return el.child(rule(t))
+      return v_flex().child(rule(t))
         .child(h_flex().px(10).pt(2).pb(2).gap(6).items_center().text_size(12).text_color(t.dim)
-          .child(agentIcon(other, 11, t.dim)).child(div().child(locked ? `${AGENTS[other]} · new chats only` : AGENTS[other])))
-        .children(otherModels(s).map((m) => locked
-          ? h_flex().id(`model-${other}-${m.value}`).px(10).py(6).text_size(13).text_color(t.dim).tooltip(`Start a new chat to use ${AGENTS[other]}`).child(m.name)
+          .child(agentIcon(other, 11, t.dim)).child(div().child(locked ? `${AGENTS[other] ?? other} · new chats only` : AGENTS[other] ?? other)))
+        .children(otherModels(s).filter((m) => agentOf(m) === other).map((m) => locked
+          ? h_flex().id(`model-${other}-${m.value}`).px(10).py(6).text_size(13).text_color(t.dim).tooltip(`Start a new chat to use ${AGENTS[other] ?? other}`).child(m.name)
           : row(`model-${other}-${m.value}`, t).on_hover(sub(null)).on_click((_e, cx) => view.pickModel(m.value, cx, other)).child(div().flex_1().child(m.name))));
-    })
+    }))
     .when(moreModels(s).length > 0, (el) => el.child(rule(t)).child(row("more", t).on_hover(sub("more")).bg(view.modelSub === "more" ? t.hover : t.surface)
       .on_click((_e, cx) => { view.modelSub = "more"; cx.notify(); })
       .child(div().flex_1().child("More models")).child(div().text_color(t.dim).child("›"))))
@@ -237,7 +236,7 @@ function modelMenu(view, t) {
         .bg(EFFORT_NOTE[e][1] ? t.working + "22" : t.raised).text_color(EFFORT_NOTE[e][1] ? t.working : t.muted).child(EFFORT_NOTE[e][0])))
       .child(div().flex_1())
       .when(effort === e, (el) => el.child(check(t)))))
-    .when(view.claudeOnly(), (el) => el.child(rule(t))
+    .when(view.has("ultracode"), (el) => el.child(rule(t))
       .child(h_flex().px(10).py(6).gap(10).items_center().text_size(13).text_color(t.foreground)
         .child(div().flex_1().child("Ultracode"))
         .child(toggle("ultracode", s.ultracode, t, (_e, cx) => view.setFlag("ultracode", !s.ultracode, cx)))))
