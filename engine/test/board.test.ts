@@ -111,6 +111,13 @@ test("a chat started by a handoff passes its depth on", () => {
   expect([first.hops, second.hops, third.hops]).toEqual([0, 1, 2]);
 });
 
+test("a handoff can name the backend that runs it, and nothing else in that field", () => {
+  expect(board.post({ to: "munin", body: "a", backend: "codex" }).backend).toBe("codex");
+  expect(() => board.post({ to: "munin", body: "a", backend: "codex; rm -rf ~" })).toThrow(/bad backend/);
+  expect(board.receive("munin", { msg: from("munin", { backend: "Codex --yolo" }) })).toMatchObject({ error: expect.stringMatching(/bad backend/) });
+  expect(board.receive("munin", { msg: from("munin", { backend: "codex" }) })).toEqual({ ok: true });
+});
+
 test("attachments are served in chunks to the machine they were sent to, and nobody else", () => {
   const { writeFileSync } = require("node:fs");
   writeFileSync(`${tmp}/notes.txt`, "x".repeat(5000));

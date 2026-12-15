@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { codeBlock, diffBlock, markdown } from "./markdown.js";
+import { AGENTS } from "./composer.js";
 
 function button(id, label, t, kind, fn) {
   const primary = kind === "primary";
@@ -264,7 +265,7 @@ export function handoffCard(h, t, view) {
     .child(div().text_size(12.5).text_color(t.blocked).child(`Held: ${h.state?.held ?? "waiting for approval"}`))
     .child(v_flex().gap(3).children([
       row("From", h.from), row("To", h.to), row("Project", h.project), row("Branch", h.worktree), row("Kind", h.kind ?? "once"),
-      row("Base", h.base), row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null),
+      row("Agent", h.backend ? AGENTS[h.backend] ?? h.backend : null), row("Base", h.base), row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null),
       row("Closes", h.self_close ? "itself after replying done" : null), row("Files", files || null),
     ].filter(Boolean)))
     .child(div().text_size(11.5).text_color(t.dim).child(`The exact text the chat will get, ${h.body?.length ?? 0} characters:`))

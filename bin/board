@@ -6,7 +6,8 @@
 """Hand tasks between machines through the herdr-chat engines.
 
   board post --to mac|munin[/agent|workspace] [--project P] [--worktree B [--base REF] [--bundle]]
-             [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--may-push] [--self-close] [BODY|-]
+             [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
+             [--may-push] [--self-close] [BODY|-]
   board reply <id> --status update|blocked|done|failed [--attach FILE]... [BODY|-]
   board show <id>
   board wait <id>
@@ -53,7 +54,7 @@ LONG = ("orchestrated", "standalone")
 # Long-lived handoffs report along the way; only done and failed end them.
 FINAL = ("done", "failed")
 MSG_FIELDS = ("id", "from", "to", "title", "project", "worktree", "re", "result", "created", "self_close", "close", "base",
-              "kind", "push", "repo", "hops", "legacy")
+              "kind", "push", "repo", "hops", "legacy", "backend")
 
 
 def now():
@@ -243,7 +244,7 @@ def find_clone(slug, max_depth=5):
 
 
 def post(to, body, title=None, project=None, worktree=None, re_=None, result=None, attach=(), bundle=False, sender=None,
-         self_close=False, close=None, base=None, kind=None, push=False):
+         self_close=False, close=None, base=None, kind=None, push=False, backend=None):
     chat, term, pane = (os.environ.get(k) for k in ("HERDR_CHAT_KEY", "HC_TERMINAL_ID", "HERDR_PANE_ID"))
     where = sender or (f"chat:{chat}" if chat else f"term:{term}" if term else pane)
     repo = origin_slug(Path(project).expanduser()) if project and Path(project).expanduser().is_dir() else None
@@ -260,7 +261,7 @@ def post(to, body, title=None, project=None, worktree=None, re_=None, result=Non
         r = engine("/api/board/post", {
             "to": to, "body": body, "from": where, "title": title, "project": project, "worktree": worktree, "re": re_,
             "result": result, "attach": files, "self_close": bool(self_close), "close": close, "base": base, "kind": kind,
-            "push": bool(push), "repo": repo, "parent": chat}, timeout=120)
+            "push": bool(push), "repo": repo, "parent": chat, "backend": backend}, timeout=120)
     return Msg(r["msg"])
 
 
@@ -282,7 +283,7 @@ def cmd_post(a):
         # A follow-up carries its handoff's kind, so the reply to it is addressed the same way.
         kind = up.fm.get("kind") or "once"
     msg = post(a.to, body, title=a.title, project=a.project, worktree=a.worktree, attach=a.attach, bundle=a.bundle,
-               self_close=a.self_close, base=a.base, kind=kind, push=a.may_push)
+               self_close=a.self_close, base=a.base, kind=kind, push=a.may_push, backend=a.backend)
     note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
     print(f"posted {msg.fm['id']} -> {a.to}{note}")
     if a.to.split("/", 1)[0] == "mac" and me() != "mac":
@@ -594,7 +595,7 @@ def launch_chat(m, signed):
     key = f"board:{m.fm['id']}"
     cwd = engine_cwd(m, local_project(m))
     engine("/api/handoff", {"key": key, "cwd": cwd, "id": str(m.fm["id"]), "title": m.fm.get("title"), "from": str(m.fm["from"]),
-                            "kind": m.fm.get("kind") or "once",
+                            "kind": m.fm.get("kind") or "once", "backend": m.fm.get("backend"),
                             "mode": "auto" if signed else "default", "text": kickoff(m, signed)})
     m.set(pane=f"chat:{key}", terminal=None)
     return f"chat:{key}"
@@ -807,6 +808,8 @@ def main():
     s.add_argument("--kind", choices=KINDS, default="once",
                    help="once: reply when done; orchestrated: report along the way to the sender; standalone: owned by the person")
     s.add_argument("--may-push", action="store_true", help="let the chat push its --worktree branch and open a draft PR")
+    s.add_argument("--backend", choices=["claude", "agy", "codex"],
+                   help="the agent that runs it; without auto mode's checks (agy, codex) each action is screened instead")
     s.add_argument("body", nargs="?")
     s.set_defaults(fn=cmd_post)
     s = sub.add_parser("reply")

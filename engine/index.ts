@@ -446,7 +446,9 @@ async function api(req: Request, path: string): Promise<Response> {
   if (path === "/api/handoff") {
     const cwd = String(b.cwd || HOME);
     if (!existsSync(cwd)) return json({ error: `${cwd} doesn't exist on this machine` }, 400);
-    const s = open(key, cwd, b.backend ? String(b.backend) : undefined);
+    const backend = b.backend ? String(b.backend) : undefined;
+    // A backend this machine can't run gives the handoff to its default one.
+    const s = open(key, cwd, backend && AGENTS[backend]?.available() ? backend : undefined);
     await s.load();
     const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
     s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), kind, result: null, report: null };
