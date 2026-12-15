@@ -68,7 +68,7 @@ relaunch() {
 }
 
 zsh=$(command -v zsh)
-run="export PATH='$cfg/bin:$bin:$HOME/.local/bin:\$PATH'; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; cd '$engine' && HERDR_CHAT_HOSTS='$hosts' exec '$(command -v bun)' run index.ts"
+run="export PATH='$cfg/bin:$bin:$HOME/.local/bin':\$PATH; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; cd '$engine' && HERDR_CHAT_HOSTS='$hosts' exec '$(command -v bun)' run index.ts"
 
 if [[ -n $mac ]]; then
   plist=~/Library/LaunchAgents/com.herdr-chat.engine.plist
@@ -80,7 +80,7 @@ if [[ -n $mac ]]; then
 <dict>
   <key>Label</key><string>com.herdr-chat.engine</string>
   <key>ProgramArguments</key>
-  <array><string>$zsh</string><string>-lc</string><string>$run</string></array>
+  <array><string>$zsh</string><string>-lc</string><string>${run//&/&amp;}</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$HOME/Library/Logs/herdr-chat.log</string>
@@ -116,7 +116,7 @@ EOF
 fi
 
 # The board listener starts handoffs that arrive for this machine. It replaces the one older setups ran from dotfiles.
-listen="export PATH='$cfg/bin:$bin:$HOME/.local/bin:\$PATH'; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; exec '$root/bin/board' listen"
+listen="export PATH='$cfg/bin:$bin:$HOME/.local/bin':\$PATH; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; exec '$root/bin/board' listen"
 if [[ -n $mac ]]; then
   old=~/Library/LaunchAgents/com.erling.board-listen.plist
   if [[ -f $old ]]; then launchctl bootout gui/$(id -u)/com.erling.board-listen 2>/dev/null || true; rm -f $old; echo "board: stopped the old com.erling.board-listen"; fi
@@ -128,7 +128,7 @@ if [[ -n $mac ]]; then
 <dict>
   <key>Label</key><string>com.herdr-chat.board</string>
   <key>ProgramArguments</key>
-  <array><string>$zsh</string><string>-lc</string><string>$listen</string></array>
+  <array><string>$zsh</string><string>-lc</string><string>${listen//&/&amp;}</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$HOME/Library/Logs/herdr-chat-board.log</string>
