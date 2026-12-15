@@ -120,6 +120,7 @@ export default class HerdrChat extends View {
     this.stick = true;
     this.pane = null;
     this.scroll = ScrollHandle.new();
+    this.quoteScroll = ScrollHandle.new();
     this.makeInput(`Ask ${AGENTS[p.backend ?? "claude"] ?? "Claude"}…`);
     if (p.draft) this.setDraft(p.draft);
     else cx.spawn(async (cx) => {
@@ -1392,6 +1393,7 @@ export default class HerdrChat extends View {
     this.quotes.push({ text: text.trim(), input });
     this.selection = null;
     input.focus();
+    this.quoteScroll.scroll_to_bottom();
     cx.notify();
   }
 
