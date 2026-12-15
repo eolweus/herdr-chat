@@ -190,12 +190,13 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | New | Who calls it | Does |
 |---|---|---|
 | `POST /api/read` `{kind, machine, target, opts}` | `herdr-ref`, on the local engine | Reads a chat through its backend, by pane key or session id; later forwards to the hub |
-| `GET /api/keys` | `herdr-members`, through the app | This machine's name and public keys |
+| `GET /api/keys` | `herdr-members`, through the app | This machine's name, public keys and their kind (`file`, `secure-enclave` or `tpm`) |
+| `POST /api/keys/hardware` | `herdr-members hardware`, through the app | Makes this machine's hardware key if it has none, and returns it like `/api/keys` |
 | `POST /api/members/sign` `{members}` | `herdr-members`, on the Mac's engine only | Signs the member list with the app key |
 | `POST /api/members/set` `{list}` | `herdr-members`, on each engine | Verifies and stores the signed member list |
 | `GET /api/board`, `POST /api/board/post`, `/reply`, `GET /api/board/:id`, `/watch` | `board`, on the local engine | The store interface; the local engine forwards to the hub when one is set |
 | `PUT` / `GET /api/blob/:hash` | `board` | Attachments |
-| WebSocket `/hub` | Member engines, on the hub | The hub sends a challenge, the member signs it with its machine key, and the hub checks it against the member list. Then heartbeats every 10 s, presence, and envelopes: each signed by its sender and encrypted to its receiver with a fresh X25519 key, refused when stale (over 5 min) or repeated. |
+| WebSocket `/hub` | Member engines, on the hub | The hub sends a challenge, the member signs it with its machine key, and the hub checks it against the member list. Then heartbeats every 10 s, presence, and envelopes: each signed by its sender and encrypted to its receiver with a fresh key of the receiver's kind (X25519 or P-256), refused when stale (over 5 min) or repeated. |
 | `GET /api/hub` | The Machines tab | Hub setting (`chosen`, from the member list), each member's status and last-seen time, activity counts, warnings and paused senders |
 | `POST /api/hub/clear` `{machine}` | The Machines tab, on the hub | Clears a machine's warnings and lets a paused sender send again |
 | `POST /api/hub/pair` `{code}` | The app, on a hub-only node | Trades the pairing code for the right to send it its first member list, once |
@@ -209,7 +210,7 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | Engine token | `~/.config/herdr-chat/token`, one per machine (exists today) | Local clients: the mod, `herdr-ref`, `board` |
 | App key | On the Mac only. Best: a P-384 key (Secretive's default; P-256 works too) in the Secure Enclave through Secretive, which the Mac's engine signs with via `ssh-keygen -Y sign` and Secretive's agent, asking for Touch ID; the private key never leaves the chip. Without Secretive: Ed25519 in the Keychain. Only the Mac's engine signs, since it alone listens on 127.0.0.1 only; mods can't sign, so the app asks it. Switching keys is `herdr-members repin`. | Signing the member list, which only changes when machines are added, removed or isolated, or the screening model changes. Handoffs and reads use machine keys and never ask for Touch ID. |
 | Pinned app key | `~/.config/herdr-chat/app-key.pub` on each machine, pinned the first time a list arrives through the app's own connection | Verifying member lists; a list signed by any other key is refused |
-| Machine keys | Ed25519 for signing and X25519 for encryption, in `~/.config/herdr-chat/machine-key.json` (mode 600), made on each machine. The private halves never leave it; the app collects the public halves with `herdr-members sync`. Later, in hardware where there is some (see [Hardware-backed machine keys](#hardware-backed-machine-keys)). | Signing handoffs, replies and read requests; encryption between workers |
+| Machine keys | Ed25519 for signing and X25519 for encryption, in `~/.config/herdr-chat/machine-key.json` (mode 600), made on each machine; or P-256 for both in the Secure Enclave or TPM, after `herdr-members hardware` (see [Hardware-backed machine keys](#hardware-backed-machine-keys)). The private halves never leave the machine; the app collects the public halves with `herdr-members sync`. | Signing handoffs, replies and read requests; encryption between workers |
 | Member list | Signed by the app key, pushed to every engine and the hub | Who is a member, their public keys, their read and handoff policies |
 
 There is no shared board key and no hub token: members prove who they are to the hub with their machine keys, so a stolen secret lets the thief act only as the one machine it came from, and taking a machine off the member list cuts it off.
@@ -290,18 +291,22 @@ Warnings show as a red count on the node and in the side pane, and are appended 
 
 A machine key in a file can be copied by anything that reads it, and the copy works from anywhere. A key in hardware can only be used on that machine while it runs, never copied off.
 
-| Machine | Where the key goes |
-|---|---|
-| Mac | The Secure Enclave, made without Touch ID so it signs and decrypts silently |
-| Linux with a TPM 2.0 | The TPM, with no PIN |
-| VM | A virtual TPM (`swtpm` in KVM/QEMU, "TPM State" in Proxmox, the cloud providers' vTPMs). It protects against anything inside the VM, not against root on the host, which can read the vTPM's state. munin is a KVM VM with no TPM yet: add one on the host first. |
-| No hardware | The file, as today |
+| Machine | Where the key goes | Helper |
+|---|---|---|
+| Mac | The Secure Enclave, made without Touch ID or any other access control, so it signs and decrypts silently. `~/.config/herdr-chat/machine-key.se` (600) holds the enclave's wrapped keys, which only this Mac's enclave can use. | `herdr-se`, a small Swift CLI (`helpers/herdr-se/main.swift`) that `install.sh` builds with `swiftc` into `~/.local/bin`. An ad-hoc-signed build can use the enclave; no entitlement or Keychain is needed. |
+| Linux with a TPM 2.0 | The TPM, with no PIN: the keys are wrapped by the owner hierarchy's standard ECC primary, which the TPM makes again from its seed when needed, in `~/.config/herdr-chat/machine-key.tpm/` (700). The loaded keys are cached there as saved contexts and loaded again after the TPM restarts. No persistent handles, so nothing else in the `tss` group can use the key without these files. | `helpers/herdr-tpm`, a script around `tpm2-tools` (`tpm2_sign`, `tpm2_ecdhzgen`); the user needs `/dev/tpmrm0`, so the `tss` group. |
+| VM | A virtual TPM (`swtpm` in KVM/QEMU, "TPM State" in Proxmox, the cloud providers' vTPMs), as for Linux. It protects against anything inside the VM, not against root on the host, which can read the vTPM's state. munin has one. | As for Linux |
+| No hardware | The file, as today | None |
 
-Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P-256: ECDSA for signing, ECDH for encryption. The member list says which kind each machine has, and engines handle both. Machines can move one at a time.
+Secure Enclaves and TPMs do P-256, not Ed25519 or X25519, so a hardware key is P-256: ECDSA (SHA-256, DER signatures) for signing, ECDH for encryption. A member list entry's kind comes from its keys (an Ed25519 key with an X25519 one, or two P-256 keys), and engines handle both: verifying picks the algorithm from the key, and sealing to a P-256 machine uses an ephemeral P-256 key, with the same HKDF and AES-GCM envelope. Every engine must run this version before any machine moves; older engines can't seal to a P-256 machine.
+
+**Moving a machine.** On the Mac, `herdr-members hardware <machine>` (this Mac when no machine is named) asks that machine's engine to make its hardware key, then syncs, which publishes it. Or start an engine with `HERDR_CHAT_HARDWARE_KEYS=1` and run `herdr-members sync`. Machines move one at a time, and a list can mix both kinds. Nothing breaks mid-move: once made, the hardware key is what `/api/keys` publishes, but the engine signs with its file key until the member list it holds names the hardware key; envelopes open with whichever box key matches their ephemeral key's kind. When the engine takes a list naming its hardware key, it deletes the file key. A machine that missed the sync verifies the new key once it takes the list, from `herdr-members push` or when it next joins the hub. Moving back to a file key: delete `machine-key.se` or `machine-key.tpm`, restart the engine, and sync.
+
+**Speed.** Signing, sealing and opening are async, and the helpers run as child processes, so the engine never waits on them. Measured per operation, spawn included: on an M2 Pro's Secure Enclave, about 11 ms to sign and 11 ms for ECDH; on munin's vTPM, about 88 ms to sign and 62 ms for ECDH (persistent handles would save about 25 ms a signature), and ~0.4 s once after the TPM restarts, to load the keys again. A hub ping between a Secure Enclave Mac and a TPM munin, two signatures and two ECDHs, takes about 200 ms.
 
 ### What this can't protect
 
-- **Machine keys still in files.** Anything that reads one can act as that machine from anywhere until it's isolated. Hardware keys narrow this to while the machine is running.
+- **Machine keys still in files.** Anything that reads one can act as that machine from anywhere until it's isolated. Hardware keys narrow this to while the machine is running: a process running as you there can still have the helper sign and decrypt, since no PIN or Touch ID is asked, but a copy of the key files is useless anywhere else. On a VM, root on the host can read the vTPM's state.
 - **Chats on the Mac.** Approving uses the same engine token any Mac process can read, and a Mac chat can post handoffs to the Mac itself. A Mac chat talked into it could approve a held handoff, so the gate holds as long as Mac chats don't follow planted text, which is what auto mode's checks are for.
 - **A chat's whole transcript.** A chat counts as being in the folder it ran in, but its transcript can quote files it read elsewhere.
 - **The Mac itself.** It has ssh to everything and signs the member list. Keep it the best-protected machine.

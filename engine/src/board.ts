@@ -107,7 +107,7 @@ export type PostInput = {
 };
 
 // A chat started by a handoff passes its own board key, so a chain of handoffs is counted.
-export function post(i: PostInput): Entry {
+export async function post(i: PostInput): Promise<Entry> {
   if (!i.to || !ADDR.test(i.to)) throw new Error("--to names a machine, like munin or munin/<agent>");
   if (i.from && !/^[\w.:-]{1,100}$/.test(i.from)) throw new Error(`bad sender ${i.from}`);
   if (i.backend && !BACKEND.test(i.backend)) throw new Error(`bad backend ${i.backend}`);
@@ -123,7 +123,7 @@ export function post(i: PostInput): Entry {
   };
   const files = i.attach?.length ? attach(id, i.attach) : [];
   const msg: Msg = { ...m, ...(files.length ? { files } : {}), sig: "" };
-  msg.sig = signAs(unsigned(msg));
+  msg.sig = await signAs(unsigned(msg));
   const local = machineOf(i.to) === me();
   put(msg, local ? { status: "open" } : { status: "sent" }, local);
   if (i.re) {
@@ -277,12 +277,12 @@ function hold(e: Entry, why: string) {
   } catch {}
 }
 
-export function approve(id: string, yes: boolean, note = "") {
+export async function approve(id: string, yes: boolean, note = "") {
   const e = get(id);
   if (!e || e.state.status !== "held") throw new Error(`${id} isn't waiting for approval`);
   audit({ from: machineOf(e.from), kind: "approval", target: id, allowed: yes, reason: e.state.held });
   if (yes) return setState(id, { status: "open", approved: stamp() });
-  post({ to: e.from, re: id, result: "failed", kind: e.kind, title: `re: ${e.title ?? id}`, body: `Rejected on ${me()}${note ? `: ${note}` : "."}` });
+  await post({ to: e.from, re: id, result: "failed", kind: e.kind, title: `re: ${e.title ?? id}`, body: `Rejected on ${me()}${note ? `: ${note}` : "."}` });
   return setState(id, { status: "rejected", rejected: stamp() });
 }
 

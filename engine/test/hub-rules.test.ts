@@ -9,13 +9,15 @@ const hub = await import("../src/hub");
 const me = process.env.HERDR_MACHINE!;
 
 const b64 = (b: Buffer) => b.toString("base64");
-const peer = () => {
-  const s = generateKeyPairSync("ed25519"), x = generateKeyPairSync("x25519");
-  return { s, pub: { sign: b64(s.publicKey.export({ type: "spki", format: "der" }) as Buffer), box: b64(x.publicKey.export({ type: "spki", format: "der" }) as Buffer) } };
+// d stands in for a machine with a hardware key: P-256 for both.
+const peer = (p256 = false) => {
+  const s = p256 ? generateKeyPairSync("ec", { namedCurve: "prime256v1" }) : generateKeyPairSync("ed25519");
+  const x = p256 ? generateKeyPairSync("ec", { namedCurve: "prime256v1" }) : generateKeyPairSync("x25519");
+  return { s, alg: p256 ? "sha256" : null, pub: { sign: b64(s.publicKey.export({ type: "spki", format: "der" }) as Buffer), box: b64(x.publicKey.export({ type: "spki", format: "der" }) as Buffer) } };
 };
-const peers = { b: peer(), c: peer(), d: peer() };
+const peers = { b: peer(), c: peer(), d: peer(true) };
 const members = [{ machine: me, ...k.publicKeys() }, ...Object.entries(peers).map(([machine, p]) => ({ machine, ...p.pub }))];
-const sigBy = (name: keyof typeof peers, data: unknown) => b64(sign(null, Buffer.from(k.canonical(data)), peers[name].s.privateKey));
+const sigBy = (name: keyof typeof peers, data: unknown) => b64(sign(peers[name].alg, Buffer.from(k.canonical(data)), peers[name].s.privateKey));
 
 type Fake = { data: any; sent: any[]; closed: [number, string] | null; send: (m: string) => void; close: (c: number, r: string) => void };
 const socket = (): Fake => {
@@ -49,13 +51,16 @@ test("the hub relays, counts and warns on new pairs and chains", () => {
   send(b, "b", "c", "board");
   expect(c.sent.some((m) => m.type === "deliver" && m.env.from === "b")).toBe(true);
   send(c, "c", "d", "board");
+  expect(d.sent.some((m) => m.type === "deliver" && m.env.from === "c")).toBe(true);
+  send(d, "d", "b", "reply");
+  expect(d.closed).toBeNull();
+  expect(b.sent.some((m) => m.type === "deliver" && m.env.from === "d")).toBe(true);
   const s = hub.status() as any;
   expect(s.activity["b>c"]).toEqual({ reads: 0, board: 1 });
   expect(s.warnings.map((w: any) => [w.machine, w.rule])).toEqual([["c", "new-pair"], ["c", "chain"]]);
   expect(s.paused).toEqual([]);
   send(c, "c", "b", "reply");
   expect((hub.status() as any).warnings.length).toBe(2);
-  void d;
 });
 
 test("a burst pauses the sender until cleared, but its replies still go", () => {

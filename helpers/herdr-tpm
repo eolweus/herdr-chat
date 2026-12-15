@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# herdr-tpm <key dir> create | pub | sign (message on stdin) | ecdh <peer SPKI, base64>
+# The dir holds the keys wrapped by the TPM's owner-hierarchy primary; only this TPM can use them.
+set -euo pipefail
+
+dir=${1:?usage: herdr-tpm <key dir> create|pub|sign|ecdh <peer>}
+cmd=${2:?usage: herdr-tpm <key dir> create|pub|sign|ecdh <peer>}
+export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-device:/dev/tpmrm0}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+umask 077
+
+primary() { tpm2_createprimary -Q -C o -g sha256 -G ecc256 -c "$tmp/primary.ctx"; }
+
+# Loaded keys are cached as saved contexts (one tool run per operation, ~80 ms on munin's vTPM) instead of persistent
+# handles, which would take NV slots and let anyone in the tss group use the key without these 600 files.
+load() {
+  primary
+  for k in sign box; do
+    tpm2_load -Q -C "$tmp/primary.ctx" -u "$dir/$k.pub" -r "$dir/$k.priv" -c "$tmp/$k.ctx"
+    chmod 600 "$tmp/$k.ctx"
+    mv "$tmp/$k.ctx" "$dir/$k.ctx"
+  done
+}
+
+# A saved context stops loading after the TPM restarts; then the keys are loaded again from the primary.
+run() { "$@" 2>/dev/null || { load; "$@"; }; }
+
+pub() { printf '{"sign":"%s","box":"%s"}\n' "$(base64 -w0 "$dir/sign.der")" "$(base64 -w0 "$dir/box.der")"; }
+
+case $cmd in
+  create)
+    [[ -e $dir ]] && { echo "herdr-tpm: $dir exists" >&2; exit 1; }
+    mkdir -p "$tmp/new"
+    primary
+    tpm2_create -Q -C "$tmp/primary.ctx" -G ecc256:ecdsa-sha256 -u "$tmp/new/sign.pub" -r "$tmp/new/sign.priv" \
+      -a "fixedtpm|fixedparent|sensitivedataorigin|userwithauth|sign"
+    tpm2_create -Q -C "$tmp/primary.ctx" -G ecc256:ecdh-sha256 -u "$tmp/new/box.pub" -r "$tmp/new/box.priv" \
+      -a "fixedtpm|fixedparent|sensitivedataorigin|userwithauth|decrypt"
+    for k in sign box; do
+      tpm2_load -Q -C "$tmp/primary.ctx" -u "$tmp/new/$k.pub" -r "$tmp/new/$k.priv" -c "$tmp/new/$k.ctx"
+      tpm2_readpublic -Q -c "$tmp/new/$k.ctx" -f der -o "$tmp/new/$k.der"
+    done
+    chmod 600 "$tmp/new"/*
+    chmod 700 "$tmp/new"
+    mv "$tmp/new" "$dir"
+    pub
+    ;;
+  pub)
+    pub
+    ;;
+  sign)
+    openssl dgst -sha256 -binary > "$tmp/digest"
+    run tpm2_sign -c "$dir/sign.ctx" -g sha256 -d -f plain -o "$tmp/sig" "$tmp/digest"
+    base64 -w0 "$tmp/sig"
+    echo
+    ;;
+  ecdh)
+    # The peer's SPKI ends in 04 || x || y; the TPM takes a TPM2B_ECC_POINT and answers with one, whose x is the secret.
+    raw=$(printf %s "${3:?ecdh needs the peer key}" | base64 -d | tail -c 64 | od -An -v -tx1 | tr -d ' \n')
+    [[ ${#raw} == 128 ]] || { echo "herdr-tpm: bad peer key" >&2; exit 1; }
+    printf %s "00440020${raw:0:64}0020${raw:64:64}" | xxd -r -p > "$tmp/peer"
+    run tpm2_ecdhzgen -c "$dir/box.ctx" -u "$tmp/peer" -o "$tmp/z"
+    n=$(od -An -j2 -N2 -tu1 "$tmp/z" | awk '{print $1*256+$2}')
+    tail -c +5 "$tmp/z" | head -c "$n" | base64 -w0
+    echo
+    ;;
+  *)
+    echo "herdr-tpm: unknown command $cmd" >&2
+    exit 1
+    ;;
+esac
