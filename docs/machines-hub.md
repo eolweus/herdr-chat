@@ -124,11 +124,13 @@ If Slack ever comes, it posts handoffs to a channel as notifications, and thread
 |---|---|
 | **Hub** setting | A picker: "None (this machine only)" (default), then each machine you've added whose engine is reachable on the network, then any hub-only nodes, then "Add a hub by address…". Machines whose engine only listens on 127.0.0.1 are shown greyed out with "set `HERDR_CHAT_HOSTS` there first". |
 | **Add a hub by address…** | Asks for the address (`ws://pi.vpn:7777`). The hub prints a six-digit pairing code in its log, and on its console when installed. Typing the code lets the app send the hub its first member list, which pins the app key there; from then on the hub takes only lists signed by it. A hub-only node then gets its own row marked "hub only". |
-| Changing it | Opens a confirmation where you type the new hub's name. The dialog shows how many handoffs are open and what happens to them. |
-| Open handoffs on change | Two choices: **Copy to the new hub** (recommended) or **Leave on the old hub until closed**. Copying keeps one place to look, and no engine has to stay connected to two hubs. The old hub keeps its copies read-only, marked "moved to X". Leaving them is for when the old hub is going away soon anyway. |
-| **Screening model** | A picker under the hub setting: the model that screens incoming handoffs and, for backends without their own checks, permission requests. Haiku by default; any configured backend's small model. Set once, pushed to every machine with the member list. |
-| Per-machine status | Each machine row shows "connected to hub", "not connected" or "is the hub", with a last-seen time from its socket's heartbeat. |
-| A machine offline during a move | When it comes back it still points at the old hub. The old hub answers "moved to X" and it follows. If the old hub is gone too, the app updates it the next time it connects to that machine. |
+| Changing it | Opens a confirmation in the side pane where you type the new hub's name. The hub goes into the signed member list (`hub: {machine, url}`, or `null` for none), so every machine follows the app's choice and nothing on the network can redirect one. `herdr-hub use <machine>` does the same from a terminal. |
+| Open handoffs on change | Nothing to copy: the hub stores nothing. Each engine keeps its own messages, and unconfirmed ones go out again through the new hub on the next retry. |
+| **Screening model** | Chips under the hub setting: the model that screens incoming handoffs and, for backends without their own checks, permission requests. Haiku by default. Kept in the member list's `screen`, so it's pushed to every machine with it (`herdr-members screen <model>`). |
+| Per-machine status | Each machine shows "connected to the hub", "not connected" or "the hub", with a last-seen time from its socket's heartbeat. |
+| A machine offline during a move | When it comes back it still points at the old hub. The old hub answers with the newer signed list, which the machine checks against its pinned app key and follows (`moved`, close code 4005). A new hub hands its list to every member that joins, too. If the old hub is gone, the Machines tab pushes the list to any reachable machine holding an older one, every two minutes (`herdr-members push`). |
+
+The app's choices live in `~/.config/herdr-chat/setup.json` on the Mac: the hub, the screening model and the isolated machines. `herdr-members sync` signs them into the list. A list without a `hub` key leaves each machine's own `hub.json` in charge, which is how setups from before this keep working.
 
 ### Graph view
 
@@ -139,8 +141,8 @@ A **List / Graph** toggle at the top of the Machines tab. The graph shows the se
 | Hub | In the middle, a larger box. A hub-only node has a "hub only" label. |
 | Workers | Around it in a circle, each a box with name, number of open chats, and last-seen time |
 | This Mac (the app) | Marked "this computer", and linked to every machine it reaches over ssh with a thin grey line |
-| Hub connections | Solid line when connected, dashed when the heartbeat is late (over 30 s), and grey with "last seen 2 h ago" when offline |
-| Activity | A small count on each line of the reads relayed and handoffs passed in the last hour |
+| Hub connections | Solid line when connected, dashed when the heartbeat is late (missed for up to 5 min), and grey with "last seen 2 h ago" when offline |
+| Activity | A small count on each line of the reads and board messages relayed in the last hour, to or from that machine |
 | No hub | Every machine standing alone, with a "Set a hub" button in the middle |
 
 The graph view has a **side pane** on the right, and the graph stays visible on the left. Clicking a node selects it, outlined in the accent colour, and the pane shows that node. Nothing selected shows the whole setup. The pane is the same content as the list view's machine row, so the list stays for when you want every machine at once.
@@ -153,9 +155,11 @@ The graph view has a **side pane** on the right, and the graph stays visible on 
 | A hub-only node that isn't the hub | Address, reachable or not, **Make this the hub**, **Remove** |
 | This Mac | Its machine page, and which machines it reaches over ssh |
 
-Escape or clicking empty space clears the selection. The pane is resizable, about 360 px by default, and the graph re-centres in what's left. The selection survives a refresh, so stats ticking every few seconds don't reset it.
+Clicking empty space clears the selection. The pane is 360 px wide, and the graph centres in what's left. The selection survives a refresh, so stats ticking every few seconds don't reset it.
 
-Mods can't draw lines directly: there's no canvas, and `svg()` takes a file. So the tab writes the lines as an SVG file into the mod's data folder, regenerated whenever the layout or a status changes, and shows it behind absolutely positioned machine boxes. Up to about 12 machines fit on one ring. More than that is unlikely for one person.
+The worker pane also edits who may read that machine: kinds as chips and folders as a list, per member, through `herdr-members policy`.
+
+Mods can't draw lines directly: there's no canvas, and `svg()` tints a file as an icon. So the tab writes the lines as a full-colour SVG into `data/machines/` in the app's folder, named by its content so `image()` never shows a stale copy, and draws machine boxes and line labels over it. Up to about 12 machines fit on one ring. More than that is unlikely for one person.
 
 ## Engine API
 
@@ -170,9 +174,10 @@ Existing endpoints stay as they are (`/api/handoff`, `/api/handoffs`, `/api/pend
 | `GET /api/board`, `POST /api/board/post`, `/reply`, `GET /api/board/:id`, `/watch` | `board`, on the local engine | The store interface; the local engine forwards to the hub when one is set |
 | `PUT` / `GET /api/blob/:hash` | `board` | Attachments |
 | WebSocket `/hub` | Member engines, on the hub | The hub sends a challenge, the member signs it with its machine key, and the hub checks it against the member list. Then heartbeats every 10 s, presence, and envelopes: each signed by its sender and encrypted to its receiver with a fresh X25519 key, refused when stale (over 5 min) or repeated. |
-| `GET /api/hub` | The Machines tab | Hub setting, each member's status and last-seen time, and activity counts for the graph |
+| `GET /api/hub` | The Machines tab | Hub setting (`chosen`, from the member list), each member's status and last-seen time, activity counts, warnings and paused senders |
+| `POST /api/hub/clear` `{machine}` | The Machines tab, on the hub | Clears a machine's warnings and lets a paused sender send again |
 | `POST /api/hub/pair` `{code}` | The app, on a hub-only node | Trades the pairing code for the right to send it its first member list, once |
-| `POST /api/hub/set` `{url}` or `{serve: true}` | `herdr-hub`, on each machine | Points a worker at a hub, makes an engine the hub, or (empty) neither |
+| `POST /api/hub/set` `{url}` or `{serve: true}` | Setups whose member list doesn't name a hub | Points a worker at a hub, makes an engine the hub, or (empty) neither. Refused once the list names the hub. |
 | `POST /api/hub/ping` `{to}` | `herdr-hub ping` | A signed, encrypted round trip to another member |
 
 ### Tokens
@@ -242,11 +247,20 @@ Each machine has a read policy per member, kept in the signed member list: which
 | Replaying or reordering | Messages carry ids and timestamps; receivers drop repeats and stale ones |
 | Dropping | Can't be prevented, only noticed: senders track acknowledgements, and the graph marks lines with unacknowledged messages |
 
-The hub also watches the metadata with fixed rules, no model: bursts of handoffs or reads, a pair of machines that has never talked before, reads outside the usual folders, repeated refusals, and A→B→C chains within minutes. A match puts a warning badge on the node in the graph and can pause that sender until you look. It has no model on purpose: that would put an API key on the hub, and content checks belong on the machine that can decrypt the message.
+The hub also watches the metadata with fixed rules, no model. It has no model on purpose: that would put an API key on the hub, and content checks belong on the machine that can decrypt the message.
+
+| Rule | Does |
+|---|---|
+| Burst: over 60 reads and board messages from one sender in 5 minutes | Warns and **pauses** the sender: the hub passes on nothing but its replies until you clear it in the side pane (`POST /api/hub/clear` on the hub) |
+| A pair of machines that has never talked before | Warns. The first hour after a hub starts keeping pairs is learning and stays quiet. |
+| A→B→C: a board message out of B within 10 minutes of one into it, to a third machine | Warns |
+| Five refused joins for one name in 10 minutes | Warns |
+
+Warnings show as a red count on the node and in the side pane, and are appended to `~/.local/state/herdr-chat/hub-warnings.jsonl` on the hub. Counts only include messages the hub actually passed on, so a sender retrying against an offline machine doesn't trip the burst rule. Reads outside the usual folders and refusals happen inside encrypted envelopes, so the hub can't see them; the machine being read logs them in its audit log.
 
 ### When a machine is compromised
 
-- **Isolate** in the graph's side pane: takes the machine off the member list. The app pushes a new member list, the hub drops the socket, and every other machine stops accepting its handoffs and reads.
+- **Isolate** in the graph's side pane (or `herdr-members isolate <machine>`): takes the machine off the member list and keeps it off at every sync. The app pushes a new member list, the hub drops the socket, and every other machine stops accepting its handoffs and reads. **Let back on** (`herdr-members restore`) undoes it. The hub itself can't be isolated; move the hub first.
 - **Audit log** on every machine: every relayed read and handoff, with sender, kind and whether it was allowed. Refusals show as the warning badge.
 - **Afterwards:** everything it sent is still verifiable as coming from it, so its past handoffs can be listed and reviewed.
 
