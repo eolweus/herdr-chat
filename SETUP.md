@@ -66,7 +66,7 @@ work on their own.
 
 ## 5. Machine communication (optional)
 
-Read [docs/machines-hub.md](docs/machines-hub.md) first, at least "The hub, opt-in" and "Security", so you can answer
+Read [docs/machines-hub.md](docs/machines-hub.md) first, at least "The hub" and "Security", so you can answer
 questions. Then, on the Mac running the Herdr app:
 
 1. `herdr-members sync`. This creates the app key in the Keychain the first time, collects each machine's keys, signs
