@@ -52,8 +52,10 @@ and send a message. **For a single machine, setup ends here.** Tell the user, an
 
 **Ask:** "Do you use Herdr with more than one machine?" If not, you're done.
 
-If so, chats can run on any of them: install herdr-chat on each remote machine too. On each one, clone the repo and run
-`scripts/install.sh --hosts 127.0.0.1,<address the Mac reaches it at>`; the address is often a VPN one. The app reaches
+If so, chats can run on any of them: install herdr-chat on each remote machine too, from the Mac over the same ssh
+Herdr uses: `scripts/sync.sh <ssh host>` copies this checkout to `~/projects/herdr-chat` there and runs the installer,
+listening on 127.0.0.1 and the address the Mac reaches it at (often a VPN one). Run it again to update. The remote
+needs bun, uv, python3 and zsh, and an agent: offer to install them over ssh first. The app reaches
 the engine on the machine's ssh host name, port 7777. If that address differs, put
 `{"server": "ws://<address>:7777"}` for that machine in `~/.config/herdr-app/data/herdr-chat/machines.json` on the Mac.
 Each engine makes its own token, which the app reads over ssh.
