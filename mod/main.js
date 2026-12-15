@@ -177,7 +177,7 @@ export default class HerdrChat extends View {
     this.input.on("submit", (e, cx) => this.enter(e, cx));
     this.input.on("paste_other", (_e, cx) => cx.spawn(async (cx) => this.pasteImage(cx)));
     this.input.on("change", (_e, cx) => this.onChange(cx));
-    this.input.on("focus", (_e, cx) => { this.bindVim(cx); this.focusedInput = true; this.findPane(Date.now() - this.born > 1500); cx.notify(); });
+    this.input.on("focus", (_e, cx) => { if (this.focusClaim?.got) this.focusClaim = null; this.bindVim(cx); this.focusedInput = true; this.findPane(Date.now() - this.born > 1500); cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.focusedInput = false; cx.notify(); });
     if (old) {
       if (this.focusedInput) this.input.focus();
@@ -235,6 +235,7 @@ export default class HerdrChat extends View {
 
   // files-work queues quotes from docs and "show this highlight" for a chat pane on "herdr-chat:docs".
   takeDocs(cx) {
+    this.docsSoon = false;
     const queue = shared("herdr-chat:docs") ?? [];
     const mine = this.pane ? queue.filter((q) => q.pane === this.pane) : [];
     if (!mine.length) return;
@@ -602,6 +603,7 @@ export default class HerdrChat extends View {
 
   tick(cx) {
     if (this.gone) return;
+    this.tickCx = cx;
     this.find?.pump(cx);
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
     if (!this.pane || (shared(`herdr-chat:owner:${this.pane}`) ?? this.key) !== this.key) this.findPane();
@@ -618,7 +620,9 @@ export default class HerdrChat extends View {
     const shown = this.visible();
     this.shownSince = shown ? this.shownSince ?? Date.now() : null;
     if (shown && !this.shown) this.claimUntil = Date.now() + 1000;
-    if (shown && (this.handle.is_focused() || (Date.now() < this.claimUntil && !this.side.focused && !this.quoteFocused))) this.input.focus();
+    const claim = this.claimed();
+    if (shown && claim) claim.focus();
+    else if (shown && (this.handle.is_focused() || (Date.now() < this.claimUntil && !this.side.focused && !this.quoteFocused))) this.input.focus();
     this.shown = shown;
     if (this.fakeAway && this.items.length > 2 && !this.state.busy) {
       const at = this.items.findIndex((i) => i.kind === "user");
@@ -1381,7 +1385,7 @@ export default class HerdrChat extends View {
   quoteInput(comment = "") {
     const input = InputState.new({ placeholder: "Reply to this quote…" });
     if (comment) input.set_value(comment);
-    input.on("focus", () => { this.quoteFocused = true; });
+    input.on("focus", () => { this.quoteFocused = true; if (this.focusClaim?.input === input) this.focusClaim.got = true; });
     input.on("blur", () => { this.quoteFocused = false; });
     input.on("submit", (_e, cx) => { this.input.focus(); cx.notify(); });
     return input;
@@ -1394,9 +1398,23 @@ export default class HerdrChat extends View {
     const input = this.quoteInput();
     this.quotes.push({ text: text.trim(), input });
     this.selection = null;
-    input.focus();
+    this.claimFocus(input, cx);
     this.quoteScroll.scroll_to_bottom();
     cx.notify();
+  }
+
+  // A new box isn't drawn yet when it's focused, and Herdr may still be handing over the keyboard, so it's claimed for a moment.
+  claimFocus(input, cx) {
+    this.focusClaim = { input, until: Date.now() + 1000 };
+    input.focus();
+    for (const ms of [16, 60, 150, 400, 700]) cx.timer.after(ms, () => this.claimed()?.focus());
+  }
+
+  claimed() {
+    const c = this.focusClaim;
+    if (c && Date.now() < c.until && (this.quotes.some((q) => q.input === c.input) || this.side?.quotes?.some((q) => q.input === c.input))) return c.input;
+    this.focusClaim = null;
+    return null;
   }
 
   quotesOut() {
@@ -1800,6 +1818,11 @@ export default class HerdrChat extends View {
     if (this.other) return this.other.render();
     this.ensure(true);
     this.takePick();
+    // setShared re-renders every mod, so a doc quote is picked up now rather than on the next tick.
+    if (this.pane && !this.docsSoon && this.tickCx && (shared("herdr-chat:docs") ?? []).some((q) => q.pane === this.pane)) {
+      this.docsSoon = true;
+      this.tickCx.timer.after(0, (cx) => { this.takeDocs(cx); cx.notify(); });
+    }
     const t = theme();
     const children = new Map();
     for (const i of this.staged ? [...this.staged, ...this.items] : this.items) if (i.kind === "tool" && i.parent) children.set(i.parent, [...(children.get(i.parent) ?? []), i]);

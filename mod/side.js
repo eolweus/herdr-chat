@@ -68,7 +68,7 @@ export class SidePanel {
     input.on("submit", (_e, cx) => { this.input.focus(); cx.notify(); });
     this.quotes.push({ text, input });
     this.show(cx);
-    input.focus();
+    this.view.claimFocus(input, cx);
   }
 
   ask(text, cx) {
