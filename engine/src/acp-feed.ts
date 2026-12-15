@@ -7,17 +7,31 @@ type Msg = Record<string, any>;
 const RESULT_LIMIT = 4000;
 const HIDDEN = new Set(["ask_question"]);
 
-// Antigravity's mode names, keyed by the Claude Code names the pane uses.
-export const MODES: Record<string, string> = { default: "default", acceptEdits: "accept-edits", plan: "plan", auto: "auto" };
-export const modeOf = (agy: string) => Object.entries(MODES).find(([, v]) => v === agy)?.[0] ?? agy;
+// An agent's mode names, keyed by the Claude Code names the pane uses.
+export type Modes = Record<string, string>;
+export const MODES: Modes = { default: "default", acceptEdits: "accept-edits", plan: "plan", auto: "auto" };
+export const modeOf = (id: string, modes: Modes = MODES) => Object.entries(modes).find(([, v]) => v === id)?.[0] ?? id;
 
 const STATUS: Record<string, ToolStatus> = { pending: "running", in_progress: "running", completed: "ok", failed: "error" };
 
-// agy tools as the Claude tools the pane already knows how to draw.
-export function asClaudeTool(u: Msg): { name: string; input: Msg } {
+const quote = (arg: string) => /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'"'"'`)}'`;
+
+// Codex gives argv, usually `bash -lc <script>`.
+export function commandOf(a: Msg): string | undefined {
+  const c = a.command ?? a.cmd;
+  if (typeof c === "string") return c;
+  if (!Array.isArray(c) || !c.length) return undefined;
+  if (c.length === 3 && /(^|\/)(ba|z)?sh$/.test(c[0]) && /^-l?c$/.test(c[1])) return String(c[2]);
+  return c.map((x: unknown) => quote(String(x))).join(" ");
+}
+
+// ACP tools as the Claude tools the pane already knows how to draw. exact: what will really run, for a permission prompt.
+export function asClaudeTool(u: Msg, exact = false): { name: string; input: Msg } {
   const a: Msg = u.args ?? u.rawInput ?? {};
   const path = a.Path ?? a.AbsolutePath ?? a.TargetFile ?? u.locations?.[0]?.path;
   const diff = (u.content ?? []).find((c: Msg) => c?.type === "diff");
+  const command = commandOf(a);
+  if (command && (exact || u.kind !== "read" || !path)) return { name: "Bash", input: { command, description: a.reason } };
   switch (u.name) {
     case "run_command": return { name: "Bash", input: { command: a.CommandLine ?? u.title, description: a.toolSummary } };
     case "read_file":
@@ -39,8 +53,15 @@ export function asClaudeTool(u: Msg): { name: string; input: Msg } {
   return { name: u.name ?? "tool", input: a };
 }
 
+// codex-acp sends its output as a JSON string.
+function rawOf(u: Msg): Msg | undefined {
+  if (typeof u.rawOutput !== "string") return u.rawOutput;
+  try { return JSON.parse(u.rawOutput); } catch { return { output: u.rawOutput }; }
+}
+
 function resultOf(u: Msg): string | undefined {
-  const out = u.rawOutput?.output;
+  const raw = rawOf(u);
+  const out = raw?.output ?? raw?.formatted_output ?? raw?.aggregated_output ?? raw?.stdout;
   const text = typeof out === "string" ? out
     : (u.content ?? []).filter((c: Msg) => c?.type === "content" && c.content?.type === "text").map((c: Msg) => c.content.text).join("\n");
   if (!text) return undefined;
@@ -48,12 +69,13 @@ function resultOf(u: Msg): string | undefined {
   return (at >= 0 ? text.slice(at + 16) : text).replace(/\r\n/g, "\n").trimEnd().slice(0, RESULT_LIMIT);
 }
 
-export function modelsOf(options: Msg[]): { models: Model[]; model?: string; effort?: string | null } {
-  const model = options.find((o) => o.id === "model");
-  const effort = options.find((o) => o.id === "thought_level");
+// agy names its thinking option thought_level and Codex reasoning_effort; both put it in that category.
+export function modelsOf(options: Msg[]): { models: Model[]; model?: string; effort?: string | null; effortId?: string } {
+  const model = options.find((o) => o.id === "model" || o.category === "model");
+  const effort = options.find((o) => o.id === "thought_level" || o.category === "thought_level");
   const efforts: string[] = (effort?.options ?? []).map((o: Msg) => o.value);
   const models = (model?.options ?? []).map((o: Msg) => ({ value: o.value, name: o.name, description: o.description ?? "", efforts, resolved: o.value, fast: false }));
-  return { models, model: model?.currentValue, effort: effort?.currentValue ?? null };
+  return { models, model: model?.currentValue, effort: effort?.currentValue ?? null, effortId: effort?.id };
 }
 
 // Turns `session/update`s into the pane's items, the way Normalizer does for the Agent SDK.
@@ -61,9 +83,10 @@ export class AcpFeed {
   private last: ItemOf<"text"> | ItemOf<"thinking"> | null = null;
   private user: ItemOf<"user"> | null = null;
   private n = 0;
+  private calls = new Map<string, Msg>();
   private thinkingStart = 0;
 
-  constructor(private nz: Normalizer, private prefix: string, private others: () => Model[] = () => []) {}
+  constructor(private nz: Normalizer, private prefix: string, private others: () => Model[] = () => [], private backend = "agy", private modes: Modes = MODES) {}
 
   private id() {
     return `${this.prefix}:${++this.n}`;
@@ -120,7 +143,7 @@ export class AcpFeed {
       case "available_commands_update":
         return this.nz.setState({ commands: (u.availableCommands ?? []).map((c: Msg) => ({ name: c.name, description: c.description ?? "", hint: c.input?.hint ?? "" })) });
       case "current_mode_update":
-        return this.nz.setState({ mode: modeOf(u.currentModeId) });
+        return this.nz.setState({ mode: modeOf(u.currentModeId, this.modes) });
       case "config_option_update":
         return this.config(u.configOptions ?? []);
     }
@@ -129,15 +152,18 @@ export class AcpFeed {
   config(options: Msg[]) {
     const { models, model, effort } = modelsOf(options);
     const patch: Partial<State> = {};
-    if (models.length) patch.models = [...models.map((m) => ({ ...m, backend: "agy" })), ...this.others()];
+    if (models.length) patch.models = [...models.map((m) => ({ ...m, backend: this.backend })), ...this.others()];
     if (model) patch.model = model;
     if (effort !== undefined) patch.effort = effort;
     this.nz.setState(patch);
   }
 
-  private tool(u: Msg) {
-    const id = u.toolCallId;
+  // An update carries only what changed (codex-acp sends status and output alone), so it's read on top of the call so far.
+  private tool(update: Msg) {
+    const id = update.toolCallId;
     if (!id) return;
+    const u: Msg = { ...this.calls.get(id), ...Object.fromEntries(Object.entries(update).filter(([, v]) => v != null)) };
+    this.calls.set(id, u);
     if (HIDDEN.has(u.name)) return;
     this.settle();
     const { name, input } = asClaudeTool(u);
@@ -149,7 +175,8 @@ export class AcpFeed {
     Object.assign(item, { name, meta: d.meta, detail: d.detail, path: d.path, verb: done ? d.done : d.running });
     // A row waiting on a permission card keeps its status until the card is answered.
     if (item.status !== "waiting" || done) item.status = status;
-    const exit = u.rawOutput?.exit_code;
+    const raw = rawOf(u);
+    const exit = raw?.exit_code ?? raw?.metadata?.exit_code;
     if (status === "ok" && typeof exit === "number" && exit !== 0) item.status = "error";
     const result = resultOf(u);
     if (result !== undefined) item.result = result;
