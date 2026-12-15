@@ -16,15 +16,12 @@
   board ls [--all]
   board paths
   board listen
-  board import [FOLDER]    copy the open handoffs from the old vault board into this machine's engine
 
 Messages are signed with each machine's own key and sent through the hub (herdr-hub use <machine>).
 Handoffs to the Mac wait for approval in the Herdr app; elsewhere a screening model can hold them.
 """
 import argparse
 import datetime as dt
-import hashlib
-import hmac
 import json
 import os
 import shutil
@@ -45,7 +42,6 @@ HOME = Path.home()
 WORK = HOME / ".local/share/herdr-chat/work"
 WAITING = HOME / ".local/state/herdr-chat/waiting"
 PROJECTS = Path(os.environ.get("HERDR_CHAT_PROJECTS", HOME / ".config/herdr-chat/projects.yaml"))
-OLD_KEY = HOME / ".config/agent-board/key"
 ENGINE = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777")
 ENGINE_TOKEN = HOME / ".config/herdr-chat/token"
 # How agents on this machine are told to run board: where it's on PATH, else the copy install.sh always links.
@@ -779,37 +775,6 @@ def cmd_listen(a):
         time.sleep(2)
 
 
-def cmd_import(a):
-    """The old vault board: copy what's still open into this machine's engine, so replies and closes keep working."""
-    folder = Path(a.folder).expanduser()
-    key = OLD_KEY.read_bytes().strip() if OLD_KEY.exists() else None
-    msgs = []
-    for p in sorted(folder.glob("*.md")) + sorted((folder / "archive").glob("*.md")):
-        text = p.read_text()
-        mm = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
-        if not mm:
-            continue
-        fm, body = yaml.safe_load(mm.group(1)) or {}, mm.group(2)
-        if not isinstance(fm, dict) or "id" not in fm:
-            continue
-        mine = me() in (str(fm.get("to", "")).split("/")[0], str(fm.get("from", "")).split("/")[0])
-        live = p.parent == folder or (fm.get("kind") in LONG and not fm.get("re") and not fm.get("closed"))
-        if not mine or not live:
-            continue
-        verified = False
-        if key:
-            signed = ["id", "from", "to", "title", "project", "worktree", "re", "result", "files", "created"]
-            fields = {k: fm.get(k) for k in signed} | {k: fm[k] for k in ("self_close", "close", "base", "kind", "push", "repo") if fm.get(k) is not None}
-            payload = json.dumps(fields, sort_keys=True, default=str) + "\n" + body.strip()
-            verified = hmac.compare_digest(str(fm.get("sig") or ""), hmac.new(key, payload.encode(), hashlib.sha256).hexdigest())
-        msg = {k: (str(fm[k]) if k in ("id", "from", "to", "created", "re", "close") else fm[k]) for k in MSG_FIELDS if fm.get(k) is not None}
-        status = fm.get("status") or "open"
-        state = {k: fm[k] for k in ("pane", "terminal", "closed", "local_project", "project_missing") if fm.get(k)}
-        msgs.append(msg | {"body": body.strip(), "state": state | {"status": "running" if status == "open" and me() == msg["to"].split("/")[0] and not fm.get("re") else status, "verified": verified}})
-    r = engine("/api/board/import", {"msgs": msgs}, timeout=60)
-    print(f"imported {r['imported']} of {len(msgs)} open messages from {folder}")
-
-
 def main():
     p = argparse.ArgumentParser(prog="board", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -851,9 +816,6 @@ def main():
     sub.add_parser("paths", help="where common repos live on each machine").set_defaults(fn=cmd_paths)
     sub.add_parser("listen").set_defaults(fn=cmd_listen)
     sub.add_parser("gc").set_defaults(fn=cmd_gc)
-    s = sub.add_parser("import")
-    s.add_argument("folder", help="the old file board, e.g. a notes vault's agents/board folder")
-    s.set_defaults(fn=cmd_import)
     a = p.parse_args()
     a.fn(a)
 

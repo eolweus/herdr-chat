@@ -309,17 +309,6 @@ function gc() {
 }
 
 // Imported from the vault board: kept for listing, closing and replies, never relaunched.
-export function importLegacy(m: Omit<Msg, "sig" | "v" | "hops"> & { state?: State }) {
-  if (typeof m?.id !== "string" || !ID.test(m.id) || !ADDR.test(String(m.from)) || !ADDR.test(String(m.to)) || get(m.id)) return false;
-  const { state, files: _f, ...rest } = m;
-  // Only this machine's own launches keep their pane, so an imported record can't point at another chat.
-  const own = machineOf(m.from) === me() && machineOf(m.to) === me();
-  const keep = Object.fromEntries(Object.entries(state ?? {}).filter(([k]) => ["closed", "verified", "local_project", "project_missing"].includes(k) || (own && ["pane", "terminal"].includes(k))));
-  const status = ["running", "done", "failed", "open"].includes(String(state?.status)) ? String(state!.status) : "imported";
-  put({ ...rest, v: 1, hops: 0, legacy: true, sig: "" } as Msg, { ...keep, status: own || status !== "open" ? status : "imported" }, true);
-  return true;
-}
-
 export function startBoard(opts: { approveAll: boolean }) {
   approveAll = opts.approveAll;
   on("board", (from, p) => receive(from, p));
