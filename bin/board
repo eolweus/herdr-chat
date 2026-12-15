@@ -605,7 +605,7 @@ def launch_chat(m, signed):
     key = f"board:{m.fm['id']}"
     cwd = engine_cwd(m, local_project(m))
     engine("/api/handoff", {"key": key, "cwd": cwd, "id": str(m.fm["id"]), "title": m.fm.get("title"), "from": str(m.fm["from"]),
-                            "kind": m.fm.get("kind") or "once", "backend": m.fm.get("backend"), "space": m.fm.get("space"),
+                            "message": m.body.strip(), "kind": m.fm.get("kind") or "once", "backend": m.fm.get("backend"), "space": m.fm.get("space"),
                             "mode": "auto" if signed else "default", "text": kickoff(m, signed)})
     m.set(pane=f"chat:{key}", terminal=None)
     return f"chat:{key}"

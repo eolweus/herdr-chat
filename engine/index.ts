@@ -338,7 +338,7 @@ function handoffs() {
   return Object.entries(panes).filter(([, p]) => p.handoff && !p.closed).map(([key, p]) => {
     const s = sessions.get(key);
     return {
-      key, cwd: p.cwd, session: p.session, ...p.handoff!,
+      key, cwd: p.cwd, session: p.session, ...p.handoff!, message: undefined,
       status: s?.activity ?? "idle", title: p.handoff!.title, name: s?.state.title ?? null,
     };
   });
@@ -468,7 +468,7 @@ async function api(req: Request, path: string): Promise<Response> {
     await s.load();
     const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
     const space = b.space && board.SPACE.test(String(b.space)) ? String(b.space) : undefined;
-    s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(space ? { space } : {}), kind, result: null, report: null };
+    s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(b.message ? { message: String(b.message).slice(0, 20000) } : {}), ...(space ? { space } : {}), kind, result: null, report: null };
     delete panes[key]?.closed;
     remember(s);
     if (b.mode) await s.set({ mode: String(b.mode) });
