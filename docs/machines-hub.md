@@ -256,6 +256,7 @@ The aims, in order:
 | **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count. This stops a compromised machine from chaining through every machine on its own. |
 | **Approvals** | All go to the Mac app, whichever machine the handoff was for. One place to look. |
 | **Backends without per-action checks** | Antigravity and Codex lack auto mode's classifier. For handoff chats on them, the engine checks each permission request with the screening model instead, so they don't fall back to asking for everything. The screen sees the exact command or request (not the agent's title for it), the sender and the folder, between random markers, and never the handoff's text. Only a plain OK lets the action run, once; a flag, an unclear answer, a request too long to read in full or a screen that can't run asks the person, with the reason on the card. Chats in Manual or Plan mode aren't screened: they ask for everything, as unsigned handoffs do. What the agent runs without asking (Codex's sandboxed commands in its workspace, agy's own auto mode) never reaches the engine, so it isn't screened either. |
+| **Handoffs to the Mac and other backends** | Always run on Claude, whatever backend the handoff names, so auto mode's checks see every action after you approve it. The screen never allows anything on the Mac. |
 
 ### Reads
 
@@ -279,7 +280,7 @@ The hub also watches the metadata with fixed rules, no model. It has no model on
 | A→B→C: a board message out of B within 10 minutes of one into it, to a third machine | Warns |
 | Five refused joins for one name in 10 minutes | Warns |
 
-Warnings show as a red count on the node and in the side pane, and are appended to `~/.local/state/herdr-chat/hub-warnings.jsonl` on the hub. Counts only include messages the hub actually passed on, so a sender retrying against an offline machine doesn't trip the burst rule. Reads outside the usual folders and refusals happen inside encrypted envelopes, so the hub can't see them; the machine being read logs them in its audit log.
+Pauses are kept in `~/.local/state/herdr-chat/hub-paused.json` on the hub, so restarting it doesn't lift them; a new hub starts with none. Warnings show as a red count on the node and in the side pane, and are appended to `~/.local/state/herdr-chat/hub-warnings.jsonl` on the hub. Counts only include messages the hub actually passed on, so a sender retrying against an offline machine doesn't trip the burst rule. Reads outside the usual folders and refusals happen inside encrypted envelopes, so the hub can't see them; the machine being read logs them in its audit log.
 
 ### When a machine is compromised
 
