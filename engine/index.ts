@@ -200,7 +200,8 @@ async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
     if (m.machine) nameMachine(String(m.machine));
     d.session?.detach(d.client);
     const was = panes[String(m.key)];
-    if (m.reopen && was?.handoff && was.closed) {
+    // A tab left open on a closed handoff reconnects without `reopen`; it's showing the handoff, so it's live again.
+    if (was?.handoff && was.closed) {
       delete was.closed;
       if (replay < 0) savePanes();
     }
