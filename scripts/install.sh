@@ -60,6 +60,13 @@ if [[ -n $mac ]]; then
   fi
 fi
 
+# bootout returns before the job is gone, and bootstrapping it again too soon fails with "Input/output error".
+relaunch() {
+  launchctl bootout gui/$(id -u)/$1 2>/dev/null || true
+  for _ in {1..50}; do launchctl print gui/$(id -u)/$1 >/dev/null 2>&1 || break; sleep 0.2; done
+  launchctl bootstrap gui/$(id -u) $2
+}
+
 zsh=$(command -v zsh)
 run="export PATH='$cfg/bin:$bin:$HOME/.local/bin:\$PATH'; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; cd '$engine' && HERDR_CHAT_HOSTS='$hosts' exec '$(command -v bun)' run index.ts"
 
@@ -81,8 +88,7 @@ if [[ -n $mac ]]; then
 </dict>
 </plist>
 EOF
-  launchctl bootout gui/$(id -u)/com.herdr-chat.engine 2>/dev/null || true
-  launchctl bootstrap gui/$(id -u) $plist
+  relaunch com.herdr-chat.engine $plist
   echo "engine: launchd com.herdr-chat.engine, log ~/Library/Logs/herdr-chat.log"
 else
   unit=~/.config/systemd/user/herdr-chat.service
@@ -130,8 +136,7 @@ if [[ -n $mac ]]; then
 </dict>
 </plist>
 EOF
-  launchctl bootout gui/$(id -u)/com.herdr-chat.board 2>/dev/null || true
-  launchctl bootstrap gui/$(id -u) $plist
+  relaunch com.herdr-chat.board $plist
   echo "board: launchd com.herdr-chat.board, log ~/Library/Logs/herdr-chat-board.log"
 else
   for old in board-listen.service board-gc.timer; do
