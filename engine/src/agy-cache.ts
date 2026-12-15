@@ -3,7 +3,7 @@ import type { Model } from "./items";
 
 type Msg = Record<string, any>;
 
-const DIR = `${process.env.HOME}/.local/state/herdr-chat`;
+export const DIR = `${process.env.HOME}/.local/state/herdr-chat`;
 const AGY_CACHE = `${DIR}/agy.json`;
 const CLAUDE_CACHE = `${DIR}/claude-models.json`;
 // Herdr's usage meter reads this next to ~/.cache/claude-usage.json.
@@ -12,11 +12,11 @@ const USAGE = `${process.env.HOME}/.cache/gemini-usage.json`;
 export const AGY = Bun.which("agy") ?? `${process.env.HOME}/.local/bin/agy`;
 export const hasAgy = () => existsSync(AGY);
 
-function read(path: string): Msg {
+export function read(path: string): Msg {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return {}; }
 }
 
-function write(path: string, data: unknown) {
+export function write(path: string, data: unknown) {
   try {
     mkdirSync(path.replace(/\/[^/]+$/, ""), { recursive: true });
     writeFileSync(`${path}.${process.pid}`, JSON.stringify(data));
@@ -28,7 +28,7 @@ function write(path: string, data: unknown) {
 export const agyCached = (): Msg => read(AGY_CACHE);
 export const agyCache = (patch: Msg) => write(AGY_CACHE, { ...agyCached(), ...patch });
 
-const tag = (list: Model[] | undefined, backend: string) => (list ?? []).map((m) => ({ ...m, backend }));
+export const tag = (list: Model[] | undefined, backend: string) => (list ?? []).map((m) => ({ ...m, backend }));
 
 // ACP sessions start in Default; the CLI starts in agentMode, or Auto when it's unset.
 export const agyDefaultMode = (): string => read(`${process.env.HOME}/.gemini/antigravity-cli/settings.json`).agentMode ?? "auto";

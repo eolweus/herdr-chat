@@ -11,7 +11,9 @@ export class AcpError extends Error {
 }
 
 
-// JSON-RPC 2.0 over an `agy acp` child's stdio, one JSON message per line.
+const lastLine = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").trim().split("\n").pop();
+
+// JSON-RPC 2.0 over an ACP agent's stdio (`agy acp`, `codex-acp`), one JSON message per line.
 export class AcpClient {
   proc: Subprocess<"pipe", "pipe", "pipe">;
   private nextId = 1;
@@ -23,13 +25,13 @@ export class AcpClient {
   exited = false;
   stderr = "";
 
-  constructor(cwd: string, env: Record<string, string | undefined>, args: string[] = []) {
-    this.proc = Bun.spawn([AGY, "acp", ...args], { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  constructor(cwd: string, env: Record<string, string | undefined>, cmd: string[] = [AGY, "acp"], readonly name = "agy") {
+    this.proc = Bun.spawn(cmd, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     this.read();
     this.readErr();
     this.proc.exited.then((code) => {
       this.exited = true;
-      for (const w of this.waiters.values()) { clearTimeout(w.timer); w.reject(new Error(`agy exited (${code})${this.stderr ? `: ${this.stderr.trim().split("\n").pop()}` : ""}`)); }
+      for (const w of this.waiters.values()) { clearTimeout(w.timer); w.reject(new Error(`${name} exited (${code})${this.stderr ? `: ${lastLine(this.stderr)}` : ""}`)); }
       this.waiters.clear();
       this.onExit(code);
     });
@@ -89,7 +91,7 @@ export class AcpClient {
   }
 
   request<T = any>(method: string, params: Msg, timeoutMs?: number): Promise<T> {
-    if (this.exited) return Promise.reject(new Error("agy isn't running"));
+    if (this.exited) return Promise.reject(new Error(`${this.name} isn't running`));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const w: Waiter = { resolve, reject };
@@ -103,12 +105,16 @@ export class AcpClient {
     this.write({ jsonrpc: "2.0", method, params });
   }
 
-  initialize() {
+  get lastError() {
+    return lastLine(this.stderr) ?? "";
+  }
+
+  initialize(timeoutMs = 30_000) {
     return this.request("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "herdr-chat", version: "1" },
-    }, 30_000);
+    }, timeoutMs);
   }
 
   kill() {

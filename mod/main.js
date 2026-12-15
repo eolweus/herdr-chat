@@ -45,6 +45,8 @@ function run(argv) {
   return !d.isNil() && d.writeToFileAtomically(argv[0], true);
 }`;
 const CYCLE = ["default", "acceptEdits", "plan", "auto"];
+// Our own commands and the capability each needs.
+const OURS = { btw: "side", mcp: "mcp", move: "move" };
 
 const ago = (ms) => {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -118,7 +120,7 @@ export default class HerdrChat extends View {
     this.stick = true;
     this.pane = null;
     this.scroll = ScrollHandle.new();
-    this.makeInput(`Ask ${p.backend === "agy" ? "Antigravity" : "Claude"}…`);
+    this.makeInput(`Ask ${AGENTS[p.backend ?? "claude"] ?? "Claude"}…`);
     if (p.draft) this.setDraft(p.draft);
     else cx.spawn(async (cx) => {
       const text = await loadBox(this.key);
@@ -197,9 +199,9 @@ export default class HerdrChat extends View {
     return Boolean(this.state.session) || this.items.length > 0;
   }
 
-  // Antigravity chats run over ACP, which has no MCP management, rewind, fork or side chat.
-  claudeOnly() {
-    return this.state.backend !== "agy";
+  // What the chat's backend has (engine/src/caps.ts); an engine too old to say only knows Claude and Antigravity.
+  has(cap) {
+    return this.state.caps ? Boolean(this.state.caps[cap]) : this.state.backend !== "agy";
   }
 
   outputs() {
@@ -258,7 +260,7 @@ export default class HerdrChat extends View {
     const s = this.state;
     const data = {
       key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), branch: this.branch ?? null,
-      model: s.model, mode: s.mode, usage: s.usage ?? null, context: s.context, outputs: this.outputs(), related: this.related(), mcp: s.mcp ?? [], remote: s.remote ?? null, remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null, title: s.title ?? null,
+      model: s.model, mode: s.mode, usage: s.usage ?? null, context: s.context, outputs: this.outputs(), related: this.related(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null, title: s.title ?? null,
     };
     const json = JSON.stringify(data);
     if (json === this.published && shared(`herdr-chat:info:${this.pane}`)) return;
@@ -644,9 +646,9 @@ export default class HerdrChat extends View {
     // Herdr says "focus" (popup closed, pane.go) and hands over the pane before the keyboard, so keep claiming it briefly.
     if (c === "focus" && (!this.pane || this.visible())) { this.input.focus(); this.claimUntil = Date.now() + 1000; }
     else if (c === "edit" && this.pane && focused()?.pane === this.pane) this.editDraft(cx).catch((e) => { this.editor = null; notify({ title: "Couldn't open the editor", body: String(e?.message ?? e), level: "error" }); });
-    else if (c === "remote" && this.active()) this.setRemote(!this.state.remote, cx);
+    else if (c === "remote" && this.active() && this.has("remote")) this.setRemote(!this.state.remote, cx);
     else if (c === "compact" && this.active()) this.send({ type: "prompt", text: "/compact", images: [] });
-    else if (c === "mcp" && this.active() && this.claudeOnly()) this.openMcp(null);
+    else if (c === "mcp" && this.active() && this.has("mcp")) this.openMcp(null);
     else if (c === "reload" && (this.findPane(), this.pane && focused()?.pane === this.pane)) this.reload();
     else if (c === "find" && this.mineFocused()) this.find.show(cx);
     else if (c === "signin" && shared("herdr-chat:signin")?.key === this.key) this.signIn(shared("herdr-chat:signin").server);
@@ -915,9 +917,8 @@ export default class HerdrChat extends View {
     const tok = this.slashToken();
     if (!tok || tok.start === this.dismissed) return [];
     const q = tok.q.toLowerCase();
-    const all = [...(this.state.commands ?? []).filter((c) => c.name !== "mcp" && c.name !== "btw" && c.name !== "model" && c.name !== "clear"), { name: "clear", description: "Start a new conversation in this pane; the old one stays in history", hint: "" }, { name: "model", description: "Switch model, or agent (Claude or Antigravity) before the first message", hint: "[model]" }, { name: "btw", description: "Ask on the side, in a read-only copy of this chat that doesn't interrupt it or end up in it (Cmd-;)", hint: "[question]" }, { name: "mcp", description: "Manage MCP servers", hint: "" }, { name: "restart-engine", description: "Restart a machine's chat engine, or all of them, copying the code there first if it's remote (stops running turns)", hint: "[machine|all]" }, { name: "since", description: `Turn the "Since you left" catch-up ${this.sinceOn() ? "off" : "on"} in all chats`, hint: "" }, { name: "vim", description: `Turn vim keys in this box ${this.vimOn() ? "off" : "on"}`, hint: "" }, { name: "reload", description: "Reopen this chat in the same pane so it picks up new herdr-chat code, or every chat (all) or every chat on a machine", hint: "[all|machine]" }, { name: "move", description: "Move this chat to another machine: the conversation continues there and this pane closes", hint: "<machine> [folder] [--force]" }];
-    const ours = ["btw", "mcp", "move"];
-    const list = this.claudeOnly() ? all : all.filter((c) => !ours.includes(c.name) || (this.state.commands ?? []).some((x) => x.name === c.name));
+    const all = [...(this.state.commands ?? []).filter((c) => c.name !== "mcp" && c.name !== "btw" && c.name !== "model" && c.name !== "clear"), { name: "clear", description: "Start a new conversation in this pane; the old one stays in history", hint: "" }, { name: "model", description: `Switch model, or agent (${Object.values(AGENTS).join(", ")}) before the first message`, hint: "[model]" }, { name: "btw", description: "Ask on the side, in a read-only copy of this chat that doesn't interrupt it or end up in it (Cmd-;)", hint: "[question]" }, { name: "mcp", description: "Manage MCP servers", hint: "" }, { name: "restart-engine", description: "Restart a machine's chat engine, or all of them, copying the code there first if it's remote (stops running turns)", hint: "[machine|all]" }, { name: "since", description: `Turn the "Since you left" catch-up ${this.sinceOn() ? "off" : "on"} in all chats`, hint: "" }, { name: "vim", description: `Turn vim keys in this box ${this.vimOn() ? "off" : "on"}`, hint: "" }, { name: "reload", description: "Reopen this chat in the same pane so it picks up new herdr-chat code, or every chat (all) or every chat on a machine", hint: "[all|machine]" }, { name: "move", description: "Move this chat to another machine: the conversation continues there and this pane closes", hint: "<machine> [folder] [--force]" }];
+    const list = all.filter((c) => !OURS[c.name] || this.has(OURS[c.name]) || (this.state.commands ?? []).some((x) => x.name === c.name));
     const starts = list.filter((c) => c.name.toLowerCase().startsWith(q));
     const contains = list.filter((c) => !c.name.toLowerCase().startsWith(q) && (c.name + " " + c.description).toLowerCase().includes(q));
     // MCP servers' prompts all start "mcp__" and would bury /mcp and the rest unless asked for.
@@ -944,8 +945,9 @@ export default class HerdrChat extends View {
 
   submit(cx, priority) {
     const text = unflattenRefs(this.input.value()).trim();
-    if (!this.claudeOnly() && /^\/(mcp|move|btw)\b/.test(text) && !(this.state.commands ?? []).some((c) => text.startsWith(`/${c.name}`))) {
-      return notify({ title: `${text.split(/\s/)[0]} isn't available in Antigravity chats`, level: "warning" });
+    const ours = text.match(/^\/(mcp|move|btw)\b/)?.[1];
+    if (ours && !this.has(OURS[ours]) && !(this.state.commands ?? []).some((c) => text.startsWith(`/${c.name}`))) {
+      return notify({ title: `/${ours} isn't available in ${this.agent()} chats`, level: "warning" });
     }
     const model = text.match(/^\/model(?:\s+(.+))?$/);
     if (model) {
@@ -1203,7 +1205,7 @@ export default class HerdrChat extends View {
 
   // A worktree can only be chosen before the session starts, in a git repo.
   canWorktree() {
-    return this.claudeOnly() && Boolean(this.branch) && !this.state.session && !this.state.busy && !this.items.length;
+    return this.has("worktree") && Boolean(this.branch) && !this.state.session && !this.state.busy && !this.items.length;
   }
 
   toggleWorktree(cx) {
@@ -1430,7 +1432,7 @@ export default class HerdrChat extends View {
       .on_mouse_down("left", (_e, cx) => { s.pressed = true; cx.stop_propagation(); })
       .on_mouse_down_out((_e, cx) => { if (this.selection === s) { this.selection = null; cx.notify(); } })
       .child(btn("sel-quote", "Quote", "Quote this in your message, with a reply of its own", (cx) => this.addQuote(s.text, cx)))
-      .when(this.claudeOnly(), (el) => el.child(btn("sel-side", "Ask aside", "Ask about this in the side chat", (cx) => { this.selection = null; this.side.quote(s.text, cx); })));
+      .when(this.has("side"), (el) => el.child(btn("sel-side", "Ask aside", "Ask about this in the side chat", (cx) => { this.selection = null; this.side.quote(s.text, cx); })));
   }
 
 

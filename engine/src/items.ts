@@ -1,3 +1,5 @@
+import type { Caps } from "./caps";
+
 export type Image = { type: string; data: string };
 
 /** skipped: the CLI left it unrun because the turn paused first, as for a question. */
@@ -40,6 +42,8 @@ export type Item =
       plan?: string;
       remember: boolean;
       state: "pending" | "allowed" | "denied" | "withdrawn";
+      /** The screening model's verdict, for handoff chats on backends without auto mode's checks. */
+      screen?: { ok: boolean; reason?: string };
     }
   | {
       id: string;
@@ -91,8 +95,9 @@ export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 export type Task = { id: string; type: string; description: string };
 
 export type State = {
-  /** "claude" (Agent SDK) or "agy" (Antigravity over ACP). */
+  /** "claude" (Agent SDK), "agy" (Antigravity over ACP) or "codex" (Codex over ACP). */
   backend: string;
+  caps: Caps;
   busy: boolean;
   status: string | null;
   mode: string;

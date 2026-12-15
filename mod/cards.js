@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { codeBlock, diffBlock, markdown } from "./markdown.js";
+import { AGENTS } from "./composer.js";
 
 function button(id, label, t, kind, fn) {
   const primary = kind === "primary";
@@ -23,7 +24,7 @@ export function permissionCard(item, t, view) {
     const ok = item.state === "allowed";
     return h_flex().w_full().px(22).py(4).gap(8).items_center().text_size(12.5).text_color(t.dim).min_w(0)
       .child(div().flex_none().text_color(ok ? t.done : t.blocked).child(ok ? "✓" : "✕"))
-      .child(div().flex_none().child(`${ok ? "Allowed" : "Denied"} ${item.tool}`))
+      .child(div().flex_none().child(`${ok ? item.screen?.ok ? "Screened and allowed" : "Allowed" : "Denied"} ${item.tool}`))
       .child(div().flex_1().min_w(0).truncate().child(item.meta));
   }
   const title = item.tool === "ExitPlanMode" ? (pending ? "Ready to code?" : "Plan") : `Allow ${item.tool}?`;
@@ -31,6 +32,7 @@ export function permissionCard(item, t, view) {
     .child(h_flex().gap(8).items_baseline().min_w(0)
       .child(div().flex_none().text_size(13.5).font_semibold().child(title))
       .when(Boolean(item.meta), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(item.meta))))
+    .when(Boolean(item.screen && !item.screen.ok), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(`The screen asks you: ${item.screen.reason}`)))
     .when(Boolean(item.plan), (el) => el.child(div().max_h(420).overflow_hidden().child(markdown(item.id, item.plan, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))))
     .when(Boolean(item.detail) && ["Edit", "MultiEdit", "Write"].includes(item.tool), (el) => el.child(diffBlock(item.detail, t, view.mono, 24)))
     .when(Boolean(item.detail) && !["Edit", "MultiEdit", "Write"].includes(item.tool) && Boolean(view.codes.peek(`detail:${item.id}`)), (el) =>
@@ -263,7 +265,7 @@ export function handoffCard(h, t, view) {
     .child(div().text_size(12.5).text_color(t.blocked).child(`Held: ${h.state?.held ?? "waiting for approval"}`))
     .child(v_flex().gap(3).children([
       row("From", h.from), row("To", h.to), row("Project", h.project), row("Branch", h.worktree), row("Kind", h.kind ?? "once"),
-      row("Base", h.base), row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null),
+      row("Agent", h.backend ? AGENTS[h.backend] ?? h.backend : null), row("Base", h.base), row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null),
       row("Closes", h.self_close ? "itself after replying done" : null), row("Files", files || null),
     ].filter(Boolean)))
     .child(div().text_size(11.5).text_color(t.dim).child(`The exact text the chat will get, ${h.body?.length ?? 0} characters:`))

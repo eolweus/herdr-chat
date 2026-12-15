@@ -13,6 +13,7 @@ import { memoryOf, type Proc, type Server } from "./memory";
 import { SideChat } from "./side";
 import { relatedStore } from "./related";
 import { agyModels, claudeModels, saveClaudeModels } from "./agy-cache";
+import { codexModels } from "./codex-cache";
 
 export type Client = { send(o: unknown): void };
 
@@ -158,7 +159,7 @@ export class Session {
     this.n = new Normalizer(cwd);
     this.n.state.session = sessionId;
     this.n.state.commands = knownCommands;
-    this.n.state.models = [...knownModels, ...agyModels()];
+    this.n.state.models = [...knownModels, ...agyModels(), ...codexModels()];
     this.n.state.mode = defaultMode();
     this.n.state.effort = userSettings().effortLevel ?? null;
   }
@@ -599,7 +600,7 @@ export class Session {
         knownModels = models.map((m) => ({ value: m.value, name: m.displayName, description: m.description, efforts: m.supportedEffortLevels ?? [], resolved: m.resolvedModel ?? m.value, fast: Boolean(m.supportsFastMode), backend: "claude" }));
         saveClaudeModels(knownModels);
       }
-      this.n.setState({ commands: knownCommands, models: [...knownModels, ...agyModels()] });
+      this.n.setState({ commands: knownCommands, models: [...knownModels, ...agyModels(), ...codexModels()] });
       this.schedule();
     } catch {}
   }

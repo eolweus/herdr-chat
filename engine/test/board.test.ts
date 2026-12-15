@@ -8,7 +8,8 @@ process.env.HERDR_CHAT_BOARD = `${tmp}/board.db`;
 process.env.HERDR_CHAT_BOARD_FILES = `${tmp}/files`;
 process.env.HERDR_CHAT_AUDIT = `${dir}/audit-board.jsonl`;
 let verdict: string | null = null;
-mock.module("../src/screen", () => ({ screen: async () => verdict }));
+const realScreen = await import("../src/screen");
+mock.module("../src/screen", () => ({ ...realScreen, screen: async () => verdict }));
 const k = await import("../src/keys");
 const board = await import("../src/board");
 const was = process.env.HERDR_MACHINE;
@@ -108,6 +109,13 @@ test("a chat started by a handoff passes its depth on", () => {
   const second = board.post({ to: "munin", body: "b", parent: `board:${first.id}` });
   const third = board.post({ to: "munin", body: "c", parent: `board:${second.id}` });
   expect([first.hops, second.hops, third.hops]).toEqual([0, 1, 2]);
+});
+
+test("a handoff can name the backend that runs it, and nothing else in that field", () => {
+  expect(board.post({ to: "munin", body: "a", backend: "codex" }).backend).toBe("codex");
+  expect(() => board.post({ to: "munin", body: "a", backend: "codex; rm -rf ~" })).toThrow(/bad backend/);
+  expect(board.receive("munin", { msg: from("munin", { backend: "Codex --yolo" }) })).toMatchObject({ error: expect.stringMatching(/bad backend/) });
+  expect(board.receive("munin", { msg: from("munin", { backend: "codex" }) })).toEqual({ ok: true });
 });
 
 test("attachments are served in chunks to the machine they were sent to, and nobody else", () => {
