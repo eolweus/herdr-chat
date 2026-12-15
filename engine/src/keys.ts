@@ -258,6 +258,8 @@ export function setMembers(list: MemberList): { ok: true; pinned: boolean } {
   return { ok: true, pinned: !pinned };
 }
 
+export const appPinned = () => existsSync(APP_PUB);
+
 export function member(machine: string) {
   return currentMembers()?.members.find((m) => m.machine === machine) ?? null;
 }

@@ -74,6 +74,8 @@ test("a burst pauses the sender until cleared, but its replies still go", () => 
   expect(c.sent.length).toBe(before + 1);
   hub.clearWarnings("b");
   expect((hub.status() as any).paused).toEqual([]);
+  send(b, "b", "c", "read");
+  expect((hub.status() as any).paused).toEqual([]);
 });
 
 test("refused joins are counted", () => {
@@ -93,8 +95,11 @@ test("after the hub moves, a member that still knocks gets the newer list and is
   hub.membersChanged();
   expect(hub.serving()).toBe(false);
   expect(b.closed?.[0]).toBe(4005);
-  const late = socket();
-  hub.hubOpen(late as any);
-  expect(late.sent[0]).toMatchObject({ type: "moved", list: { hub: { machine: "b" } } });
+  const stranger = socket();
+  hub.hubOpen(stranger as any);
+  hub.hubMessage(stranger as any, JSON.stringify({ type: "join", machine: "c", sig: "forged" }));
+  expect(stranger.sent.some((m) => m.type === "moved")).toBe(false);
+  const late = join("c");
+  expect(late.sent.find((m) => m.type === "moved")).toMatchObject({ list: { hub: { machine: "b" } } });
   expect(late.closed).toEqual([4005, "the hub moved to b"]);
 });

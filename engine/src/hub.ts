@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createCipheriv, createDecipheriv, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import type { ServerWebSocket } from "bun";
-import { boxSecret, currentMembers, HUB_URL, kindOf, loadPub, member, setMembers, signAs, verifyFrom, writeSecret, type MemberList } from "./keys";
+import { appPinned, boxSecret, currentMembers, HUB_URL, kindOf, loadPub, member, setMembers, signAs, verifyFrom, writeSecret, type MemberList } from "./keys";
 
 const DIR = process.env.HERDR_CHAT_CONFIG ?? `${process.env.HOME}/.config/herdr-chat`;
 const CONFIG = `${DIR}/hub.json`;
@@ -100,7 +100,18 @@ type Warning = { machine: string; rule: "burst" | "new-pair" | "chain" | "failed
 const relays: Relay[] = [];
 const failedJoins: { machine: string; at: number }[] = [];
 let warnings: Warning[] = [];
-const paused = new Set<string>();
+const cleared = new Map<string, number>();
+let pausedSet: Set<string> | null = null;
+const PAUSED = () => `${state()}/hub-paused.json`;
+// Pauses outlive a restart of the hub; only clearing lifts them.
+function pausedNow() {
+  if (pausedSet) return pausedSet;
+  try { pausedSet = new Set(JSON.parse(readFileSync(PAUSED(), "utf8"))); } catch { pausedSet = new Set(); }
+  return pausedSet;
+}
+function savePaused() {
+  try { mkdirSync(state(), { recursive: true }); writeFileSync(PAUSED(), JSON.stringify([...pausedNow()])); } catch {}
+}
 let pairs: { created: number; seen: string[] } | null = null;
 const PAIRS = () => `${state()}/hub-pairs.json`;
 
@@ -115,7 +126,7 @@ function warn(w: Omit<Warning, "at">, pause = false) {
   const at = Date.now();
   if (warnings.some((x) => x.machine === w.machine && x.rule === w.rule && x.detail === w.detail && at - x.at < HOUR)) return;
   warnings = [...warnings.filter((x) => at - x.at < 24 * HOUR), { ...w, at }].slice(-200);
-  if (pause) paused.add(w.machine);
+  if (pause) { pausedNow().add(w.machine); savePaused(); }
   console.warn(`hub: ${w.machine}: ${w.detail}${pause ? " (paused)" : ""}`);
   try { mkdirSync(state(), { recursive: true }); appendFileSync(`${state()}/hub-warnings.jsonl`, JSON.stringify({ ...w, at, paused: pause }) + "\n"); } catch {}
 }
@@ -128,8 +139,9 @@ function record(e: Pick<Envelope, "from" | "to" | "kind">) {
   while (relays.length && now - relays[0]!.at > HOUR) relays.shift();
   relays.push({ from: e.from, to: e.to, kind: e.kind, at: now });
   if (!counted(e.kind)) return;
-  const recent = relays.filter((r) => r.from === e.from && counted(r.kind) && now - r.at < BURST.ms).length;
-  if (recent > BURST.n) warn({ machine: e.from, rule: "burst", detail: `${recent} reads and handoffs in ${BURST.ms / 60_000} min` }, true);
+  const since = Math.max(now - BURST.ms, cleared.get(e.from) ?? 0);
+  const recent = relays.filter((r) => r.from === e.from && counted(r.kind) && r.at > since).length;
+  if (recent > BURST.n) warn({ machine: e.from, rule: "burst", detail: `over ${BURST.n} reads and handoffs in ${BURST.ms / 60_000} min` }, true);
   const known = knownPairs(), pair = `${e.from}>${e.to}`;
   if (!known.seen.includes(pair)) {
     known.seen.push(pair);
@@ -162,12 +174,14 @@ function activity() {
   return out;
 }
 
-const watch = () => ({ activity: activity(), warnings, paused: [...paused] });
+const watch = () => ({ activity: activity(), warnings, paused: [...pausedNow()] });
 
 // Clears a machine's warnings and lets it send again, after you've looked.
 export function clearWarnings(machine: string) {
   warnings = warnings.filter((w) => w.machine !== machine);
-  paused.delete(machine);
+  cleared.set(machine, Date.now());
+  pausedNow().delete(machine);
+  savePaused();
   broadcast();
   return watch();
 }
@@ -199,7 +213,7 @@ function moveAway(ws: ServerWebSocket<HubData>) {
 }
 
 export function hubOpen(ws: ServerWebSocket<HubData>) {
-  if (!serving()) return moveAway(ws);
+  if (!serving() && !listDecides()) return ws.close(4004, "this engine isn't a hub");
   ws.send(JSON.stringify({ type: "challenge", nonce: ws.data.nonce, hub: me() }));
 }
 
@@ -211,6 +225,8 @@ export function hubMessage(ws: ServerWebSocket<HubData>, raw: string) {
       if (/^[\w.-]{1,64}$/.test(m.machine)) joinFailed(m.machine);
       return ws.close(4003, "not a member");
     }
+    // Only a member that proved itself learns where the hub went, and the list that says so.
+    if (!serving()) return moveAway(ws);
     conns.get(m.machine)?.close(4000, "replaced by a newer connection");
     ws.data.machine = m.machine;
     conns.set(m.machine, ws);
@@ -225,7 +241,7 @@ export function hubMessage(ws: ServerWebSocket<HubData>, raw: string) {
   const e = m.env as Envelope;
   // Only the hub's word that a member sent it is checked here; receivers check everything again.
   if (e?.from !== ws.data.machine || !verifyFrom(e.from, unsigned(e), e.sig)) return ws.close(4003, "envelope not signed by this member");
-  if (paused.has(e.from) && e.kind !== "reply") return ws.send(JSON.stringify({ type: "undeliverable", id: e.id, to: e.to, reason: `the hub paused ${e.from} until you look at it in the Machines tab` }));
+  if (pausedNow().has(e.from) && e.kind !== "reply") return ws.send(JSON.stringify({ type: "undeliverable", id: e.id, to: e.to, reason: `the hub paused ${e.from} until you look at it in the Machines tab` }));
   if (e.to === me()) {
     record(e);
     return void deliver(e, (r) => ws.send(JSON.stringify({ type: "deliver", env: r })));
@@ -255,8 +271,9 @@ export function membersChanged() {
   if (client && client === before) client.restart();
 }
 
+// The hub isn't authenticated, so a list from it is only taken where the app's key is already pinned.
 function adopt(list: MemberList | undefined) {
-  if (!list) return false;
+  if (!list || !appPinned()) return false;
   try { setMembers(list); } catch { return false; }
   console.log(`hub: took a newer member list from the hub${list.hub ? ` (hub: ${list.hub.machine})` : ""}`);
   membersChanged();
