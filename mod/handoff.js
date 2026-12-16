@@ -163,6 +163,15 @@ function messagePopover(view, meta, c, t) {
           : div().text_size(12.5).text_color(t.dim).child(text === "" ? "The original message isn't on this machine any more." : "Loading…"))));
 }
 
+// However it was closed (here, from the sidebar, or by the agent after its turn), a handoff seen open closes its tab.
+export function closeWhenEnded(view) {
+  if (!view.handoff || !view.pane) return;
+  const h = live().find((x) => x.key === view.key && (x.machine ?? null) === (view.machine ?? null));
+  if (!h) return;
+  if (h.state !== "closed") { view.sawOpen = true; return; }
+  if (view.sawOpen) { view.sawOpen = false; run("pane.close", { pane: view.pane }); }
+}
+
 export function handoffStrip(view, t) {
   const meta = view.handoff;
   if (!meta) return null;

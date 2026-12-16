@@ -16,7 +16,7 @@ import { Panel } from "./panel.js";
 import { FileView } from "./fileview.js";
 import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
-import { handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
+import { closeWhenEnded, handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
 import { moveChat } from "./move.js";
 import { McpDialog } from "./mcp.js";
 import { AGENTS, agentIcon, availableModes, modelLabel } from "./composer.js";
@@ -616,6 +616,7 @@ export default class HerdrChat extends View {
     this.checkReload();
     this.takeAttach();
     this.takeDocs(cx);
+    closeWhenEnded(this);
     if (this.links.pending.size) cx.spawn(async (cx) => { if (await this.links.check(this.cwd, this.machine)) cx.notify(); });
     const shown = this.visible();
     this.shownSince = shown ? this.shownSince ?? Date.now() : null;
