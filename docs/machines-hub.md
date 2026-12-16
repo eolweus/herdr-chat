@@ -26,7 +26,7 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 
 ## Handoffs
 
-`handoff` hands a task from a chat to an agent on another machine, or on the same one, and carries the replies back. Each engine keeps the messages it sent or received in SQLite (`~/.local/state/herdr-chat/handoffs.db`); `handoff` only talks to the local engine. (It was called `board` before; that name still works.)
+`handoff` hands a task from a chat to an agent on another machine, or on the same one, and carries the replies back. Each engine keeps the messages it sent or received in SQLite (`~/.local/state/herdr-chat/handoffs.db`); `handoff` only talks to the local engine.
 
 | Endpoint | Does |
 |---|---|
@@ -133,7 +133,7 @@ Mods can't draw lines, so the tab writes them as an SVG into `data/machines/` in
 | WebSocket `/` | The chat pane | Chats: `open`, `prompt`, history, settings |
 | `/api/handoff`, `/api/handoffs`, `/api/handoffs/close`, `/api/pending`, `/api/prompt`, `/api/result`, `/api/answer`, `/api/close`, `/api/adopt`, `/api/related`, `/api/show`, `/api/status`, `/api/agents` | `handoff`, the sidebar, `/move` | Starting, tracking and closing chats. What other mods may use is in [for-mods.md](for-mods.md). |
 | `POST /api/read` `{kind, machine, target, opts}` | `herdr-ref` | Reads a chat through its backend, or forwards the read through the hub |
-| `/api/messages/*` (`/api/board/*` still works) | `handoff` | See [Handoffs](#handoffs) |
+| `/api/messages/*` | `handoff` | See [Handoffs](#handoffs) |
 | `GET /api/keys`, `POST /api/keys/hardware` | `herdr-members`, through the app | This machine's name and public keys; making its hardware key |
 | `POST /api/members/sign` | `herdr-members`, on the app's computer only | Signs the member list with the app key |
 | `POST /api/members/set`, `GET /api/members` | `herdr-members` | Verifies and stores a signed member list; reads it |

@@ -44,7 +44,7 @@ For more machines, and handoffs between them, see [SETUP.md](SETUP.md) from step
 
 - `engine/`: the Bun server that runs the sessions, one per machine.
 - `mod/` and `history/`: the Herdr mods for chats and chat history.
-- `bin/`: `handoff` (handoffs between chats and machines; `board` is its old name), `herdr-ref` (read a chat, terminal or file from a copied
+- `bin/`: `handoff` (handoffs between chats and machines), `herdr-ref` (read a chat, terminal or file from a copied
   reference), and `herdr-members` and `herdr-hub` (who belongs, and the hub between machines).
 - `skills/machine-handoff`: tells an agent how to hand work to another machine with `handoff`.
 - `helpers/`: Secure Enclave and TPM helpers for hardware-backed machine keys.
