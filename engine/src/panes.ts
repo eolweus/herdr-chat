@@ -22,6 +22,9 @@ for (const old of Object.keys(panes)) {
   if (key !== old && !panes[key]) panes[key] = panes[old]!;
   if (key !== old) delete panes[old];
 }
+for (const p of Object.values(panes)) {
+  if (p.handoff?.from) p.handoff.from = p.handoff.from.replace("/chat:board:", "/chat:handoff:");
+}
 
 export function savePanes() {
   if (REPLAY) return;
