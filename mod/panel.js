@@ -2,8 +2,8 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, theme } from "herdr";
 import { openFile } from "./filelinks.js";
-import { TerminalSession } from "./terminal.js";
-import { agentIcon, machineColor } from "./composer.js";
+import { TERMINAL_APPS, terminalFor } from "./terminal.js";
+import { AGENTS, agentIcon, machineColor } from "./composer.js";
 import { details } from "./chats.js";
 import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, taskBody, taskHead, taskIcon } from "./task.js";
 
@@ -31,7 +31,7 @@ const POP_H = 460;
 
 const COLORS = { messages: "ansi4", mcp_tools: "ansi1", system_tools: "ansi2", skills: "ansi3", custom_agents: "ansi5", memory_files: "ansi6" };
 
-// Chats publish themselves to shared "herdr-chat:chats" and `details` (by chat key); Claude Code terminals are read from
+// Chats publish themselves to shared "herdr-chat:chats" and `details` (by chat key); Claude Code and Codex terminals are read from
 // their transcript. The panel follows the focused one, else the last one it showed in the focused tab.
 export class Panel {
   constructor(cx) {
@@ -81,7 +81,7 @@ export class Panel {
   current() {
     const f = focused();
     const chats = panes().filter((p) => p.mod === "herdr-chat" && p.tab === f?.tab).map((p) => p.pane);
-    const tuis = agents().filter((a) => a.app === "claude-code" && a.tab === f?.tab);
+    const tuis = agents().filter((a) => a.app in TERMINAL_APPS && a.tab === f?.tab);
     const all = [...chats, ...tuis.map((a) => a.pane)];
     const pick = all.includes(f?.pane) ? f.pane : all.includes(this.last) ? this.last : all[0];
     if (pick !== this.last) { this.last = pick; this.watch = null; }
@@ -90,9 +90,9 @@ export class Panel {
     if (!tui) {
       const c = shared("herdr-chat:chats")?.[pick];
       const d = details.get(c?.key);
-      return c && { ...c, ...d, tasks: d?.tasks ?? c.tasks };
+      return c && { ...c, ...d, tasks: d?.tasks ?? c.tasks, todos: c.todos ?? d?.todos };
     }
-    if (!this.terms.has(tui.address)) this.terms.set(tui.address, new TerminalSession(tui.address));
+    if (!this.terms.has(tui.address)) this.terms.set(tui.address, terminalFor(tui.app, tui.address));
     const term = this.terms.get(tui.address);
     if (this.watch !== term) { this.watch = term; this.poll(); }
     return term.data;
@@ -157,12 +157,13 @@ export class Panel {
       .child(div().size(10).rounded(5).bg(on ? t.solid_foreground : t.dim));
     const root = v_flex().id("chat-panel").size_full().bg(t.background).text_color(t.foreground).overflow_y_scrollbar();
     if (!a) return root.child(v_flex().size_full().items_center().justify_center().gap(6).p(16)
-      .child(svg("icons/claude.svg").size(22).text_color(t.dim))
+      .child(svg("mods/herdr-chat/icons/bot.svg").size(22).text_color(t.dim))
       .child(div().text_size(12.5).text_color(t.muted).child("No session"))
-      .child(div().text_size(12).text_color(t.dim).text_center().child("Open a Claude chat in this tab to see its details here.")));
+      .child(div().text_size(12).text_color(t.dim).text_center().child("Open a chat, Claude Code or Codex in this tab to see its details here.")));
 
+    const agent = AGENTS[a.backend ?? "claude"] ?? "The agent";
     const env = section("environment", "Environment", () => body()
-      .when(Boolean(a.terminal || a.title), (el) => el.child(row("square-pen", a.terminal ? (a.title ? `Terminal · ${a.title}` : "Claude Code in a terminal") : a.title)))
+      .when(Boolean(a.terminal || a.title), (el) => el.child(row("square-pen", a.terminal ? (a.title ? `Terminal · ${a.title}` : `${a.backend === "codex" ? "Codex" : "Claude Code"} in a terminal`) : a.title)))
       .child(row(a.machine ? "server" : "monitor", a.machine ?? "This computer",
         machineColor(a.machine) ? div().size(8).rounded(4).bg(machineColor(a.machine)) : null))
       .child(row("folder", a.folder ?? "No folder"))
@@ -224,14 +225,14 @@ export class Panel {
         .child(choice(`${prefix}-${i}-terminal`, "Terminal browser", o.path, "terminal"))));
     const docs = (a.outputs ?? []).filter((o) => DOCS.test(o.path));
     const outputs = section("outputs", "Outputs", () => body()
-      .when(!docs.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Documents, pages and PDFs Claude writes show up here.")))
+      .when(!docs.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(`Documents, pages and PDFs ${agent} writes show up here.`)))
       .children(docs.map((o, i) => file(o, i, "out"))),
       { extra: docs.length ? div().text_size(12).text_color(t.dim).child(String(docs.length)) : null });
     const attach = (change) => setShared("herdr-chat:attach", [...(shared("herdr-chat:attach") ?? []), { pane: a.pane, at: Date.now(), ...change }]);
     const addDocs = async () => { for (const path of (await pickFiles({ multiple: true }).catch(() => null)) ?? []) attach({ path, machine: null }); };
     const rel = a.related ?? [];
     const related = a.pane ? section("related", "Related docs", () => body()
-      .when(!rel.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Right-click a file in the Files panel, or ask Claude to attach one.")))
+      .when(!rel.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(`Right-click a file in the Files panel, or ask ${agent} to attach one.`)))
       .children(rel.map((r, i) => h_flex().id(`rel-${i}`).gap(10).items_center().min_w(0).text_size(12.5).py(2).rounded(6)
         .cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => openFile(cx, r.path, r.machine ?? null, { beside: a.pane ?? null }))
@@ -295,7 +296,7 @@ export class Panel {
     const part = (i) => t[PARTS[i % PARTS.length]] ?? t.dim;
     const memory = a.terminal ? null : section("memory", "Memory", () => body()
       .when(!m, (el) => el.child(div().text_size(12).text_color(t.dim)
-        .child("Claude stops after 5 idle minutes, or sooner when other chats need room, and starts again when you open the chat.")))
+        .child(`${agent} stops after 5 idle minutes${a.backend === "claude" ? ", or sooner when other chats need room," : ""} and starts again when you open the chat.`)))
       .when(Boolean(m), (el) => el
         .child(h_flex().w_full().h(6).rounded(3).bg(t.raised).overflow_hidden()
           .children(m.parts.map((p, i) => div().h_full().flex_basis(0).flex_grow(Math.max(p.mb, 1)).bg(part(i)))))
