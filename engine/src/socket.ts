@@ -9,7 +9,7 @@ import { summarize } from "./summary";
 import type { Cleared } from "./items";
 import { LEARNED_FILE, NAME as MACHINE_NAME } from "./machine";
 import { HOME, REPLAY, authed } from "./config";
-import { canonKey, open, panes, remember, savePanes, sessions, withHandoffs } from "./panes";
+import { open, panes, remember, savePanes, sessions, withHandoffs } from "./panes";
 import { reopen as reopenHandoff } from "./handoffs";
 
 // A chat pane's connection: what it has open, and whether it gave the token.
@@ -53,7 +53,7 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
   if (m.type === "open") {
     if (m.machine) nameMachine(String(m.machine));
     d.session?.detach(d.client);
-    const key = canonKey(String(m.key || crypto.randomUUID()));
+    const key = String(m.key || crypto.randomUUID());
     const s = open(key, String(m.cwd || HOME), m.backend ? String(m.backend) : undefined);
     d.session = s;
     console.log(`open ${s.key}`);

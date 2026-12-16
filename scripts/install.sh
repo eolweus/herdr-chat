@@ -126,11 +126,6 @@ fi
 # The handoff listener starts handoffs that arrive for this machine.
 listen="export PATH='$cfg/bin:$bin:$HOME/.local/bin':\$PATH; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; exec '$root/bin/handoff' listen"
 if [[ -n $mac ]]; then
-  # Named board before the rename.
-  if [[ -f ~/Library/LaunchAgents/com.herdr-chat.board.plist ]]; then
-    launchctl bootout gui/$(id -u)/com.herdr-chat.board 2>/dev/null || true
-    rm ~/Library/LaunchAgents/com.herdr-chat.board.plist
-  fi
   plist=~/Library/LaunchAgents/com.herdr-chat.handoffs.plist
   cat > $plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -150,10 +145,6 @@ EOF
   relaunch com.herdr-chat.handoffs $plist
   echo "handoffs: launchd com.herdr-chat.handoffs, log ~/Library/Logs/herdr-chat-handoffs.log"
 elif [[ -n $systemd ]]; then
-  if [[ -f ~/.config/systemd/user/herdr-chat-board.service ]]; then
-    systemctl --user disable --now herdr-chat-board.service >/dev/null 2>&1 || true
-    rm ~/.config/systemd/user/herdr-chat-board.service
-  fi
   cat > ~/.config/systemd/user/herdr-chat-handoffs.service <<EOF
 [Unit]
 Description=herdr-chat handoff listener

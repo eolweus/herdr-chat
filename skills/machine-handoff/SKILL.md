@@ -5,7 +5,7 @@ argument-hint: <machine>[/<agent-or-workspace>] <what to hand off>
 ---
 
 Hand a task from this session to an agent on another machine with `handoff` from herdr-chat (if it isn't on PATH,
-it's `~/.config/herdr-chat/bin/handoff`; `board` is its old name and still works). Messages are signed by each machine's engine and travel through the hub.
+it's `~/.config/herdr-chat/bin/handoff`). Messages are signed by each machine's engine and travel through the hub.
 Handoffs to the machine running the Herdr app wait for the user's approval there; elsewhere a screening model may hold
 one for approval. A chat started by a handoff can only post handoffs two deep before they wait for approval.
 

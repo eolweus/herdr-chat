@@ -15,17 +15,6 @@ export type Pane = {
 export const panes: Record<string, Pane> = existsSync(PANES_FILE) ? JSON.parse(readFileSync(PANES_FILE, "utf8")) : {};
 export const sessions = new Map<string, Session>();
 
-// Handoff chats were keyed board:<id> before the rename; a tab or address may still say so.
-export const canonKey = (key: string) => (key.startsWith("board:") ? `handoff:${key.slice(6)}` : key);
-for (const old of Object.keys(panes)) {
-  const key = canonKey(old);
-  if (key !== old && !panes[key]) panes[key] = panes[old]!;
-  if (key !== old) delete panes[old];
-}
-for (const p of Object.values(panes)) {
-  if (p.handoff?.from) p.handoff.from = p.handoff.from.replace("/chat:board:", "/chat:handoff:");
-}
-
 export function savePanes() {
   if (REPLAY) return;
   mkdirSync(dirname(PANES_FILE), { recursive: true });
@@ -71,7 +60,6 @@ type Found = { backend: string; session: string; cwd: string; key?: string; live
 
 // A pane key or a session id, from any backend, open or not.
 export async function findChat(target: string): Promise<Found | null> {
-  target = canonKey(target);
   const live = sessions.get(target), p = panes[target];
   if (live?.state.session) return { backend: live.backend, session: live.state.session, cwd: live.launch, key: target, live };
   if (p?.session) return { backend: p.backend ?? "claude", session: p.session, cwd: p.cwd, key: target };

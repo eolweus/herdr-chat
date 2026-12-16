@@ -14,7 +14,7 @@ import { CONTINUE, Running, cutOff } from "./src/running";
 import { relatedStore } from "./src/related";
 import { configuredName } from "./src/machine";
 import { HOME, HOSTS, LOCAL_ONLY, PORT, REPLAY, RUNNING_FILE, host } from "./src/config";
-import { canonKey, findChat, open, panes, readChat, sessions } from "./src/panes";
+import { findChat, open, panes, readChat, sessions } from "./src/panes";
 import { handle, viewers, type Data } from "./src/socket";
 import { api, json } from "./src/routes";
 import { startClosing } from "./src/handoffs";
@@ -125,8 +125,7 @@ setInterval(() => {
 // Chats a restart cut off mid-turn carry on by themselves.
 if (running) {
   const cut = cutOff(RUNNING_FILE);
-  for (const [old, c] of Object.entries(cut)) {
-    const key = canonKey(old);
+  for (const [key, c] of Object.entries(cut)) {
     const p = panes[key];
     if (!p?.session || p.closed || !existsSync(p.cwd)) continue;
     console.log(`continuing ${key} after restart${c.queue.length ? ` (${c.queue.length} queued)` : ""}`);

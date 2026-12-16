@@ -133,7 +133,7 @@ function warn(w: Omit<Warning, "at">, pause = false) {
 }
 
 // Replies and attachment pulls answer something already counted, so they don't count again.
-const isHandoff = (kind: string) => kind === "handoff" || kind === "board";
+const isHandoff = (kind: string) => kind === "handoff";
 const counted = (kind: string) => kind === "read" || isHandoff(kind);
 
 function record(e: Pick<Envelope, "from" | "to" | "kind">) {

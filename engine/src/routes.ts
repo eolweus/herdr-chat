@@ -7,7 +7,7 @@ import { clearWarnings, membersChanged, request as hubRequest, setHub, status as
 import type { Item } from "./items";
 import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
-import { canonKey, open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
+import { open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
 import * as handoffs from "./handoffs";
 
 export const json = (o: unknown, status = 200) => Response.json(o, { status });
@@ -34,8 +34,6 @@ function pending() {
 }
 
 export async function api(req: Request, path: string): Promise<Response> {
-  // The message store was /api/board/* before the rename.
-  if (path.startsWith("/api/board/")) path = `/api/messages/${path.slice(11)}`;
   if (!authed(req.headers.get("authorization")?.replace(/^Bearer /, ""))) return json({ error: "unauthorized" }, 401);
   // For `handoff` and the sidebar: handoff sessions run here with no pane attached.
   if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs.list() });
@@ -52,7 +50,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     return e ? json({ msg: e, files: e.files?.length ? messages.filesOf(e.id) : null }) : json({ error: "no such message" }, 404);
   }
   if (req.method === "GET" && path === "/api/status") {
-    const key = canonKey(url.searchParams.get("key") ?? "");
+    const key = url.searchParams.get("key") ?? "";
     const s = sessions.get(key);
     const p = panes[key];
     if (!s && !p) return json({ exists: false });
@@ -122,7 +120,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     try { return json(await handoffs.askClose(String(b.id ?? ""))); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
-  const key = canonKey(String(b.key ?? ""));
+  const key = String(b.key ?? "");
   if (!key) return json({ error: "key needed" }, 400);
   if (path === "/api/close") {
     if (!panes[key] && !sessions.has(key)) return json({ error: `no session ${key}` }, 404);

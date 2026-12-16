@@ -11,8 +11,6 @@ import { machineName } from "./machine";
 const HOME = process.env.HOME!;
 const STATE = process.env.HERDR_CHAT_MESSAGES ?? `${HOME}/.local/state/herdr-chat/handoffs.db`;
 const DATA = process.env.HERDR_CHAT_MESSAGE_FILES ?? `${HOME}/.local/share/herdr-chat/handoffs`;
-// Where engines from before the rename kept them.
-const OLD_STATE = `${HOME}/.local/state/herdr-chat/board.db`, OLD_DATA = `${HOME}/.local/share/herdr-chat/board`;
 const CHUNK = 2 * 1024 * 1024;
 const MAX_FILE = 200 * 1024 * 1024;
 const RETRY_MS = 20_000;
@@ -47,31 +45,11 @@ let approveAll = false;
 function store() {
   if (db) return db;
   mkdirSync(dirname(STATE), { recursive: true });
-  if (!process.env.HERDR_CHAT_MESSAGES && !existsSync(STATE) && existsSync(OLD_STATE)) {
-    for (const x of ["", "-wal", "-shm"]) if (existsSync(OLD_STATE + x)) renameSync(OLD_STATE + x, STATE + x);
-    if (existsSync(OLD_DATA) && !existsSync(DATA)) renameSync(OLD_DATA, DATA);
-  }
   db = new Database(STATE);
   db.run("PRAGMA journal_mode = WAL");
   db.run("CREATE TABLE IF NOT EXISTS msgs (id TEXT PRIMARY KEY, msg TEXT NOT NULL, state TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, from_m TEXT, to_m TEXT, re TEXT)");
   db.run("CREATE INDEX IF NOT EXISTS msgs_re ON msgs (re)");
-  renameBoardChats(db);
   return db;
-}
-
-// A chat once called board:<id> is handoff:<id>; messages sent from or to it before the rename still name the old one.
-const canonAddr = (a: string) => a.replace(/\/chat:board:/, "/chat:handoff:");
-
-function renameBoardChats(d: Database) {
-  const rows = d.query("SELECT id, msg FROM msgs WHERE msg LIKE '%/chat:board:%'").all() as { id: string; msg: string }[];
-  const set = d.prepare("UPDATE msgs SET msg = ? WHERE id = ?");
-  d.transaction(() => {
-    for (const r of rows) {
-      const m = JSON.parse(r.msg);
-      const next = { ...m, from: canonAddr(String(m.from)), to: canonAddr(String(m.to)) };
-      if (next.from !== m.from || next.to !== m.to) set.run(JSON.stringify(next), r.id);
-    }
-  })();
 }
 
 const entry = (r: Row): Entry => ({ ...JSON.parse(r.msg), state: JSON.parse(r.state), sent: Boolean(r.sent) });
@@ -137,7 +115,7 @@ export async function post(i: PostInput): Promise<Entry> {
   if (i.from && !/^[\w.:-]{1,100}$/.test(i.from)) throw new Error(`bad sender ${i.from}`);
   if (i.backend && !BACKEND.test(i.backend)) throw new Error(`bad backend ${i.backend}`);
   if (i.space && !SPACE.test(i.space)) throw new Error(`bad space ${i.space}; give a space reference's id, like sp1234…`);
-  const parent = /^(handoff|board):/.test(i.parent ?? "") ? get(i.parent!.replace(/^\w+:/, "")) : null;
+  const parent = /^handoff:/.test(i.parent ?? "") ? get(i.parent!.replace(/^\w+:/, "")) : null;
   const id = newId();
   const m: Omit<Msg, "sig"> = {
     v: 1, id, from: i.from ? `${me()}/${i.from}` : me(), to: i.to, created: stamp(), body: String(i.body ?? ""),
@@ -192,7 +170,7 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
     const orig = get(m.re);
     if (!orig || machineOf(orig.from) !== me() || machineOf(orig.to) !== from) return refuse(from, m, "a reply to a handoff it wasn't sent");
     // A reply can only reach the chat that sent the handoff, as the kind it was sent as, or it could steer another chat.
-    if (canonAddr(m.to) !== canonAddr(orig.from) || (m.kind ?? "once") !== (orig.kind ?? "once")) return refuse(from, m, "a reply addressed to a different chat or kind");
+    if (m.to !== orig.from || (m.kind ?? "once") !== (orig.kind ?? "once")) return refuse(from, m, "a reply addressed to a different chat or kind");
     if (orig.re || orig.close || orig.legacy) return refuse(from, m, "a reply to something that isn't a handoff from here");
     if (orig.state.closed || ["rejected", "closed"].includes(orig.state.status) || (!LONG.includes(orig.kind ?? "") && FINAL.includes(orig.state.status)))
       return refuse(from, m, "a reply to a handoff that has ended");
@@ -330,11 +308,10 @@ function gc() {
   }
 }
 
-// Engines from before the rename still send "board" and "board-file".
 export function startMessages(opts: { approveAll: boolean }) {
   approveAll = opts.approveAll;
-  for (const k of ["handoff", "board"]) on(k, (from, p) => receive(from, p));
-  for (const k of ["handoff-file", "board-file"]) on(k, (from, p) => serveFile(from, p));
+  on("handoff", (from, p) => receive(from, p));
+  on("handoff-file", (from, p) => serveFile(from, p));
   for (const e of list({ all: true })) if (["fetching", "arrived", "screening"].includes(e.state.status)) {
     if (e.state.status === "screening") setState(e.id, { status: "arrived" });
     void settle(e.id);
@@ -348,4 +325,4 @@ export function startMessages(opts: { approveAll: boolean }) {
   setInterval(gc, 3_600_000);
 }
 
-export const _test = { renameBoardChats,  receive, settle, store, reset: () => { db?.close(); db = null; }, setApproveAll: (v: boolean) => { approveAll = v; }, canonical };
+export const _test = { receive, settle, store, reset: () => { db?.close(); db = null; }, setApproveAll: (v: boolean) => { approveAll = v; }, canonical };
