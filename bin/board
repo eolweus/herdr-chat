@@ -38,12 +38,14 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import herdrchat
+
 HOME = Path.home()
 WORK = HOME / ".local/share/herdr-chat/work"
 WAITING = HOME / ".local/state/herdr-chat/waiting"
 PROJECTS = Path(os.environ.get("HERDR_CHAT_PROJECTS", HOME / ".config/herdr-chat/projects.yaml"))
-ENGINE = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777")
-ENGINE_TOKEN = HOME / ".config/herdr-chat/token"
+ENGINE = herdrchat.URL
 # How agents on this machine are told to run board: where it's on PATH, else the copy install.sh always links.
 BOARD_CMD = (lambda w: w.replace(str(HOME), "~", 1) if w else "~/.config/herdr-chat/bin/board")(shutil.which("board"))
 STALE_TTL = dt.timedelta(days=3)
@@ -78,16 +80,8 @@ def parse_time(v):
 
 
 def me():
-    return os.environ.get("HERDR_MACHINE") or fallback_name()
+    return os.environ.get("HERDR_MACHINE") or herdrchat.fallback_name()
 
-def fallback_name():
-    """The name this machine goes by when the engine hasn't said: set by install.sh or the setup agent, else the host name."""
-    for f in ("~/.config/herdr-chat/machine", "~/.local/state/herdr-chat/machine"):
-        p = Path(os.path.expanduser(f))
-        name = p.read_text().strip() if p.exists() else ""
-        if re.fullmatch(r"[\w.-]{1,64}", name):
-            return name
-    return re.sub(r"[^\w.-]", "-", os.uname().nodename.split(".")[0].lower())[:64] or "local"
 
 
 def log(*a):
@@ -160,20 +154,12 @@ def run(*cmd, check=True, **kw):
 
 
 def engine(path, body=None, timeout=10):
-    req = urllib.request.Request(
-        ENGINE + path, data=None if body is None else json.dumps(body).encode(), method="GET" if body is None else "POST",
-        headers={"Authorization": f"Bearer {ENGINE_TOKEN.read_text().strip()}", "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        try:
-            msg = json.loads(e.read()).get("error")
-        except ValueError:
-            msg = None
-        raise RuntimeError(msg or f"engine {path}: HTTP {e.code}") from None
-    except (urllib.error.URLError, OSError) as e:
-        raise RuntimeError(f"this machine's herdr-chat engine isn't answering ({e})") from None
+    status, r = herdrchat.request("GET" if body is None else "POST", path, body, timeout)
+    if status is None:
+        raise RuntimeError(r["error"])
+    if status >= 400:
+        raise RuntimeError(r.get("error") or f"engine {path}: HTTP {status}")
+    return r
 
 
 def engine_up():

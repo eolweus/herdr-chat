@@ -9,68 +9,34 @@
   herdr-hub ping <machine>  a round trip through the hub
 """
 import argparse
-import base64
 import json
-import os
-import re
-import shlex
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
-URL = os.environ.get("HERDR_CHAT_URL", "http://127.0.0.1:7777").rstrip("/")
-PORT = os.environ.get("HERDR_CHAT_PORT", "7777")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import herdrchat
+
+PORT = herdrchat.PORT
 
 
 def fail(msg):
     sys.exit(f"herdr-hub: {msg}")
 
 
-def local(method, path, body=None):
-    token = Path("~/.config/herdr-chat/token").expanduser().read_text().strip()
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(URL + path, data, {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        return json.loads(e.read() or b"{}") | {"status": e.code}
-    except OSError as e:
-        return {"error": f"this machine's engine isn't answering ({e})"}
+def local(method, path, body=None, timeout=30):
+    status, r = herdrchat.request(method, path, body, timeout)
+    return r | {"status": status} if status and status >= 400 else r
 
 
-def remote(machine, method, path, body=None):
-    data = base64.b64encode(json.dumps(body).encode()).decode() if body is not None else ""
-    send = f"printf %s {shlex.quote(data)} | base64 -d | " if body is not None else ""
-    script = (f"{send}curl -sS -m 30 -X {method} -H 'Content-Type: application/json' "
-              f"-H \"Authorization: Bearer $(cat ~/.config/herdr-chat/token)\" "
-              + ("--data-binary @- " if body is not None else "") + f"http://127.0.0.1:{PORT}{path}")
-    r = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "60", "sh", "-c", script], capture_output=True, text=True)
-    try:
-        return json.loads(r.stdout)
-    except ValueError:
-        return {"error": (r.stderr or r.stdout).strip() or f"no answer from {machine}"}
-
-
-def machines():
-    out = subprocess.run(["hc", "machine", "ls", "--json"], capture_output=True, text=True, timeout=20).stdout
-    return [m["name"] for m in json.loads(out or "{}").get("machines", []) if m.get("state") == "connected"]
+remote = herdrchat.remote
+machines = herdrchat.machines
 
 
 def me():
-    return local("GET", "/api/keys").get("machine") or fallback_name()
+    return local("GET", "/api/keys").get("machine") or herdrchat.fallback_name()
 
-def fallback_name():
-    """The name this machine goes by when the engine hasn't said: set by install.sh or the setup agent, else the host name."""
-    for f in ("~/.config/herdr-chat/machine", "~/.local/state/herdr-chat/machine"):
-        p = Path(os.path.expanduser(f))
-        name = p.read_text().strip() if p.exists() else ""
-        if re.fullmatch(r"[\w.-]{1,64}", name):
-            return name
-    return re.sub(r"[^\w.-]", "-", os.uname().nodename.split(".")[0].lower())[:64] or "local"
 
 
 def call(machine, method, path, body=None):
