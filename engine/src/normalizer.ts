@@ -44,8 +44,11 @@ export function commandsOf(list: Msg[] | undefined) {
   return (list ?? []).map((c) => ({ name: c.name, description: c.description ?? "", hint: c.argumentHint ?? "" }));
 }
 
+export const todosOf = (list: unknown): State["todos"] =>
+  (Array.isArray(list) ? list : []).map((t: Msg) => ({ content: String(t.content ?? t.title ?? ""), status: String(t.status ?? "pending") }));
+
 export function newState(): State {
-  return { backend: "claude", caps: CAPS.claude!, busy: false, status: null, mode: "default", model: "", context: { used: 0, max: 0 }, queue: [], session: null, usage: null, commands: [], models: [], modes: null, mcp: [], remote: null, title: null, effort: null, worktree: false, ultracode: false, fast: false, outputs: [], related: [], tasks: [], prs: [], repos: [], first: null, memory: null, running: false, cleared: null };
+  return { backend: "claude", caps: CAPS.claude!, busy: false, status: null, mode: "default", model: "", context: { used: 0, max: 0 }, queue: [], session: null, usage: null, commands: [], models: [], modes: null, mcp: [], remote: null, title: null, effort: null, worktree: false, ultracode: false, fast: false, outputs: [], related: [], tasks: [], prs: [], repos: [], first: null, memory: null, running: false, cleared: null, todos: [] };
 }
 
 function textOf(content: unknown): string {
@@ -336,6 +339,7 @@ export class Normalizer {
       this.touch(existing);
       return existing;
     }
+    if (name === "TodoWrite" && !parent) this.setState({ todos: todosOf(input.todos) });
     const item: ItemOf<"tool"> = { id, kind: "tool", name, verb: d.running, meta: d.meta, detail: d.detail, path: d.path, status: "running", parent };
     if (parent) {
       const p = this.byId.get(parent);

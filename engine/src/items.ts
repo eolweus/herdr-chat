@@ -137,7 +137,11 @@ export type State = {
   running: boolean;
   /** The conversation /clear set aside in this pane, which Undo clear brings back. */
   cleared: Cleared | null;
+  /** The agent's latest todo list or plan. */
+  todos: Todo[];
 };
+
+export type Todo = { content: string; status: string };
 
 export type Cleared = { session: string; title: string | null; backend?: string };
 

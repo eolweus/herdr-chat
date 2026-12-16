@@ -36,6 +36,11 @@ group("agy tools", () => {
     ]);
   });
 
+  test("agy's step list becomes the chat's todos", () => {
+    expect(n.state.todos.length).toBe(3);
+    expect(n.state.todos.every((t) => t.content && t.status)).toBe(true);
+  });
+
   test("shell output loses agy's header", () => {
     expect(tools[5]!.result).toBe("42");
   });
@@ -91,4 +96,13 @@ test("a PR agy makes with gh is found like Claude's", () => {
   feed.feed({ sessionUpdate: "tool_call", ...call, status: "in_progress" });
   feed.feed({ sessionUpdate: "tool_call_update", ...call, status: "completed", rawOutput: { output: "Command output:\nhttps://github.com/acme/app/pull/42\r\n", exit_code: 0 } });
   expect(prsOf(n.items)).toEqual(["https://github.com/acme/app/pull/42"]);
+});
+
+test("an ACP plan becomes the chat's todos", () => {
+  const n = new Normalizer("/");
+  new AcpFeed(n, "t").feed({ sessionUpdate: "plan", entries: [
+    { content: "Read the code", status: "completed", priority: "high" },
+    { content: "Fix it", status: "in_progress", priority: "medium" },
+  ] });
+  expect(n.state.todos).toEqual([{ content: "Read the code", status: "completed" }, { content: "Fix it", status: "in_progress" }]);
 });

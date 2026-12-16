@@ -10,7 +10,7 @@ export function setChat(map, id, value) {
 }
 
 // Fields only the side panel shows, in module scope (shared by every copy of this mod) and by chat key, since a pane id can briefly be claimed by the wrong chat.
-// A layout reload gives the panel newer code than open chats, and copies on different versions don't share it, so running tasks also go in herdr-chat:chats.
+// A layout reload gives the panel newer code than open chats, and copies on different versions don't share it, so running tasks and todos also go in herdr-chat:chats.
 export const details = new Map();
 
 // Each shared()/panes() call copies the whole value out of Herdr, so lookups made per rendered item share one copy.

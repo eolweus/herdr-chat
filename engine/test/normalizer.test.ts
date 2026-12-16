@@ -422,3 +422,11 @@ group("who stopped a turn", () => {
     expect(notices(n)).toEqual(["Stopped by the system", "Interrupted"]);
   });
 });
+
+test("TodoWrite sets the chat's todos, but a subagent's doesn't", () => {
+  const n = new Normalizer("/");
+  const todos = [{ content: "Plan", status: "completed", activeForm: "Planning" }, { content: "Build", status: "pending", activeForm: "Building" }];
+  n.feed({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "t1", name: "TodoWrite", input: { todos } }] } });
+  n.feed({ type: "assistant", parent_tool_use_id: "a1", message: { id: "m2", content: [{ type: "tool_use", id: "t2", name: "TodoWrite", input: { todos: [] } }] } });
+  expect(n.state.todos).toEqual([{ content: "Plan", status: "completed" }, { content: "Build", status: "pending" }]);
+});

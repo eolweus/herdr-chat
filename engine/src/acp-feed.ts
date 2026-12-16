@@ -1,5 +1,5 @@
 import type { Item, ItemOf, Model, State, ToolStatus } from "./items";
-import type { Normalizer } from "./normalizer";
+import { todosOf, type Normalizer } from "./normalizer";
 import { describe } from "./tools";
 
 type Msg = Record<string, any>;
@@ -137,6 +137,8 @@ export class AcpFeed {
       case "usage_update":
         if (!replay) this.nz.setState({ context: { used: u.used ?? 0, max: u.size ?? this.nz.state.context.max } });
         return;
+      case "plan":
+        return this.nz.setState({ todos: todosOf(u.entries) });
       case "session_info_update":
         if (u.title) this.nz.setState({ title: u.title });
         return;
@@ -167,6 +169,7 @@ export class AcpFeed {
     if (HIDDEN.has(u.name)) return;
     this.settle();
     const { name, input } = asClaudeTool(u);
+    if (name === "TodoWrite") this.nz.setState({ todos: todosOf(input.todos) });
     const d = describe(name, input, this.nz.cwd);
     const status = STATUS[u.status] ?? "running";
     const old = this.nz.get(id);
