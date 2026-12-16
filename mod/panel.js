@@ -4,6 +4,7 @@ import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, 
 import { openFile } from "./filelinks.js";
 import { TerminalSession } from "./terminal.js";
 import { agentIcon, machineColor } from "./composer.js";
+import { details } from "./chats.js";
 
 const DOCS = /\.(md|markdown|html?|pdf)$/i;
 
@@ -25,7 +26,7 @@ const size = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
 
 const COLORS = { messages: "ansi4", mcp_tools: "ansi1", system_tools: "ansi2", skills: "ansi3", custom_agents: "ansi5", memory_files: "ansi6" };
 
-// Chats publish themselves to shared "herdr-chat:chats" (by pane); Claude Code terminals are read from
+// Chats publish themselves to shared "herdr-chat:chats" and `details` (by pane); Claude Code terminals are read from
 // their transcript. The panel follows the focused one, else the last one it showed in the focused tab.
 export class Panel {
   constructor(cx) {
@@ -44,7 +45,10 @@ export class Panel {
     if (pick !== this.last) { this.last = pick; this.watch = null; }
     if (!pick) return null;
     const tui = tuis.find((a) => a.pane === pick);
-    if (!tui) return shared("herdr-chat:chats")?.[pick];
+    if (!tui) {
+      const c = shared("herdr-chat:chats")?.[pick];
+      return c && { ...c, ...details.get(pick) };
+    }
     if (!this.terms.has(tui.address)) this.terms.set(tui.address, new TerminalSession(tui.address));
     const term = this.terms.get(tui.address);
     if (this.watch !== term) { this.watch = term; this.poll(); }
@@ -55,7 +59,7 @@ export class Panel {
     const term = this.watch;
     if (!term) {
       // shared() hands back a fresh copy each time, so the content is compared, not the object.
-      const shown = JSON.stringify(this.last ? shared("herdr-chat:chats")?.[this.last] ?? null : null);
+      const shown = JSON.stringify(this.last ? [shared("herdr-chat:chats")?.[this.last] ?? null, details.get(this.last) ?? null] : null);
       if (shown !== this.shown) { this.shown = shown; this.cx.notify(); }
       return;
     }

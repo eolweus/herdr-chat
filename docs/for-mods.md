@@ -33,7 +33,7 @@ The chat mod publishes these for other mods to read. Don't write them.
 | Key | Holds |
 |---|---|
 | `herdr-chat.machine` | What herdr-chat calls this computer |
-| `herdr-chat:chats` | A map from pane id to the chat in that pane: `key`, `machine`, `backend`, `session`, `folder`, `title`, `model`, `mode`, `usage`, `context`, `related`, `tasks`, `prs`, `memory`. A pane not focused since launch may not have published yet. |
+| `herdr-chat:chats` | A map from pane id to the chat in that pane: `key`, `pane`, `machine`, `backend`, `session`, `folder`, `branch`, `title`, `model`, `mode`, `context`, `related`. Usage, tasks, PRs, MCP servers and memory stay inside the chat mod: every write here re-renders every mod and every read copies the whole map. A pane not focused since launch may not have published yet. |
 | `herdr-chat:panes` | A map from pane id to what its pane header shows: `title`, `folder`, `cwd`, `status` (`working`, `blocked`, `done` or null), `backend`, `asleep` |
 
 Other mods may write these to ask the chat mod for something:

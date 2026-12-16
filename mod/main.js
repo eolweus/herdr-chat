@@ -17,7 +17,7 @@ import { FileView } from "./fileview.js";
 import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
 import { handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
-import { setChat, sweepChats } from "./chats.js";
+import { details, setChat, sweepChats } from "./chats.js";
 import { moveChat } from "./move.js";
 import { McpDialog } from "./mcp.js";
 import { AGENTS, agentIcon, availableModes, modelLabel } from "./composer.js";
@@ -265,8 +265,9 @@ export default class HerdrChat extends View {
     const s = this.state;
     const data = {
       key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), branch: this.branch ?? null,
-      model: s.model, mode: s.mode, usage: s.usage ?? null, context: s.context, outputs: this.outputs(), related: this.related(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null, title: s.title ?? null,
+      model: s.model, mode: s.mode, context: s.context, related: this.related(), title: s.title ?? null,
     };
+    details.set(this.pane, { usage: s.usage ?? null, outputs: this.outputs(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null });
     const json = JSON.stringify(data);
     if (json === this.published && shared("herdr-chat:chats")?.[this.pane]) return;
     this.published = json;
@@ -354,7 +355,7 @@ export default class HerdrChat extends View {
   async close() {
     this.gone = true;
     this.other?.dispose?.();
-    if (this.pane && !this.other) { setChat("chats", this.pane, null); setChat("panes", this.pane, null); }
+    if (this.pane && !this.other) { details.delete(this.pane); setChat("chats", this.pane, null); setChat("panes", this.pane, null); }
     await this.ws?.close().catch(() => {});
   }
 

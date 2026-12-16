@@ -9,6 +9,9 @@ export function setChat(map, id, value) {
   setShared(key, next);
 }
 
+// Fields only the side panel shows; module scope is shared by every copy of this mod, so they stay out of shared state.
+export const details = new Map();
+
 // Each shared()/panes() call copies the whole value out of Herdr, so lookups made per rendered item share one copy.
 let snap = null;
 export function chatSnapshot() {
