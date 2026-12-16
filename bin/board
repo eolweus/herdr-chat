@@ -335,11 +335,11 @@ def cmd_reply(a):
 
 
 def cmd_close(a):
-    orig = find(a.id)
-    if orig.fm.get("re") or orig.fm.get("close"):
-        sys.exit(f"{a.id} is not a handoff")
-    msg = post(orig.to_machine, "close", title=f"close {a.id}", close=a.id)
-    print(f"close {msg.fm['id']} -> {orig.to_machine}: the session for {a.id} closes once it is idle")
+    try:
+        r = engine("/api/handoffs/close", {"id": a.id})
+    except RuntimeError as e:
+        sys.exit(f"board: {e}")
+    print(f"close {r['id']} -> {r['to']}: the session for {a.id} closes once its turn ends")
 
 
 def cmd_paths(a):
@@ -507,17 +507,13 @@ def kickoff(m, signed):
 def close_launched(orig, wait=True):
     pane = orig.fm["pane"]
     if str(pane).startswith("chat:"):
-        if wait:
-            for _ in range(2400):
-                if chat_status(pane) != "working":
-                    break
-                time.sleep(3)
+        # The engine closes it once its turn ends, and marks the handoff closed then.
         try:
-            engine("/api/close", {"key": pane[5:]})
+            r = engine("/api/close", {"key": pane[5:], "after_turn": wait})
+            log(r.get("state", "closed"), orig.fm["id"], pane)
         except RuntimeError as e:
             log("close", orig.fm["id"], e)
-        orig.set(closed=stamp())
-        log("closed", orig.fm["id"], pane)
+            orig.set(closed=stamp())
         return
     info = herdr("pane", "get", pane, check=False).get("result", {}).get("pane")
     if info and info.get("terminal_id") == orig.fm.get("terminal"):
