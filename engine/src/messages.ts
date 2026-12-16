@@ -55,7 +55,23 @@ function store() {
   db.run("PRAGMA journal_mode = WAL");
   db.run("CREATE TABLE IF NOT EXISTS msgs (id TEXT PRIMARY KEY, msg TEXT NOT NULL, state TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, from_m TEXT, to_m TEXT, re TEXT)");
   db.run("CREATE INDEX IF NOT EXISTS msgs_re ON msgs (re)");
+  renameBoardChats(db);
   return db;
+}
+
+// A chat once called board:<id> is handoff:<id>; messages sent from or to it before the rename still name the old one.
+const canonAddr = (a: string) => a.replace(/\/chat:board:/, "/chat:handoff:");
+
+function renameBoardChats(d: Database) {
+  const rows = d.query("SELECT id, msg FROM msgs WHERE msg LIKE '%/chat:board:%'").all() as { id: string; msg: string }[];
+  const set = d.prepare("UPDATE msgs SET msg = ? WHERE id = ?");
+  d.transaction(() => {
+    for (const r of rows) {
+      const m = JSON.parse(r.msg);
+      const next = { ...m, from: canonAddr(String(m.from)), to: canonAddr(String(m.to)) };
+      if (next.from !== m.from || next.to !== m.to) set.run(JSON.stringify(next), r.id);
+    }
+  })();
 }
 
 const entry = (r: Row): Entry => ({ ...JSON.parse(r.msg), state: JSON.parse(r.state), sent: Boolean(r.sent) });
@@ -176,7 +192,7 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
     const orig = get(m.re);
     if (!orig || machineOf(orig.from) !== me() || machineOf(orig.to) !== from) return refuse(from, m, "a reply to a handoff it wasn't sent");
     // A reply can only reach the chat that sent the handoff, as the kind it was sent as, or it could steer another chat.
-    if (m.to !== orig.from || (m.kind ?? "once") !== (orig.kind ?? "once")) return refuse(from, m, "a reply addressed to a different chat or kind");
+    if (canonAddr(m.to) !== canonAddr(orig.from) || (m.kind ?? "once") !== (orig.kind ?? "once")) return refuse(from, m, "a reply addressed to a different chat or kind");
     if (orig.re || orig.close || orig.legacy) return refuse(from, m, "a reply to something that isn't a handoff from here");
     if (orig.state.closed || ["rejected", "closed"].includes(orig.state.status) || (!LONG.includes(orig.kind ?? "") && FINAL.includes(orig.state.status)))
       return refuse(from, m, "a reply to a handoff that has ended");
@@ -332,4 +348,4 @@ export function startMessages(opts: { approveAll: boolean }) {
   setInterval(gc, 3_600_000);
 }
 
-export const _test = { receive, settle, store, reset: () => { db?.close(); db = null; }, setApproveAll: (v: boolean) => { approveAll = v; }, canonical };
+export const _test = { renameBoardChats,  receive, settle, store, reset: () => { db?.close(); db = null; }, setApproveAll: (v: boolean) => { approveAll = v; }, canonical };
