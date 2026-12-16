@@ -358,22 +358,32 @@ export default class HerdrChat extends View {
     await this.ws?.close().catch(() => {});
   }
 
+  // Looking copies every pane and tab out of Herdr, so a chat without its pane looks again when focus moves, or each second.
+  lookForPane() {
+    const f = focused()?.pane, now = Date.now();
+    if (f === this.lookedFocus && !this.focusedInput && !this.handle?.is_focused() && now - (this.lookedAt ?? 0) < 1000) return false;
+    this.lookedFocus = f;
+    this.lookedAt = now;
+    return true;
+  }
+
   // A pane mod isn't told its own pane id; it's the focused herdr-chat pane right after opening or a click.
   // A reload re-runs init in every chat, and init's focus calls would make each one claim whatever pane is focused,
   // so a chat keeps the pane it had (owner/home survive close) and only a click or a later focus takes one from another chat.
   findPane(click = false) {
     if (this.gone) return;
-    const chat = (id) => panes().find((x) => x.pane === id)?.mod === "herdr-chat";
+    const ps = panes();
+    const chat = (id) => ps.find((x) => x.pane === id)?.mod === "herdr-chat";
     const home = this.key && shared("herdr-chat:homes")?.[this.key];
     if (this.pane && (shared("herdr-chat:owners")?.[this.pane] ?? this.key) !== this.key) this.pane = null;
     if (!this.pane && home && chat(home) && (shared("herdr-chat:owners")?.[home] ?? this.key) === this.key) this.pane = home;
     const f = focused()?.pane;
     const owner = f && (shared("herdr-chat:owners")?.[f] ?? shared("herdr-chat:chats")?.[f]?.key);
-    const fresh = Date.now() - this.born < 5000 && panes().filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
+    const fresh = Date.now() - this.born < 5000 && ps.filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
     const mine = this.focusedInput || this.handle?.is_focused() || (fresh?.length === 1 && fresh[0] === f);
     if (f && f !== this.pane && chat(f) && (click || (!this.pane && mine && (!owner || owner === this.key)))) this.claim(f);
-    if (!this.pane) { const p = this.recordedPane(); if (p) this.claim(p); }
-    if (!this.pane && Date.now() - this.born > 3000) { const p = this.paneByTab(); if (p) this.claim(p); }
+    if (!this.pane) { const p = this.recordedPane(ps); if (p) this.claim(p); }
+    if (!this.pane && Date.now() - this.born > 3000) { const p = this.paneByTab(ps); if (p) this.claim(p); }
     if (this.visible()) this.unseen = false;
     this.publishPane();
     this.publish();
@@ -392,10 +402,10 @@ export default class HerdrChat extends View {
   }
 
   // The sidebar records the tab it opened each handoff in (docs/for-mods.md), so a handoff's chat knows its pane unfocused.
-  recordedPane() {
+  recordedPane(ps = panes()) {
     if (!this.handoff || !this.key) return null;
     const e = this.recordedTab()?.[1];
-    return (e && panes().find((x) => x.mod === "herdr-chat" && x.tab === e.tab)?.pane) ?? null;
+    return (e && ps.find((x) => x.mod === "herdr-chat" && x.tab === e.tab)?.pane) ?? null;
   }
 
   // Keyed "<machine>/<key>"; a tab saved without its machine is matched on the key alone.
@@ -429,11 +439,11 @@ export default class HerdrChat extends View {
   }
 
   // A pane never focused since launch can't learn its id; its tab still has the name this chat gave it.
-  paneByTab() {
+  paneByTab(ps = panes()) {
     const name = shortName(this.handoff?.title ?? this.state.title ?? this.firstLine());
     if (!name || !this.key) return null;
     const tabs = new Set(spaces().flatMap((sp) => sp.tabs).filter((tb) => tb.name === name).map((tb) => tb.id));
-    const free = panes().filter((x) => x.mod === "herdr-chat" && tabs.has(x.tab) && !shared("herdr-chat:chats")?.[x.pane]);
+    const free = ps.filter((x) => x.mod === "herdr-chat" && tabs.has(x.tab) && !shared("herdr-chat:chats")?.[x.pane]);
     return free.length === 1 ? free[0].pane : null;
   }
 
@@ -455,10 +465,11 @@ export default class HerdrChat extends View {
   // A tab of several chats is named by its first one, as "<count> | <name>".
   nameTab(text, first) {
     if (!this.pane || !text) return;
-    const me = panes().find((x) => x.pane === this.pane);
+    const ps = panes();
+    const me = ps.find((x) => x.pane === this.pane);
     const tab = spaces().flatMap((sp) => sp.tabs).find((tb) => tb.id === me?.tab);
     if (!tab) return;
-    const chats = panes().filter((x) => x.tab === tab.id && x.mod === "herdr-chat");
+    const chats = ps.filter((x) => x.tab === tab.id && x.mod === "herdr-chat");
     if (chats.length !== tab.panes || chats[0]?.pane !== this.pane) return;
     const name = shortName(chats.length > 1 ? `${chats.length} | ${text}` : text);
     if (!name || name === tab.name) return;
@@ -646,7 +657,7 @@ export default class HerdrChat extends View {
     this.find?.pump(cx);
     sweepChats();
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
-    if (!this.pane || (shared("herdr-chat:owners")?.[this.pane] ?? this.key) !== this.key) this.findPane();
+    if (this.pane ? (shared("herdr-chat:owners")?.[this.pane] ?? this.key) !== this.key : this.lookForPane()) this.findPane();
     // A tab's chat count changes without any message, so its name is checked now and then.
     if (this.pane && Date.now() - (this.tabCheckedAt ?? 0) > 2000) {
       this.tabCheckedAt = Date.now();
