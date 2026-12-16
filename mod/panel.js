@@ -54,8 +54,9 @@ export class Panel {
   async poll() {
     const term = this.watch;
     if (!term) {
-      const info = this.last ? shared("herdr-chat:chats")?.[this.last] : null;
-      if (info !== this.shown) { this.shown = info; this.cx.notify(); }
+      // shared() hands back a fresh copy each time, so the content is compared, not the object.
+      const shown = JSON.stringify(this.last ? shared("herdr-chat:chats")?.[this.last] ?? null : null);
+      if (shown !== this.shown) { this.shown = shown; this.cx.notify(); }
       return;
     }
     if (this.busy) return;
