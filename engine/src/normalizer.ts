@@ -326,6 +326,7 @@ export class Normalizer {
     if (!msg.isReplay) this.context(m.usage);
     if (this.turn) Object.assign(this.turn, { reply: true, at: Date.parse(msg.timestamp) || Date.now() });
     const list = this.streamed.get(m.id) ?? [];
+    let last: Item | null = null;
     for (const b of m.content ?? []) {
       if (b.type === "tool_use") {
         this.messageOf.set(b.id, m.id);
@@ -349,9 +350,15 @@ export class Normalizer {
         prior.text = text;
         prior.streaming = false;
         this.touch(prior);
+        if (prior.kind === "text") last = prior;
       } else if (text || kind === "thinking") {
-        this.upsert({ id: `${m.id}:h${++this.n}`, kind, text, streaming: false } as Item);
+        const item = this.upsert({ id: `${m.id}:h${++this.n}`, kind, text, streaming: false } as Item);
+        if (item.kind === "text") last = item;
       }
+    }
+    if (msg.aborted && last?.kind === "text") {
+      last.aborted = true;
+      this.touch(last);
     }
     if (m.stop_reason === "refusal") this.refused("");
   }

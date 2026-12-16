@@ -322,3 +322,21 @@ group("safeguard refusals", () => {
     expect(n.items.at(-1)).toMatchObject({ kind: "notice", level: "warning", text: expect.stringContaining("claude-sonnet-5-5 answered instead") });
   });
 });
+
+group("replies the stream cut off", () => {
+  test("a streamed reply the SDK marks aborted keeps its text and is marked cut off", () => {
+    const n = new Normalizer("/tmp");
+    n.feed({ type: "user", uuid: "u1", message: { content: "hi" } });
+    n.feed({ type: "stream_event", event: { type: "message_start", message: { id: "m1" } } });
+    n.feed({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "text" } } });
+    n.feed({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Half a sen" } } });
+    n.feed({ type: "assistant", aborted: true, message: { id: "m1", content: [{ type: "text", text: "Half a sen" }] } });
+    expect(n.get("m1:0")).toMatchObject({ kind: "text", text: "Half a sen", streaming: false, aborted: true });
+  });
+
+  test("a finished reply isn't marked", () => {
+    const n = new Normalizer("/tmp");
+    n.feed({ type: "assistant", message: { id: "m1", content: [{ type: "text", text: "Done." }] } });
+    expect(n.items[0]).not.toHaveProperty("aborted");
+  });
+});

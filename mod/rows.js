@@ -148,7 +148,8 @@ export function userRow(item, t, view) {
 }
 
 export function textRow(item, t, view) {
-  return row().py(8).child(markdown(item.id, item.text || " ", t, view.codes, { onRun: (id, code, terminal, cx) => view.runCommand(id, code, terminal, cx), runs: view.runs, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onSelect: (key, sel, cx) => view.selected(key, sel, cx), highlight: (key) => view.find.ranges(key, t), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }));
+  return row().py(8).child(markdown(item.id, item.text || " ", t, view.codes, { onRun: (id, code, terminal, cx) => view.runCommand(id, code, terminal, cx), runs: view.runs, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onSelect: (key, sel, cx) => view.selected(key, sel, cx), highlight: (key) => view.find.ranges(key, t), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
+    .when(Boolean(item.aborted), (el) => el.child(div().mt(4).text_size(11.5).text_color(t.dim).child("Reply cut off")));
 }
 
 export function thinkingRow(item, t, view) {
