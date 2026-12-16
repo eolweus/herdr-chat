@@ -172,8 +172,8 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
     // A reply can only reach the chat that sent the handoff, as the kind it was sent as, or it could steer another chat.
     if (m.to !== orig.from || (m.kind ?? "once") !== (orig.kind ?? "once")) return refuse(from, m, "a reply addressed to a different chat or kind");
     if (orig.re || orig.close || orig.legacy) return refuse(from, m, "a reply to something that isn't a handoff from here");
-    if (orig.state.closed || ["rejected", "closed"].includes(orig.state.status) || (!LONG.includes(orig.kind ?? "") && FINAL.includes(orig.state.status)))
-      return refuse(from, m, "a reply to a handoff that has ended");
+    // A one-off that already answered failed or done may still correct it until its sender closes it.
+    if (orig.state.closed || ["rejected", "closed"].includes(orig.state.status)) return refuse(from, m, "a reply to a handoff that has ended");
   }
   if (m.close) {
     const orig = get(m.close);

@@ -82,6 +82,7 @@ export async function askClose(id: string) {
   if (!orig || orig.re || orig.close) throw new Error(`${id} isn't a handoff this machine knows`);
   const to = orig.to.split("/")[0]!;
   const msg = await messages.post({ to, close: id, title: `close ${id}`, body: "close" });
+  messages.setState(id, { closed: new Date().toISOString() });
   return { id: msg.id, to };
 }
 

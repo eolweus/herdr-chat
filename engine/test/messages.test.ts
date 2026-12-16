@@ -129,7 +129,7 @@ test("attachments are served in chunks to the machine they were sent to, and nob
   expect(messages.serveFile("munin", { id: out.id, hash: "0".repeat(64), offset: 0 })).toEqual({ error: "no such attachment for you" });
 });
 
-test("a worker can't reply to a reply or to an ended handoff", async () => {
+test("a worker can't reply to a reply or to a closed handoff", async () => {
   messages._test.setApproveAll(false);
   verdict = null;
   const h = await from("munin", { kind: "orchestrated", to: "mac" });
@@ -139,6 +139,8 @@ test("a worker can't reply to a reply or to an ended handoff", async () => {
   expect(messages.receive("munin", { msg: await from("munin", { re: mine.id, result: "update", kind: "orchestrated", to: mine.from }) })).toMatchObject({ error: expect.stringMatching(/isn't a handoff from here/) });
   const once = await messages.post({ to: "munin", body: "one-off" });
   expect(messages.receive("munin", { msg: await from("munin", { re: once.id, result: "done", to: once.from }) })).toEqual({ ok: true });
+  expect(messages.receive("munin", { msg: await from("munin", { re: once.id, result: "done", to: once.from }) })).toEqual({ ok: true });
+  messages.setState(once.id, { closed: new Date().toISOString() });
   expect(messages.receive("munin", { msg: await from("munin", { re: once.id, result: "done", to: once.from }) })).toMatchObject({ error: expect.stringMatching(/has ended/) });
 });
 
