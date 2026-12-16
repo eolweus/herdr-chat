@@ -340,3 +340,38 @@ group("replies the stream cut off", () => {
     expect(n.items[0]).not.toHaveProperty("aborted");
   });
 });
+
+group("browser tools", () => {
+  const pw = (a: string) => `mcp__plugin_playwright_playwright__browser_${a}`;
+
+  test("Playwright and Claude in Chrome calls read as plain verbs", () => {
+    expect(describe(pw("click"), { element: "Sign in button", ref: "e12" }, "/tmp")).toMatchObject({ running: "Clicking", done: "Clicked", meta: "Sign in button" });
+    expect(describe(pw("navigate"), { url: "https://example.com" }, "/tmp")).toMatchObject({ running: "Opening", done: "Opened", meta: "https://example.com" });
+    expect(describe(pw("take_screenshot"), {}, "/tmp")).toMatchObject({ running: "Taking a screenshot", meta: "" });
+    expect(describe(pw("fill_form"), { fields: [{}, {}] }, "/tmp")).toMatchObject({ running: "Filling in a form", meta: "2 fields" });
+    expect(describe("mcp__claude-in-chrome__form_input", { ref: "ref_1", value: "x" }, "/tmp")).toMatchObject({ running: "Filling in a field", meta: "" });
+    expect(describe("mcp__claude-in-chrome__get_page_text", { tabId: 1 }, "/tmp")).toMatchObject({ running: "Reading the page", done: "Read the page" });
+    expect(describe("mcp__claude-in-chrome__computer", { action: "key", text: "Enter" }, "/tmp")).toMatchObject({ running: "Pressing", meta: "Enter" });
+    expect(describe("mcp__claude-in-chrome__computer", { action: "left_click", coordinate: [1, 2] }, "/tmp")).toMatchObject({ done: "Clicked", failed: "Failed to click" });
+  });
+
+  test("other MCP tools keep the generic label", () => {
+    expect(describe("mcp__claude-in-chrome__computer", { action: "something_new" }, "/tmp")).toMatchObject({ running: "computer" });
+    expect(describe("mcp__atlas__list_projects", {}, "/tmp")).toMatchObject({ running: "list_projects" });
+  });
+
+  test("a call that errors says what failed, and its label survives the result", () => {
+    const n = new Normalizer("/tmp");
+    n.feed({ type: "assistant", message: { id: "m1", content: [
+      { type: "tool_use", id: "c1", name: "mcp__claude-in-chrome__computer", input: { action: "left_click" } },
+      { type: "tool_use", id: "c2", name: pw("navigate"), input: { url: "https://example.com" } },
+    ] } });
+    expect(n.get("c1")).toMatchObject({ verb: "Clicking" });
+    n.feed({ type: "user", message: { content: [
+      { type: "tool_result", tool_use_id: "c1", content: "no element", is_error: true },
+      { type: "tool_result", tool_use_id: "c2", content: "ok" },
+    ] } });
+    expect(n.get("c1")).toMatchObject({ status: "error", verb: "Failed to click" });
+    expect(n.get("c2")).toMatchObject({ status: "ok", verb: "Opened", meta: "https://example.com" });
+  });
+});

@@ -316,6 +316,7 @@ export function summarize(tools) {
     else if (n === "TodoWrite") add("todo", tool);
     else if (n === "ToolSearch") add("toolsearch", tool);
     else if (n === "Skill") add("skill", tool);
+    else if (/^mcp__(.*playwright.*__browser_|claude-in-chrome__)/.test(n)) add("browser", tool);
     else if (n.startsWith("mcp__")) add(`mcp:${n.split("__")[1]}`, tool);
     else add(`other:${n}`, tool);
   }
@@ -335,6 +336,7 @@ export function summarize(tools) {
       case "agent": parts.push({ text: `ran ${plural(c, "an agent", "agents")}` }); break;
       case "todo": parts.push({ text: "updated todos" }); break;
       case "toolsearch": parts.push({ text: "loaded tools" }); break;
+      case "browser": parts.push({ text: "used the browser" }); break;
       case "skill": parts.push({ text: `used ${c === 1 ? `the ${list[0].meta} skill` : `${c} skills`}` }); break;
       default:
         if (key.startsWith("mcp:")) parts.push({ text: `used ${key.slice(4)}${c > 1 ? ` ${c} times` : ""}` });

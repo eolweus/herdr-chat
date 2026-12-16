@@ -172,7 +172,7 @@ export class AcpFeed {
     const old = this.nz.get(id);
     const done = status === "ok" || status === "error";
     const item: ItemOf<"tool"> = old?.kind === "tool" ? old : { id, kind: "tool", name, verb: d.running, meta: d.meta, status };
-    Object.assign(item, { name, meta: d.meta, detail: d.detail, path: d.path, verb: done ? d.done : d.running });
+    Object.assign(item, { name, meta: d.meta, detail: d.detail, path: d.path, verb: status === "error" ? d.failed ?? d.done : done ? d.done : d.running });
     // A row waiting on a permission card keeps its status until the card is answered.
     if (item.status !== "waiting" || done) item.status = status;
     const raw = rawOf(u);

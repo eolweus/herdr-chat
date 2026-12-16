@@ -1,5 +1,5 @@
 import type { BackgroundTask, Image, Item, ItemOf, State } from "./items";
-import { describe } from "./tools";
+import { describe, type Described } from "./tools";
 import { CAPS } from "./caps";
 
 type Msg = Record<string, any>;
@@ -300,11 +300,14 @@ export class Normalizer {
     }
   }
 
+  private described = new Map<string, Described>();
+
   private tool(id: string, name: string, input: Msg, parent?: string): ItemOf<"tool"> {
     const d = describe(name, input, this.cwd);
+    this.described.set(id, d);
     const existing = this.byId.get(id);
     if (existing?.kind === "tool") {
-      Object.assign(existing, { meta: d.meta, detail: d.detail, path: d.path, verb: existing.status === "ok" || existing.status === "error" ? d.done : d.running });
+      Object.assign(existing, { meta: d.meta, detail: d.detail, path: d.path, verb: existing.status === "error" ? d.failed ?? d.done : existing.status === "ok" ? d.done : d.running });
       this.touch(existing);
       return existing;
     }
@@ -384,7 +387,7 @@ export class Normalizer {
       if (this.hidden.has(r.tool_use_id)) continue;
       const t = this.byId.get(r.tool_use_id);
       if (t?.kind !== "tool") continue;
-      const d = describe(t.name, {}, this.cwd);
+      const d = this.described.get(t.id) ?? describe(t.name, {}, this.cwd);
       const text = textOf(r.content);
       delete t.progress;
       if (r.is_error && text.startsWith(SKIPPED)) {
@@ -395,7 +398,7 @@ export class Normalizer {
         continue;
       }
       t.status = r.is_error ? "error" : "ok";
-      t.verb = d.done;
+      t.verb = r.is_error ? d.failed ?? d.done : d.done;
       t.result = text.slice(0, RESULT_LIMIT);
       const images = imagesOf(r.content);
       if (images.length) t.images = images;
