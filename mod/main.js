@@ -17,6 +17,7 @@ import { FileView } from "./fileview.js";
 import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
 import { handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
+import { pruneShared } from "./prune.js";
 import { moveChat } from "./move.js";
 import { McpDialog } from "./mcp.js";
 import { AGENTS, agentIcon, availableModes, modelLabel } from "./composer.js";
@@ -152,6 +153,8 @@ export default class HerdrChat extends View {
       this.input.focus();
     });
     cx.timer.after(400, () => this.findPane());
+    // After a minute, so other machines' panes have shown up.
+    cx.timer.after(60000, () => cx.spawn(async () => { await pruneShared(); }));
     if (checking()) return;
     // Herdr only sends "focus" for pane.go, not for clicks, tab switches or pane.focus.
     cx.timer.every(200, (cx) => this.tick(cx));
