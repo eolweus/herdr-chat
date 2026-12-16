@@ -165,8 +165,10 @@ export class Normalizer {
         return this.setState({ commands: commandsOf(msg.commands) });
       case "compact_boundary":
         return this.notice("info", "Compacted the conversation");
-      case "background_tasks_changed":
-        return this.setState({ tasks: (msg.tasks ?? []).map((t: Msg) => ({ id: t.task_id, type: t.task_type, description: t.description ?? "" })) });
+      case "background_tasks_changed": {
+        const seen = new Map(this.state.tasks.map((t) => [t.id, t.started]));
+        return this.setState({ tasks: (msg.tasks ?? []).map((t: Msg) => ({ id: t.task_id, type: t.task_type, description: t.description ?? "", started: seen.get(t.task_id) ?? Date.now() })) });
+      }
       case "informational": {
         // "info" lines are transcript-only in Claude Code too.
         if (msg.level === "info" || !msg.content) return;

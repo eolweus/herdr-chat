@@ -20,6 +20,12 @@ async function end(machine, engine) {
 
 export const taskIcon = (type = "") => (type.includes("agent") ? "bot" : type === "mcp_task" ? "server" : "terminal");
 const kindOf = (type = "") => (type.includes("agent") ? "Agent" : type === "mcp_task" ? "MCP task" : type.includes("workflow") ? "Workflow" : type.includes("monitor") ? "Monitor" : "Shell");
+export const since = (at) => {
+  const sec = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
+  return `${Math.floor(sec / 3600)}h ${String(Math.floor((sec % 3600) / 60)).padStart(2, "0")}m`;
+};
 const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const clean = (s) => String(s ?? "").replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
   .split("\n").map((l) => l.slice(l.lastIndexOf("\r", l.length - 2) + 1)).join("\n");
@@ -78,7 +84,9 @@ export class TaskFeed {
 export function taskHead(feed, t, buttons) {
   const r = feed.ref;
   const live = feed.running();
-  const sub = [kindOf(r.type), r.machine ?? null, feed.data ? (live ? "running" : "ended") : null].filter(Boolean).join(" · ");
+  const started = feed.data?.task?.started ?? r.started;
+  const state = feed.data ? (live ? (started ? `running for ${since(started)}` : "running") : "ended") : null;
+  const sub = [kindOf(r.type), r.machine ?? null, state].filter(Boolean).join(" · ");
   return h_flex().gap(10).items_center().min_w(0).px(14).py(10).border_b_1().border_color(t.border)
     .child(svg(`mods/herdr-chat/icons/${taskIcon(r.type)}.svg`).size(16).flex_none().text_color(t.dim))
     .child(v_flex().flex_1().min_w(0)

@@ -93,7 +93,8 @@ export type Field = {
 
 export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 
-export type Task = { id: string; type: string; description: string };
+/** started: when this engine first saw it (ms); a resumed process's tasks count from then. */
+export type Task = { id: string; type: string; description: string; started: number };
 
 export type State = {
   /** "claude" (Agent SDK), "agy" (Antigravity over ACP) or "codex" (Codex over ACP). */
