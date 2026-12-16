@@ -228,7 +228,8 @@ function modelMenu(view, t) {
       .child(div().px(10).pt(2).text_size(12).text_color(t.dim).child("Fast mode"))
       .child(h_flex().px(10).py(6).gap(10).items_center().text_size(13).text_color(t.foreground).on_hover(sub(null))
         .child(div().flex_1().child("Enable fast mode"))
-        .child(toggle("fast", s.fast, t, (_e, cx) => view.setFlag("fast", !s.fast, cx)))));
+        .child(toggle("fast", s.fast, t, (_e, cx) => view.setFlag("fast", !s.fast, cx))))
+      .child(div().px(10).pb(6).text_size(11.5).text_color(t.dim).child("Fast mode draws from usage credits.")));
   const side = view.modelSub === "effort" ? card(t).w(300)
     .child(div().px(10).pt(4).pb(6).text_size(12).text_color(t.muted).child("Higher effort means more thorough responses, but takes longer and uses your limits faster."))
     .children(efforts(s).map((e) => row(`effort-${e}`, t).on_click((_e, cx) => view.pickEffort(e, cx))
