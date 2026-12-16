@@ -49,6 +49,7 @@ For more machines, and handoffs between them, see [SETUP.md](SETUP.md) from step
 - `skills/machine-handoff`: tells an agent how to hand work to another machine with `board`.
 - `helpers/`: Secure Enclave and TPM helpers for hardware-backed machine keys.
 - `docs/machines-hub.md`: how machines, the hub, handoffs and reads work, and their security.
+- `docs/for-mods.md`: what other Herdr mods may rely on: reaching an engine, the handoff API and the shared values.
 
 Config lives in `~/.config/herdr-chat`: `machine` (this machine's name), `env` (extra environment for the engine),
 `projects.yaml` (where repos live on each machine), and the keys and member list.

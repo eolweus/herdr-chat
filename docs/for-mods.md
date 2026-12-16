@@ -1,0 +1,53 @@
+# herdr-chat for other mods
+
+What other Herdr mods (such as the sidebar, launcher and Machines page in [herdr-mods](https://github.com/eolweus/herdr-mods)) may rely on. Anything not listed here is internal and can change.
+
+## Reaching an engine
+
+Each machine runs one engine on port 7777 (`HERDR_CHAT_PORT`).
+
+- **URL:** this computer's is `http://127.0.0.1:7777`. For another machine, use `<app home>/data/herdr-chat/machines.json` (a map from Herdr machine name to a `ws://` URL; swap the scheme to `http`) when it names the machine. Otherwise use `http://<host>:7777`, where host is the `hostname` that `ssh -G <machine>` prints.
+- **Token:** `~/.config/herdr-chat/token` on that machine, read with `exec("sh", ["-c", "cat ~/.config/herdr-chat/token"], { on: machine })`. Send it as `Authorization: Bearer <token>`. A 401 means the token changed, so read it again.
+- **This machine's name:** `GET /api/keys` returns `machine`, and the chat mod publishes it as the shared value `herdr-chat.machine`. Handoffs name machines this way: a `from` of `mac/chat:<key>` was sent by the machine called `mac`.
+
+## Handoffs
+
+| Call | Answer |
+|---|---|
+| `GET /api/handoffs` | `{handoffs: [...]}`: every handoff running on this machine, plus closed ones a tab still shows |
+| `POST /api/handoffs/close {id}` | Posts the signed close. Send it to the engine of the machine that sent the handoff; the handoff's own machine closes it once its turn ends. Answers `{id, to}`, or `{error}` with status 400. |
+
+Each handoff has:
+
+- `key`: the chat's key on its machine; open it with `tab.new {mod: "herdr-chat", props: {key, machine, cwd}}`.
+- `id`, `title`, `from`, `cwd`, `kind` (`once`, `orchestrated` or `standalone`).
+- `state`: `open`, `closing` (a close is on its way or waits for the turn to end) or `closed`. The engine alone decides it, so show it as given. Engines from before `state` send only `closed`.
+- `status`: `working`, `blocked` or `idle`; `name`, the chat's own title; `result` (`done`, `failed` or null) and the last `report` (`{status, note, at}`).
+
+Opening a closed handoff's chat opens the handoff again.
+
+## Shared values
+
+The chat mod publishes these for other mods to read. Don't write them.
+
+| Key | Holds |
+|---|---|
+| `herdr-chat.machine` | What herdr-chat calls this computer |
+| `herdr-chat:info:<pane>` | The chat in that pane: `key`, `machine`, `backend`, `session`, `folder`, `title`, `model`, `mode`, `usage`, `context`, `related`, `tasks`, `prs`, `memory`. A pane not focused since launch may not have published yet. |
+| `herdr-chat:pane:<pane>` | For pane headers: `title`, `folder`, `cwd`, `status` (`working`, `blocked`, `done` or null), `backend`, `asleep` |
+
+Other mods may write these to ask the chat mod for something:
+
+| Key | Asks |
+|---|---|
+| `herdr-chat:attach` | A queue of `{pane, path, machine, remove, at}`: relate a document to the chat in that pane, or stop relating it |
+
+Commands: `herdr-chat.focus` focuses the chat pane's input.
+
+## What the chat mod uses from herdr-mods
+
+These make a chat richer when herdr-mods is installed. Without them the chat still works.
+
+- `handoffs` (shared): the sidebar's list of every machine's handoffs, each with the pane or handoff that sent it (`parent`, `parentKey`), `fromMachine` (null for this computer) and machine labels. A chat uses it for its handoff cards and its handoff bar.
+- `spaces-tree.handoff`, with the handoff in the shared value `handoffs.open`: opens a standalone handoff in a space of its own.
+- `spaces-tree.companion`, `folder-picker.result`, `files-work:*`, `changes-work:pin` and `machine.colors`: the files and changes views, the folder picker and machine colours.

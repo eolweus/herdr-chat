@@ -43,7 +43,7 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 - **Attachments:** up to 200 MB each, pulled from the sender in 2 MB pieces and checked against their SHA-256. A sender only serves a file to the machine it sent it to.
 - **Launching:** `board listen`, a service the installer sets up (launchd `com.herdr-chat.board` on a Mac, systemd `herdr-chat-board.service` on Linux), polls the inbox and starts each handoff as a chat in the engine, keyed `board:<id>`. The chat keeps the handoff's original message, which the app shows on the handoff bar and in place of the kickoff text.
 - **Where it starts:** in the handoff's project when that path exists here. Otherwise the board looks the repo up in this machine's `~/.config/herdr-chat/projects.yaml`, then searches the home folder for a clone with the same git remote and records it in that file. With no project, or none found, the chat starts in `~/.local/share/herdr-chat/work` and is told to find the checkout itself. A `--worktree` branch gets its own worktree.
-- **Closing:** the sender closes a handoff with `board close` or the sidebar. A closed handoff's chat leaves the sidebar's handoff list; opening its chat again, from history or a tab left open, reopens it.
+- **Closing:** the sender closes a handoff with `board close`, the sidebar or the handoff's bar; each asks the sending machine's engine (`POST /api/handoffs/close`), which posts the signed close. The engine running the handoff alone decides its state, `open`, `closing` or `closed`: a close shows as closing as soon as either engine has it, and the chat closes once its turn ends. A closed handoff's chat leaves the sidebar's handoff list; opening its chat again, from history or a tab left open, reopens it.
 - **Cleanup:** finished messages are deleted after 14 days; open long-lived handoffs stay until closed.
 
 ## Chat backends
@@ -131,7 +131,7 @@ Mods can't draw lines, so the tab writes them as an SVG into `data/machines/` in
 | Endpoint | Who calls it | Does |
 |---|---|---|
 | WebSocket `/` | The chat pane | Chats: `open`, `prompt`, history, settings |
-| `/api/handoff`, `/api/handoffs`, `/api/pending`, `/api/prompt`, `/api/result`, `/api/answer`, `/api/close`, `/api/adopt`, `/api/related`, `/api/show`, `/api/status`, `/api/agents` | `board listen`, the sidebar, `/move` | Starting and tracking chats |
+| `/api/handoff`, `/api/handoffs`, `/api/handoffs/close`, `/api/pending`, `/api/prompt`, `/api/result`, `/api/answer`, `/api/close`, `/api/adopt`, `/api/related`, `/api/show`, `/api/status`, `/api/agents` | `board`, the sidebar, `/move` | Starting, tracking and closing chats. What other mods may use is in [for-mods.md](for-mods.md). |
 | `POST /api/read` `{kind, machine, target, opts}` | `herdr-ref` | Reads a chat through its backend, or forwards the read through the hub |
 | `/api/board/*` | `board` | See [Handoffs](#handoffs) |
 | `GET /api/keys`, `POST /api/keys/hardware` | `herdr-members`, through the app | This machine's name and public keys; making its hardware key |
