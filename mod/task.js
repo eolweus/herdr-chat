@@ -167,9 +167,9 @@ export class TaskView {
   constructor(p, cx) {
     this.cx = cx;
     this.feed = new TaskFeed(p.task);
-    const tick = async () => { if (await this.feed.poll()) cx.notify(); };
-    tick();
-    cx.timer.every(POLL_MS, tick);
+    // Each tick redraws with the timer's own cx; init's is gone by then.
+    cx.timer.after(0, async (cx) => { if (await this.feed.poll()) cx.notify(); });
+    cx.timer.every(POLL_MS, async (cx) => { if (await this.feed.poll()) cx.notify(); });
   }
 
   render() {
