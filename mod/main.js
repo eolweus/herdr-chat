@@ -29,6 +29,7 @@ import { bodyOf, splitQuotes, withQuotes } from "./quote.js";
 import { Find } from "./find.js";
 import { Since, cardItems, sinceCard } from "./since.js";
 import { Inbox } from "./inbox.js";
+import { TaskView } from "./task.js";
 import { Vim } from "./vim.js";
 import { loadLocalName, localName, machineOf } from "./machine.js";
 
@@ -83,6 +84,7 @@ export default class HerdrChat extends View {
     if (p.inbox) return void (this.other = new Inbox(cx));
     if (p.file) return void (this.other = new FileView(p, cx));
     if (p.mcp) return void (this.other = new McpDialog(p.mcp, cx));
+    if (p.task) return void (this.other = new TaskView(p, cx));
     // Without a key a pane can't publish to the side panel or be found again after a reload.
     // Handoff chats were keyed board:<id> before the rename; tabs saved then still say so, until replaceOldTab swaps them.
     this.oldKey = Boolean(p.key?.startsWith("board:"));

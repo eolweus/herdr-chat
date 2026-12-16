@@ -1,10 +1,11 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, Popover } from "gpui-base";
 import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, theme } from "herdr";
 import { openFile } from "./filelinks.js";
 import { TerminalSession } from "./terminal.js";
 import { agentIcon, machineColor } from "./composer.js";
 import { details } from "./chats.js";
+import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, taskBody, taskHead, taskIcon } from "./task.js";
 
 const DOCS = /\.(md|markdown|html?|pdf)$/i;
 
@@ -24,6 +25,10 @@ const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : 
 const PARTS = ["ansi4", "ansi2", "ansi3", "ansi5", "ansi6", "ansi1"];
 const size = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
 
+const MOTION = { duration: 240, easing: "ease-out" };
+const POP_W = 640;
+const POP_H = 460;
+
 const COLORS = { messages: "ansi4", mcp_tools: "ansi1", system_tools: "ansi2", skills: "ansi3", custom_agents: "ansi5", memory_files: "ansi6" };
 
 // Chats publish themselves to shared "herdr-chat:chats" and `details` (by chat key); Claude Code terminals are read from
@@ -34,6 +39,43 @@ export class Panel {
     this.terms = new Map();
     this.prs = new Map();
     cx.timer.every(3000, () => this.poll());
+    cx.timer.every(TASK_POLL_MS, async () => { if (this.feed && await this.feed.poll()) cx.notify(); });
+  }
+
+  // Mounted at the row's own size first, so the popover has somewhere to grow from.
+  openTask(k, a, cx) {
+    this.feed = new TaskFeed({ key: a.key, id: k.id, type: k.type, description: k.description, machine: a.machine ?? null });
+    this.feedPane = a.pane ?? null;
+    this.pop = 1;
+    cx.notify();
+    this.feed.poll().then((changed) => changed && cx.notify());
+    cx.timer.after(16, () => { if (this.pop === 1) { this.pop = 2; cx.notify(); } });
+  }
+
+  closeTask(cx) {
+    if (this.pop !== 2) return;
+    this.pop = 1;
+    cx.notify();
+    cx.timer.after(MOTION.duration, () => { if (this.pop === 1) { this.pop = 0; this.feed = null; cx.notify(); } });
+  }
+
+  taskPopover(t) {
+    const open = this.pop === 2;
+    const feed = this.feed;
+    const toTab = () => { openTaskTab(feed.ref, this.feedPane); this.closeTask(this.cx); };
+    const box = div().id("task-pop").w(open ? POP_W : this.rowW ?? 240).h(open ? POP_H : 26).rounded(open ? 14 : 6)
+      .transition("width", MOTION).transition("height", MOTION)
+      .bg(t.popover).border_1().border_color(t.border).shadow_lg().overflow_hidden()
+      .child(v_flex().size_full().opacity(open ? 1 : 0).transition("opacity", MOTION)
+        .child(taskHead(feed, t, [
+          headButton("task-tab", "Open in tab", t, toTab, { icon: "external-link", primary: true }),
+          headButton("task-close", "Close", t, (_e, cx) => this.closeTask(cx)),
+        ]))
+        .child(taskBody(feed, t, { size: 13 })));
+    return Popover.new("task-popover").anchor("bottom_right").open(this.pop > 0)
+      .on_open_change((o, cx) => { if (!o) this.closeTask(cx); })
+      .trigger(div().w_full().h(0))
+      .when(this.pop > 0, (el) => el.content(box));
   }
 
   current() {
@@ -231,7 +273,12 @@ export class Panel {
           run("layout.show", { id: "panel" });
         })))) : null;
     const count = (n) => div().text_size(12).text_color(t.dim).child(String(n));
-    const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => row(k.type.includes("agent") ? "bot" : k.type === "mcp_task" ? "server" : "terminal", k.description || k.type))),
+    const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => v_flex().w_full()
+      .child(row(taskIcon(k.type), k.description || k.type, svg("mods/herdr-chat/icons/chevron-right.svg").size(12).flex_none().text_color(t.dim))
+        .id(`task-${k.id}`).px(6).mx(-6).py(3).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_size_change((size) => { this.rowW = size.width; })
+        .tooltip("See what it's doing").on_click((_e, cx) => this.openTask(k, a, cx)))
+      .when(this.pop > 0 && this.feed?.ref.id === k.id && this.feed.ref.key === a.key, (el) => el.child(this.taskPopover(t))))),
       { extra: count(a.tasks.length) }) : null;
 
     const mcp = a.mcp?.length ? section("signin", "Needs sign-in", () => body().children(a.mcp.map((m) => h_flex().gap(10).items_center().min_w(0).text_size(12.5)
