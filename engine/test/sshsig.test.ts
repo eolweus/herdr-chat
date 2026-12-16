@@ -11,7 +11,7 @@ test("member lists signed through an SSH agent verify with ssh-keygen and pin th
     for (let i = 0; i < 50 && !Bun.spawnSync(["test", "-S", `${dir}/agent.sock`]).success; i++) Bun.sleepSync(20);
     expect(Bun.spawnSync(["ssh-add", `${dir}/k`], { env: { ...process.env, SSH_AUTH_SOCK: `${dir}/agent.sock` }, stderr: "ignore" }).exitCode).toBe(0);
     writeFileSync(`${dir}/app-key.ssh.pub`, readFileSync(`${dir}/k.pub`));
-    const r = Bun.spawnSync(["bun", "run", `${import.meta.dir}/sshsig-check.ts`], { env: { ...process.env, HERDR_CHAT_CONFIG: dir, HERDR_CHAT_APP_AGENT: `${dir}/agent.sock`, HERDR_CHAT_APP_KEY_FILE: `${dir}/unused` }, stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync([process.execPath, "run", `${import.meta.dir}/sshsig-check.ts`], { env: { ...process.env, HERDR_CHAT_CONFIG: dir, HERDR_CHAT_APP_AGENT: `${dir}/agent.sock`, HERDR_CHAT_APP_KEY_FILE: `${dir}/unused` }, stdout: "pipe", stderr: "pipe" });
     const out = JSON.parse(r.stdout.toString() || `{"stderr": ${JSON.stringify(r.stderr.toString())}}`);
     expect(out).toEqual({
       alg: "sshsig", armored: true, first: { ok: true, pinned: true },
