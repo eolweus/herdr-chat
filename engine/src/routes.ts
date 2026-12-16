@@ -9,21 +9,9 @@ import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
 import { open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
 import { viewers } from "./socket";
+import * as handoffs from "./handoffs";
 
 export const json = (o: unknown, status = 200) => Response.json(o, { status });
-
-// For `board` and the sidebar: handoff sessions run here with no pane attached.
-function handoffs() {
-  // A handoff closed while its tab stays open is still that tab's handoff, so the sidebar keeps it under its sender.
-  const shown = new Set([...viewers].map((d) => d.session?.key));
-  return Object.entries(panes).filter(([key, p]) => p.handoff && (!p.closed || shown.has(key))).map(([key, p]) => {
-    const s = sessions.get(key);
-    return {
-      key, cwd: p.cwd, session: p.session, ...p.handoff!, message: undefined,
-      status: s?.activity ?? "idle", title: p.handoff!.title, name: s?.state.title ?? null, closed: p.closed ?? null,
-    };
-  });
-}
 
 // The chat up to the prompt, from the last two messages you sent, so the inbox shows what led to it.
 function recent(items: Item[], upTo: number) {
@@ -48,7 +36,8 @@ function pending() {
 
 export async function api(req: Request, path: string): Promise<Response> {
   if (!authed(req.headers.get("authorization")?.replace(/^Bearer /, ""))) return json({ error: "unauthorized" }, 401);
-  if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs() });
+  // For `board` and the sidebar: handoff sessions run here with no pane attached.
+  if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs.list(new Set([...viewers].map((d) => d.session?.key))) });
   if (req.method === "GET" && path === "/api/pending") return json({ pending: pending(), held: board.held() });
   if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
@@ -66,7 +55,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     const s = sessions.get(key);
     const p = panes[key];
     if (!s && !p) return json({ exists: false });
-    return json({ exists: true, live: Boolean(s), closed: p?.closed ?? null, status: s?.activity ?? "idle" });
+    return json({ exists: true, live: Boolean(s), state: p ? handoffs.lifecycle(p) : "open", closed: p?.closed ?? null, status: s?.activity ?? "idle" });
   }
   if (req.method !== "POST") return json({ error: "not found" }, 404);
   const b = (await req.json().catch(() => ({}))) as Record<string, any>;
@@ -128,8 +117,16 @@ export async function api(req: Request, path: string): Promise<Response> {
       : { error: `unknown kind ${req.kind}` };
     return json(r, "error" in r && r.error ? 404 : 200);
   }
+  if (path === "/api/handoffs/close") {
+    try { return json(await handoffs.askClose(String(b.id ?? ""))); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
+  }
   const key = String(b.key ?? "");
   if (!key) return json({ error: "key needed" }, 400);
+  if (path === "/api/close") {
+    if (!panes[key] && !sessions.has(key)) return json({ error: `no session ${key}` }, 404);
+    return json({ ok: true, state: handoffs.close(key, Boolean(b.after_turn)) });
+  }
   if (path === "/api/related") {
     const s = openable(key);
     if (!s) return json({ error: `no session ${key}` }, 404);
@@ -149,7 +146,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
     const space = b.space && board.SPACE.test(String(b.space)) ? String(b.space) : undefined;
     s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(b.message ? { message: String(b.message).slice(0, 20000) } : {}), ...(space ? { space } : {}), kind, result: null, report: null };
-    delete panes[key]?.closed;
+    if (panes[key]) for (const k of ["closing", "closed", "reopened"] as const) delete panes[key][k];
     remember(s);
     if (b.mode) await s.set({ mode: String(b.mode) });
     if (b.text) s.prompt(String(b.text), []);
@@ -186,14 +183,6 @@ export async function api(req: Request, path: string): Promise<Response> {
       s.handoff.result = status === "done" || status === "failed" ? status : null;
     }
     remember(s);
-    return json({ ok: true });
-  }
-  if (path === "/api/close") {
-    s.close();
-    sessions.delete(key);
-    for (const c of s.clients) c.send({ type: "error", message: "This session was closed" });
-    panes[key] = { ...panes[key]!, closed: new Date().toISOString() };
-    savePanes();
     return json({ ok: true });
   }
   return json({ error: "not found" }, 404);

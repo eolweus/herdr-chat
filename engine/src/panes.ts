@@ -9,7 +9,7 @@ import { relatedStore } from "./related";
 import { PANES_FILE, REPLAY } from "./config";
 
 export type Pane = {
-  session: string | null; cwd: string; backend?: string; remote?: boolean; handoff?: Handoff; closed?: string;
+  session: string | null; cwd: string; backend?: string; remote?: boolean; handoff?: Handoff; closing?: string; closed?: string; reopened?: string;
   preamble?: string; title?: string; related?: Related[]; cleared?: Cleared;
 };
 export const panes: Record<string, Pane> = existsSync(PANES_FILE) ? JSON.parse(readFileSync(PANES_FILE, "utf8")) : {};
@@ -32,7 +32,7 @@ export function remember(s: Session) {
   if (s.state.session && s.state.cleared) s.n.setState({ cleared: null });
   panes[s.key] = {
     session: s.state.session, cwd: s.launch, backend: s.backend === "claude" ? undefined : s.backend, remote: s.wantRemote, handoff: s.handoff ?? undefined,
-    closed: was?.closed, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined, cleared: s.state.session ? undefined : was?.cleared,
+    closing: was?.closing, closed: was?.closed, reopened: was?.reopened, preamble: s.preamble ?? undefined, title: s.state.title ?? undefined, cleared: s.state.session ? undefined : was?.cleared,
   };
   savePanes();
   if (!REPLAY && s.state.session) index(s.state.session, { backend: s.backend, cwd: s.launch, key: s.key });

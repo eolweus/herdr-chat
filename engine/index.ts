@@ -17,6 +17,7 @@ import { HOME, HOSTS, LOCAL_ONLY, PORT, REPLAY, RUNNING_FILE, host } from "./src
 import { findChat, open, panes, readChat, sessions } from "./src/panes";
 import { handle, viewers, type Data } from "./src/socket";
 import { api, json } from "./src/routes";
+import { startClosing } from "./src/handoffs";
 
 if (!process.env.HERDR_MACHINE) process.env.HERDR_MACHINE = configuredName() ?? undefined;
 
@@ -46,6 +47,7 @@ else {
   setClosedByDefault(host.onMac);
   allowScreening(!host.onMac);
   board.startBoard({ approveAll: host.onMac });
+  startClosing();
   startHub();
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);
