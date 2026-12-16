@@ -1,15 +1,15 @@
 ---
 name: machine-handoff
-description: Hand a task from this session to an agent on another machine through the herdr-chat board. Use when the user asks to hand off, delegate or send work to another machine, or to continue a handoff.
+description: Hand a task from this session to an agent on another machine with herdr-chat's handoff tool. Use when the user asks to hand off, delegate or send work to another machine, or to continue a handoff.
 argument-hint: <machine>[/<agent-or-workspace>] <what to hand off>
 ---
 
-Hand a task from this session to an agent on another machine via the board (`board` from herdr-chat; if it isn't on
-PATH, it's `~/.config/herdr-chat/bin/board`). Messages are signed by each machine's engine and travel through the hub.
+Hand a task from this session to an agent on another machine with `handoff` from herdr-chat (if it isn't on PATH,
+it's `~/.config/herdr-chat/bin/handoff`; `board` is its old name and still works). Messages are signed by each machine's engine and travel through the hub.
 Handoffs to the machine running the Herdr app wait for the user's approval there; elsewhere a screening model may hold
 one for approval. A chat started by a handoff can only post handoffs two deep before they wait for approval.
 
-Arguments: $ARGUMENTS — the target machine (a name from `board paths` or the Herdr app), optionally
+Arguments: $ARGUMENTS — the target machine (a name from `handoff paths` or the Herdr app), optionally
 `machine/<agent-or-workspace>`, plus what to hand off. If the task is unclear, infer it from what we just discussed
 and confirm it in one line.
 
@@ -17,18 +17,18 @@ and confirm it in one line.
 
 1. **Target.** `--to <machine>` starts a new session in that machine's herdr-chat engine; it shows in the Herdr app's
    sidebar under this session, and opens as a chat pane when clicked. `--to <machine>/chat:<key>` sends into that
-   live chat session (an earlier handoff is `chat:board:<id>`). Only use a specific session when the user named one
+   live chat session (an earlier handoff is `chat:handoff:<id>`). Only use a specific session when the user named one
    or you are following up on a handoff.
 
 2. **Where it runs.** `--project ~/path/to/repo` as it exists on the *target* machine; use `~/` paths, homes differ
-   between machines. `board paths` lists where common repos live on each machine; the receiver maps those itself,
+   between machines. `handoff paths` lists where common repos live on each machine; the receiver maps those itself,
    and falls back to a clone with the same remote, so your local path works for any repo the target has. Add
    `--worktree <branch>` when the task should work on a branch in its own worktree, and `--base <ref>` when a new
    branch should start somewhere other than the project's HEAD. No project → a scratch dir; fine for tasks that
    don't touch a repo.
 
 3. **Code in progress.** If the target needs commits that only exist here: commit, then add `--bundle` (needs
-   `--worktree <branch>`; ships the branch as a git bundle). If `board` says the bundle failed, stop and ask the
+   `--worktree <branch>`; ships the branch as a git bundle). If `handoff` says the bundle failed, stop and ask the
    user to push the branch; never push yourself.
 
 4. **Files.** `--attach <path>` (repeatable, up to 200 MB each) sends files with the handoff; the receiving agent is
@@ -58,7 +58,7 @@ and confirm it in one line.
 7. **Post:**
 
    ```bash
-   board post --to <target> --title "<short title>" [--kind ...] [--may-push] [--project ...] [--worktree ...] [--bundle] [--attach ...] [--self-close] [--space sp…] - <<'EOF'
+   handoff post --to <target> --title "<short title>" [--kind ...] [--may-push] [--project ...] [--worktree ...] [--bundle] [--attach ...] [--self-close] [--space sp…] - <<'EOF'
    <brief>
    EOF
    ```
@@ -67,11 +67,11 @@ and confirm it in one line.
    session closes after it replies `done`. Leave it off when you may want to ask follow-ups; see step 9.
 
 8. **Wait for the reply** (one-off only; orchestrated reports arrive in this chat by themselves, and standalone ones
-   as notifications): run `board wait <id>` in the background, then report the id in one line and end the turn.
+   as notifications): run `handoff wait <id>` in the background, then report the id in one line and end the turn.
    When the reply arrives the command exits and you are re-invoked with it; act on it then. If this session ends
-   first, the reply comes as a Herdr notification. `board ls` shows open messages.
+   first, the reply comes as a Herdr notification. `handoff ls` shows open messages.
 
 9. **Follow-ups and closing** (handoffs posted without `--self-close`): the reply's `from` is the receiving agent's
-   session, so `board post --to <that machine/session> ...` continues in the same session. When you need nothing
-   more from it, run `board close <handoff id>`. Only sessions the board launched get closed, never an existing
+   session, so `handoff post --to <that machine/session> ...` continues in the same session. When you need nothing
+   more from it, run `handoff close <handoff id>`. Only sessions a handoff launched get closed, never an existing
    agent you sent into. Unclosed one-off sessions get closed after 3 days if idle; long-lived ones stay until closed.

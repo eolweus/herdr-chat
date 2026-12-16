@@ -38,7 +38,7 @@ mkdir -p $cfg/bin $bin
 
 # What's here. Bun runs the engine; each agent CLI is optional, but chats need at least one.
 command -v bun >/dev/null || { echo "needs Bun: https://bun.sh (curl -fsSL https://bun.sh/install | bash)" >&2; exit 1; }
-command -v uv >/dev/null || { echo "needs uv, which runs board: https://docs.astral.sh/uv (curl -LsSf https://astral.sh/uv/install.sh | sh)" >&2; exit 1; }
+command -v uv >/dev/null || { echo "needs uv, which runs handoff: https://docs.astral.sh/uv (curl -LsSf https://astral.sh/uv/install.sh | sh)" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "needs python3 for herdr-ref, herdr-members and herdr-hub" >&2; exit 1; }
 agents=()
 command -v claude >/dev/null && agents+=claude || echo "agents: no claude (Claude Code: https://claude.com/claude-code)"
@@ -123,31 +123,40 @@ EOF
   echo "engine: systemd herdr-chat.service, log: journalctl --user -u herdr-chat"
 fi
 
-# The board listener starts handoffs that arrive for this machine.
-listen="export PATH='$cfg/bin:$bin:$HOME/.local/bin':\$PATH; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; exec '$root/bin/board' listen"
+# The handoff listener starts handoffs that arrive for this machine.
+listen="export PATH='$cfg/bin:$bin:$HOME/.local/bin':\$PATH; [ -f '$cfg/env' ] && set -a && . '$cfg/env' && set +a; exec '$root/bin/handoff' listen"
 if [[ -n $mac ]]; then
-  plist=~/Library/LaunchAgents/com.herdr-chat.board.plist
+  # Named board before the rename.
+  if [[ -f ~/Library/LaunchAgents/com.herdr-chat.board.plist ]]; then
+    launchctl bootout gui/$(id -u)/com.herdr-chat.board 2>/dev/null || true
+    rm ~/Library/LaunchAgents/com.herdr-chat.board.plist
+  fi
+  plist=~/Library/LaunchAgents/com.herdr-chat.handoffs.plist
   cat > $plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.herdr-chat.board</string>
+  <key>Label</key><string>com.herdr-chat.handoffs</string>
   <key>ProgramArguments</key>
   <array><string>$zsh</string><string>-lc</string><string>${listen//&/&amp;}</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/herdr-chat-board.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/herdr-chat-board.log</string>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/herdr-chat-handoffs.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/herdr-chat-handoffs.log</string>
 </dict>
 </plist>
 EOF
-  relaunch com.herdr-chat.board $plist
-  echo "board: launchd com.herdr-chat.board, log ~/Library/Logs/herdr-chat-board.log"
+  relaunch com.herdr-chat.handoffs $plist
+  echo "handoffs: launchd com.herdr-chat.handoffs, log ~/Library/Logs/herdr-chat-handoffs.log"
 elif [[ -n $systemd ]]; then
-  cat > ~/.config/systemd/user/herdr-chat-board.service <<EOF
+  if [[ -f ~/.config/systemd/user/herdr-chat-board.service ]]; then
+    systemctl --user disable --now herdr-chat-board.service >/dev/null 2>&1 || true
+    rm ~/.config/systemd/user/herdr-chat-board.service
+  fi
+  cat > ~/.config/systemd/user/herdr-chat-handoffs.service <<EOF
 [Unit]
-Description=herdr-chat board listener
+Description=herdr-chat handoff listener
 After=herdr-chat.service
 
 [Service]
@@ -159,14 +168,14 @@ RestartSec=5
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload
-  systemctl --user enable herdr-chat-board.service >/dev/null 2>&1
-  systemctl --user restart herdr-chat-board.service
+  systemctl --user enable herdr-chat-handoffs.service >/dev/null 2>&1
+  systemctl --user restart herdr-chat-handoffs.service
   loginctl enable-linger $USER 2>/dev/null || true
-  echo "board: systemd herdr-chat-board.service, log: journalctl --user -u herdr-chat-board"
+  echo "handoffs: systemd herdr-chat-handoffs.service, log: journalctl --user -u herdr-chat-handoffs"
 else
   echo "no systemd user session, so nothing starts on its own. Run these two, each in its own terminal or under your own supervisor:"
   echo "  cd ${engine/#$HOME/~} && HERDR_CHAT_HOSTS=$hosts bun run index.ts"
-  echo "  board listen"
+  echo "  handoff listen"
 fi
 
 # The tools: always in ~/.config/herdr-chat/bin, where the app and other machines look, and in --bin for your shell.
@@ -175,7 +184,7 @@ for tool in $root/bin/*(N); do
   ln -sfn $tool $bin/${tool:t}
 done
 echo "tools: linked $root/bin/* into $bin"
-[[ :$PATH: == *:$bin:* ]] || echo "tools: $bin isn't on PATH; add it to use board and herdr-ref in your own shell (chats get them from the engine)"
+[[ :$PATH: == *:$bin:* ]] || echo "tools: $bin isn't on PATH; add it to use handoff and herdr-ref in your own shell (chats get them from the engine)"
 
 # The handoff skill, for Claude Code. An existing skill of the same name that isn't ours is left alone.
 if [[ -d ~/.claude ]]; then

@@ -5,17 +5,17 @@
 # ///
 """Hand tasks between machines through the herdr-chat engines.
 
-  board post --to <machine>[/agent|workspace] [--project P] [--worktree B [--base REF] [--bundle]]
+  handoff post --to <machine>[/agent|workspace] [--project P] [--worktree B [--base REF] [--bundle]]
              [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
              [--space <space id or reference>]
              [--may-push] [--self-close] [BODY|-]
-  board reply <id> --status update|blocked|done|failed [--attach FILE]... [BODY|-]
-  board show <id>
-  board wait <id>
-  board close <id>
-  board ls [--all]
-  board paths
-  board listen
+  handoff reply <id> --status update|blocked|done|failed [--attach FILE]... [BODY|-]
+  handoff show <id>
+  handoff wait <id>
+  handoff close <id>
+  handoff ls [--all]
+  handoff paths
+  handoff listen
 
 Messages are signed with each machine's own key and sent through the hub (herdr-hub use <machine>).
 Handoffs to the Mac wait for approval in the Herdr app; elsewhere a screening model can hold them.
@@ -46,8 +46,8 @@ WORK = HOME / ".local/share/herdr-chat/work"
 WAITING = HOME / ".local/state/herdr-chat/waiting"
 PROJECTS = Path(os.environ.get("HERDR_CHAT_PROJECTS", HOME / ".config/herdr-chat/projects.yaml"))
 ENGINE = herdrchat.URL
-# How agents on this machine are told to run board: where it's on PATH, else the copy install.sh always links.
-BOARD_CMD = (lambda w: w.replace(str(HOME), "~", 1) if w else "~/.config/herdr-chat/bin/board")(shutil.which("board"))
+# How agents on this machine are told to run handoff: where it's on PATH, else the copy install.sh always links.
+HANDOFF_CMD = (lambda w: w.replace(str(HOME), "~", 1) if w else "~/.config/herdr-chat/bin/handoff")(shutil.which("handoff"))
 STALE_TTL = dt.timedelta(days=3)
 KINDS = ("once", "orchestrated", "standalone")
 LONG = ("orchestrated", "standalone")
@@ -62,7 +62,7 @@ def space_id(value):
         return None
     found = re.search(r"\bsp[0-9a-f]{8,64}\b", value)
     if not found:
-        sys.exit("board: --space takes a space's id or its reference (Copy reference on the space in the sidebar)")
+        sys.exit("handoff: --space takes a space's id or its reference (Copy reference on the space in the sidebar)")
     return found.group(0)
 
 
@@ -100,7 +100,7 @@ class Msg:
         self.files_dir = files_dir
 
     def set(self, **kv):
-        engine("/api/board/set", {"id": self.fm["id"], "state": kv})
+        engine("/api/messages/set", {"id": self.fm["id"], "state": kv})
         self.fm.update({k: v for k, v in kv.items() if v is not None})
 
     def archive(self, **kv):
@@ -123,7 +123,7 @@ class Msg:
 
 def find_msg(msg_id):
     try:
-        r = engine(f"/api/board/get?id={urllib.request.quote(str(msg_id))}")
+        r = engine(f"/api/messages/get?id={urllib.request.quote(str(msg_id))}")
     except RuntimeError:
         return None
     return Msg(r["msg"], r.get("files"))
@@ -137,7 +137,7 @@ def kind_of(m):
     """A follow-up posted into a handoff's chat takes that handoff's kind."""
     if m.fm.get("kind"):
         return m.fm["kind"]
-    root = re.search(r"chat:board:(\S+)$", str(m.fm.get("to") or ""))
+    root = re.search(r"chat:(?:handoff|board):(\S+)$", str(m.fm.get("to") or ""))
     up = find_msg(root.group(1)) if root else None
     return (up.fm.get("kind") if up else None) or "once"
 
@@ -221,7 +221,7 @@ def remember_project(repo, path):
         return
     table.setdefault(repo, {})[me()] = tilde(path)
     PROJECTS.parent.mkdir(parents=True, exist_ok=True)
-    head = "# Where repos live on each machine, keyed by owner/repo. The board adds a clone here when it finds one.\n"
+    head = "# Where repos live on each machine, keyed by owner/repo. The handoff tool adds a clone here when it finds one.\n"
     PROJECTS.write_text(head + yaml.safe_dump(table, sort_keys=True))
 
 
@@ -267,7 +267,7 @@ def post(to, body, title=None, project=None, worktree=None, re_=None, result=Non
             if not worktree:
                 raise SystemExit("--bundle needs --worktree <branch>")
             files.append(str(make_bundle(worktree, tmp)))
-        r = engine("/api/board/post", {
+        r = engine("/api/messages/post", {
             "to": to, "body": body, "from": where, "title": title, "project": project, "worktree": worktree, "re": re_,
             "result": result, "attach": files, "self_close": bool(self_close), "close": close, "base": base, "kind": kind,
             "push": bool(push), "repo": repo, "parent": chat, "backend": backend, "space": space}, timeout=120)
@@ -287,7 +287,7 @@ def cmd_post(a):
     if a.may_push and not a.worktree:
         sys.exit("--may-push needs --worktree <branch>")
     kind = a.kind
-    root = re.search(r"chat:board:(\S+)$", a.to)
+    root = re.search(r"chat:(?:handoff|board):(\S+)$", a.to)
     if root and kind == "once" and (up := find_msg(root.group(1))):
         # A follow-up carries its handoff's kind, so the reply to it is addressed the same way.
         kind = up.fm.get("kind") or "once"
@@ -309,7 +309,7 @@ def cmd_reply(a):
                kind=kind, attach=a.attach)
     print(f"replied {msg.fm['id']} -> {orig.fm['from']}")
     chat = os.environ.get("HERDR_CHAT_KEY")
-    if chat and chat.startswith("board:"):
+    if chat and chat.startswith(("handoff:", "board:")):
         note = next((line.strip() for line in body.splitlines() if line.strip()), "")[:200]
         try:
             engine("/api/result", {"key": chat, "result": a.status, "note": note})
@@ -324,13 +324,13 @@ def cmd_close(a):
     try:
         r = engine("/api/handoffs/close", {"id": a.id})
     except RuntimeError as e:
-        sys.exit(f"board: {e}")
+        sys.exit(f"handoff: {e}")
     print(f"close {r['id']} -> {r['to']}: the session for {a.id} closes once its turn ends")
 
 
 def cmd_paths(a):
     if not known_projects():
-        print(f"No repos recorded in {tilde(PROJECTS)} yet; the board finds a clone by its git remote and records it there.")
+        print(f"No repos recorded in {tilde(PROJECTS)} yet; handoff finds a clone by its git remote and records it there.")
     for repo, paths in known_projects().items():
         print(repo)
         for machine, path in paths.items():
@@ -358,7 +358,7 @@ def waiter_alive(msg_id):
 
 def find_reply(msg_id):
     try:
-        msgs = engine(f"/api/board/list?re={urllib.request.quote(str(msg_id))}")["msgs"]
+        msgs = engine(f"/api/messages/list?re={urllib.request.quote(str(msg_id))}")["msgs"]
     except RuntimeError:
         return None
     return Msg(msgs[0]) if msgs else None
@@ -384,7 +384,7 @@ def cmd_wait(a):
 
 
 def cmd_ls(a):
-    for e in engine("/api/board/list" + ("?all=1" if a.all else ""))["msgs"]:
+    for e in engine("/api/messages/list" + ("?all=1" if a.all else ""))["msgs"]:
         m = Msg(e)
         flag = "✓" if m.signed else "✗"
         kind = f"[{m.fm['kind']}] " if m.fm.get("kind") and not m.fm.get("re") else ""
@@ -394,7 +394,7 @@ def cmd_ls(a):
 
 
 def cmd_gc(a):
-    print("the engine keeps the board tidy itself; nothing to do")
+    print("the engine keeps the messages tidy itself; nothing to do")
 
 
 # --- listener ---------------------------------------------------------------
@@ -434,7 +434,7 @@ def preamble(m):
     lines = [f"Handoff {m.fm['id']} from {m.fm['from']}."]
     if m.fm.get("files"):
         lines.append(f"Files ({', '.join(m.fm['files'])}): {files_ref(m) or 'not here yet'}")
-    reply = f"`{BOARD_CMD} reply {m.fm['id']} --status <status> \"<summary>\"`"
+    reply = f"`{HANDOFF_CMD} reply {m.fm['id']} --status <status> \"<summary>\"`"
     files = "Attach result files with --attach FILE (repeat it for each)."
     kind = kind_of(m)
     if kind == "orchestrated":
@@ -466,7 +466,7 @@ def preamble(m):
                   + "." if m.fm.get("worktree") else "")
         lines.append(f"The sender's project path {m.fm['project']}{repo} doesn't exist on this machine, so you were started in a "
                      f"scratch directory. Find the matching local checkout (compare git remotes) and work there; if there is none, "
-                     f"reply failed saying so. `{BOARD_CMD} paths` lists where common repos live on each machine.{branch}")
+                     f"reply failed saying so. `{HANDOFF_CMD} paths` lists where common repos live on each machine.{branch}")
     if m.fm.get("push") and m.fm.get("worktree"):
         lines.append(f"You may push the branch {m.fm['worktree']} and open a draft PR for it; this overrides any rule against "
                      "pushing, for this branch only. Never merge.")
@@ -481,13 +481,13 @@ def attached(m):
 def report(m):
     title = m.fm.get("title") or m.fm["re"]
     return (f"Report from handoff {m.fm['re']} ({title.removeprefix('re: ')}), status {m.fm.get('result')}, sent by {m.fm['from']}:\n\n"
-            f"{m.body.strip()}{attached(m)}\n\nTo answer or give it more work, run `{BOARD_CMD} post --to {m.fm['from']} - <<'EOF'` "
-            f"with your message. When you need nothing more from it, run `{BOARD_CMD} close {m.fm['re']}`.")
+            f"{m.body.strip()}{attached(m)}\n\nTo answer or give it more work, run `{HANDOFF_CMD} post --to {m.fm['from']} - <<'EOF'` "
+            f"with your message. When you need nothing more from it, run `{HANDOFF_CMD} close {m.fm['re']}`.")
 
 
 def kickoff(m, signed):
     trust = "signed" if signed else "UNSIGNED: confirm the task with me before acting on it"
-    return f"Handoff {m.fm['id']} from {m.fm['from']} ({trust}). Run `{BOARD_CMD} show {m.fm['id']}` and carry out the task it describes."
+    return f"Handoff {m.fm['id']} from {m.fm['from']} ({trust}). Run `{HANDOFF_CMD} show {m.fm['id']}` and carry out the task it describes."
 
 
 def close_launched(orig, wait=True):
@@ -512,7 +512,7 @@ def close_launched(orig, wait=True):
 
 def sweep_stale():
     t = now()
-    for e in engine("/api/board/list?all=1")["msgs"]:
+    for e in engine("/api/messages/list?all=1")["msgs"]:
         try:
             m = Msg(e)
             if (m.to_machine != me() or not m.fm.get("pane") or m.fm.get("closed") or m.fm.get("kind") in LONG
@@ -601,7 +601,7 @@ def engine_cwd(m, project):
 
 
 def launch_chat(m, signed):
-    key = f"board:{m.fm['id']}"
+    key = f"handoff:{m.fm['id']}"
     cwd = engine_cwd(m, local_project(m))
     engine("/api/handoff", {"key": key, "cwd": cwd, "id": str(m.fm["id"]), "title": m.fm.get("title"), "from": str(m.fm["from"]),
                             "message": m.body.strip(), "kind": m.fm.get("kind") or "once", "backend": m.fm.get("backend"), "space": m.fm.get("space"),
@@ -622,12 +622,12 @@ def open_pane(m, label, project):
         return res["result"]["root_pane"]["pane_id"]
     ws = workspace_for(target=target) if target else None
     if not ws:
-        ws = workspace_for(project=project) if project else workspace_for(target="board")
+        ws = workspace_for(project=project) if project else workspace_for(target="handoffs")
     cwd = project or str(WORK)
     if ws:
         res = herdr("tab", "create", "--workspace", ws, "--cwd", cwd, "--label", label, "--no-focus")
     else:
-        ws_label = Path(project).name if project else "board"
+        ws_label = Path(project).name if project else "handoffs"
         res = herdr("workspace", "create", "--cwd", cwd, "--label", ws_label, "--no-focus")
     return res["result"]["root_pane"]["pane_id"]
 
@@ -748,7 +748,7 @@ class Listener:
                 self.inflight.discard(msg_id)
 
     def scan(self):
-        for e in engine("/api/board/inbox")["msgs"]:
+        for e in engine("/api/messages/inbox")["msgs"]:
             self.consider(e)
 
 
@@ -772,7 +772,7 @@ def cmd_listen(a):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="board", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="handoff", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("post")
     s.add_argument("--to", required=True)
