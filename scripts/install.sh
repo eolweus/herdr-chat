@@ -199,8 +199,9 @@ fi
 
 mods=~/.config/herdr-app/mods
 if [[ -d $mods ]]; then
-  ln -sfn $root/mod $mods/herdr-chat
-  ln -sfn $root/history $mods/chat-history
+  # Replacing a link that already points here would stop Herdr noticing saves to the mod until it restarts.
+  [[ $(readlink $mods/herdr-chat) == $root/mod ]] || ln -sfn $root/mod $mods/herdr-chat
+  [[ $(readlink $mods/chat-history) == $root/history ]] || ln -sfn $root/history $mods/chat-history
   echo "mods: linked $mods/herdr-chat and $mods/chat-history"
   if [[ -n $with_mods ]]; then
     [[ -z $herdr_mods && -L $mods/spaces-tree ]] && herdr_mods=$(readlink $mods/spaces-tree) && herdr_mods=${herdr_mods:h:h}
