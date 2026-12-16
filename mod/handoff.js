@@ -7,6 +7,7 @@ import { markdown } from "./markdown.js";
 import { openFile } from "./filelinks.js";
 import { exec, machines, notify, panes, run, setShared, shared, spaces } from "herdr";
 import { post } from "./engine.js";
+import { chatSnapshot } from "./chats.js";
 
 export const HANDOFF = "#a970ff";
 // Matches the sidebar: one-off handoffs purple, orchestrated teal, standalone neutral.
@@ -50,10 +51,7 @@ function doneButton(id, h, t, after) {
 
 export const isHandoffPost = (item) => item.kind === "tool" && item.name === "Bash" && /(^|[\s/])(handoff|board) post\b/.test(item.detail ?? "");
 
-function chatPane(key) {
-  const chats = shared("herdr-chat:chats") ?? {};
-  return panes().find((p) => p.mod === "herdr-chat" && chats[p.pane]?.key === key)?.pane ?? null;
-}
+const chatPane = (key) => chatSnapshot().byKey.get(key) ?? null;
 
 function spaceOf(pane) {
   const tab = pane && panes().find((p) => p.pane === pane)?.tab;
@@ -128,8 +126,7 @@ export function handoffCard(item, t, view) {
 function senderTitle(h) {
   if (h.parentKey) return live().find((x) => x.key === h.parentKey)?.title ?? "a handoff";
   if (!h.parent) return null;
-  const chat = shared("herdr-chat:panes")?.[h.parent];
-  return chat?.title ?? panes().find((p) => p.pane === h.parent)?.title ?? null;
+  return shared("herdr-chat:panes")?.[h.parent]?.title ?? chatSnapshot().ps.find((p) => p.pane === h.parent)?.title ?? null;
 }
 
 // Handoffs from before the engine kept the message: read it with handoff show on that machine.
@@ -226,7 +223,8 @@ function chatTitle(key) {
   const h = live().find((x) => x.key === key);
   if (h) return h.title ?? h.name;
   const pane = chatPane(key);
-  return (pane && (shared("herdr-chat:chats")?.[pane]?.title ?? panes().find((p) => p.pane === pane)?.title)) || null;
+  const { chats, ps } = chatSnapshot();
+  return (pane && (chats[pane]?.title ?? ps.find((p) => p.pane === pane)?.title)) || null;
 }
 
 // The chat a message came from, as a link that focuses it or opens it again.

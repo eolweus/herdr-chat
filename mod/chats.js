@@ -9,6 +9,17 @@ export function setChat(map, id, value) {
   setShared(key, next);
 }
 
+// Each shared()/panes() call copies the whole value out of Herdr, so lookups made per rendered item share one copy.
+let snap = null;
+export function chatSnapshot() {
+  if (snap && Date.now() - snap.at < 250) return snap;
+  const chats = shared("herdr-chat:chats") ?? {};
+  const ps = panes();
+  const byKey = new Map(ps.filter((p) => p.mod === "herdr-chat" && chats[p.pane]).map((p) => [chats[p.pane].key, p.pane]));
+  snap = { at: Date.now(), chats, ps, byKey };
+  return snap;
+}
+
 const SWEEP_MS = 5 * 60 * 1000;
 let sweptAt = Date.now() - SWEEP_MS + 60000;
 
