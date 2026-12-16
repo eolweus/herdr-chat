@@ -1,6 +1,6 @@
 # Machines and the hub
 
-herdr-chat runs an engine on each machine. On one machine nothing here needs setting up: chats, `herdr-ref` and `board` all work locally. With more than one machine, an optional hub lets them hand tasks to each other and read each other's chats, terminals and files. This doc covers how machines are named, how reads and handoffs work, the chat backends, the hub, and their security. [What isn't built](#not-built-yet) is listed at the end.
+herdr-chat runs an engine on each machine. On one machine nothing here needs setting up: chats, `herdr-ref` and `handoff` all work locally. With more than one machine, an optional hub lets them hand tasks to each other and read each other's chats, terminals and files. This doc covers how machines are named, how reads and handoffs work, the chat backends, the hub, and their security. [What isn't built](#not-built-yet) is listed at the end.
 
 ## Naming
 
@@ -11,7 +11,7 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 | Engine | `$HERDR_MACHINE`, then `~/.config/herdr-chat/machine` (written by the installer), then `~/.local/state/herdr-chat/machine` (learned from the app), then the host name |
 | Remote engine | The chat pane sends the app's name for the machine in every `open`, and the engine saves it as the learned name |
 | Chats | The engine sets `HERDR_MACHINE` in every session's environment |
-| `board`, `herdr-ref`, `herdr-members`, `herdr-hub` | `$HERDR_MACHINE`, then the same two files, then the host name |
+| `handoff`, `herdr-ref`, `herdr-members`, `herdr-hub` | `$HERDR_MACHINE`, then the same two files, then the host name |
 | Mods | The herdr-chat mod publishes the local name as shared `herdr-chat.machine`; other mods read it, falling back to "local" |
 
 ## Reading
@@ -26,24 +26,24 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 
 ## Handoffs
 
-`board` hands a task from a chat to an agent on another machine, or on the same one, and carries the replies back. Each engine keeps the messages it sent or received in SQLite (`~/.local/state/herdr-chat/board.db`); `board` only talks to the local engine.
+`handoff` hands a task from a chat to an agent on another machine, or on the same one, and carries the replies back. Each engine keeps the messages it sent or received in SQLite (`~/.local/state/herdr-chat/handoffs.db`); `handoff` only talks to the local engine. (It was called `board` before; that name still works.)
 
 | Endpoint | Does |
 |---|---|
-| `POST /api/board/post` | Adds a handoff, reply or close, signs it with the machine key and sends it |
-| `GET /api/board/get?id=` | One message with this machine's state for it, and where its attachments are |
-| `GET /api/board/list[?all=1 \| ?re=<id>]` | Open messages, all of them, or the replies to one |
-| `GET /api/board/inbox` | Messages for this machine that are ready to start |
-| `POST /api/board/set` | `board listen` records what it did: running, its pane, closed. It can't touch approval or screening. |
-| `POST /api/board/approve` | Approve or reject a held handoff (the Needs you inbox) |
+| `POST /api/messages/post` | Adds a handoff, reply or close, signs it with the machine key and sends it |
+| `GET /api/messages/get?id=` | One message with this machine's state for it, and where its attachments are |
+| `GET /api/messages/list[?all=1 \| ?re=<id>]` | Open messages, all of them, or the replies to one |
+| `GET /api/messages/inbox` | Messages for this machine that are ready to start |
+| `POST /api/messages/set` | `handoff listen` records what it did: running, its pane, closed. It can't touch approval or screening. |
+| `POST /api/messages/approve` | Approve or reject a held handoff (the Needs you inbox) |
 
 - **Kinds:** `once` (the default: one task, one reply), `orchestrated` (long-lived; the sender's chat steers it with replies), `standalone` (your own work, opened in a space of its own).
 - **Sending:** the message goes to the recipient's engine as an encrypted envelope through the hub, or straight to the local engine when it's for this machine. The sender retries every 20 seconds until the recipient confirms, so nothing is lost while either end or the hub is down, and the hub stores nothing.
 - **Arrival:** the recipient checks the signature against the member list, refuses replies from any machine but the one the handoff went to, and closes from any machine but the sender. Then it fetches the attachments and decides whether the handoff starts or waits for approval (see [Security: handoffs](#handoffs-1)).
 - **Attachments:** up to 200 MB each, pulled from the sender in 2 MB pieces and checked against their SHA-256. A sender only serves a file to the machine it sent it to.
-- **Launching:** `board listen`, a service the installer sets up (launchd `com.herdr-chat.board` on a Mac, systemd `herdr-chat-board.service` on Linux), polls the inbox and starts each handoff as a chat in the engine, keyed `board:<id>`. The chat keeps the handoff's original message, which the app shows on the handoff bar and in place of the kickoff text.
-- **Where it starts:** in the handoff's project when that path exists here. Otherwise the board looks the repo up in this machine's `~/.config/herdr-chat/projects.yaml`, then searches the home folder for a clone with the same git remote and records it in that file. With no project, or none found, the chat starts in `~/.local/share/herdr-chat/work` and is told to find the checkout itself. A `--worktree` branch gets its own worktree.
-- **Closing:** the sender closes a handoff with `board close`, the sidebar or the handoff's bar; each asks the sending machine's engine (`POST /api/handoffs/close`), which posts the signed close. The engine running the handoff alone decides its state, `open`, `closing` or `closed`: a close shows as closing as soon as either engine has it, and the chat closes once its turn ends. A closed handoff's chat leaves the sidebar's handoff list; opening its chat again, from history or a tab left open, reopens it.
+- **Launching:** `handoff listen`, a service the installer sets up (launchd `com.herdr-chat.handoffs` on a Mac, systemd `herdr-chat-handoffs.service` on Linux), polls the inbox and starts each handoff as a chat in the engine, keyed `handoff:<id>`. The chat keeps the handoff's original message, which the app shows on the handoff bar and in place of the kickoff text.
+- **Where it starts:** in the handoff's project when that path exists here. Otherwise `handoff` looks the repo up in this machine's `~/.config/herdr-chat/projects.yaml`, then searches the home folder for a clone with the same git remote and records it in that file. With no project, or none found, the chat starts in `~/.local/share/herdr-chat/work` and is told to find the checkout itself. A `--worktree` branch gets its own worktree.
+- **Closing:** the sender closes a handoff with `handoff close`, the sidebar or the handoff's bar; each asks the sending machine's engine (`POST /api/handoffs/close`), which posts the signed close. The engine running the handoff alone decides its state, `open`, `closing` or `closed`: a close shows as closing as soon as either engine has it, and the chat closes once its turn ends. A closed handoff's chat leaves the sidebar's handoff list; opening its chat again, from history or a tab left open, reopens it.
 - **Cleanup:** finished messages are deleted after 14 days; open long-lived handoffs stay until closed.
 
 ## Chat backends
@@ -85,7 +85,7 @@ Each backend declares what else it has in `engine/src/caps.ts`. Every chat's sta
 | `stopTool`: stop one shell command | yes | no | no |
 | `ultracode` | yes | no | no |
 
-A handoff can name its backend (`board post --backend claude|agy|codex`, a signed field shown on the approval card); one the receiving machine can't run falls back to Claude.
+A handoff can name its backend (`handoff post --backend claude|agy|codex`, a signed field shown on the approval card); one the receiving machine can't run falls back to Claude.
 
 ### Finding any chat
 
@@ -97,16 +97,16 @@ The engine keeps a session index, `~/.local/state/herdr-chat/sessions.json`: eac
  no hub (default)                     hub = munin
 
   mac engine      munin engine          mac engine ──────┐
-  ├ own board     ├ own board                            ▼
+  ├ own handoffs  ├ own handoffs                            ▼
   └ local refs    └ local refs          laptop engine ──► munin engine (hub)
                                                          └ relays handoffs and reads
 ```
 
-- **Optional.** Without a hub each engine holds its own board and reads locally. Someone with one machine sets nothing up.
+- **Optional.** Without a hub each engine holds its own handoffs and reads locally. Someone with one machine sets nothing up.
 - **With a hub,** every other engine keeps one outgoing WebSocket open to the hub's engine, which relays handoffs and read requests over those sockets. The connections are all outgoing, so the Mac doesn't accept incoming connections.
 - **The hub is a worker.** It's one of your machines whose engine also takes the hub role, listening on an address the others reach (`install.sh --hosts 127.0.0.1,<address>`). Over WireGuard or Tailscale, plain `ws://` is fine.
 - **No ssh between workers.** They only need to reach the hub's address. The only ssh is the app's, which Herdr already needs; it's also how `scripts/sync.sh <host>` installs and updates herdr-chat on each machine.
-- **Every machine keeps its own handoffs.** `board ls` works while the hub is down, posts queue until it's back, and the hub holds nothing that would need rebuilding.
+- **Every machine keeps its own handoffs.** `handoff ls` works while the hub is down, posts queue until it's back, and the hub holds nothing that would need rebuilding.
 - **Choosing it:** in the Machines tab, or `herdr-hub use <machine>` on the computer with the app. The choice goes into the signed member list (`hub: {machine, url}`), so every machine follows it and nothing on the network can redirect one. `herdr-hub status` shows who's connected.
 - **Moving it:** nothing to copy. Unconfirmed messages go out again through the new hub on the next retry. A machine that was offline during the move still points at the old hub; the old hub answers with the newer signed list, which the machine checks and follows. If the old hub is gone, the Machines tab pushes the list to any reachable machine holding an older one (`herdr-members push`).
 
@@ -131,9 +131,9 @@ Mods can't draw lines, so the tab writes them as an SVG into `data/machines/` in
 | Endpoint | Who calls it | Does |
 |---|---|---|
 | WebSocket `/` | The chat pane | Chats: `open`, `prompt`, history, settings |
-| `/api/handoff`, `/api/handoffs`, `/api/handoffs/close`, `/api/pending`, `/api/prompt`, `/api/result`, `/api/answer`, `/api/close`, `/api/adopt`, `/api/related`, `/api/show`, `/api/status`, `/api/agents` | `board`, the sidebar, `/move` | Starting, tracking and closing chats. What other mods may use is in [for-mods.md](for-mods.md). |
+| `/api/handoff`, `/api/handoffs`, `/api/handoffs/close`, `/api/pending`, `/api/prompt`, `/api/result`, `/api/answer`, `/api/close`, `/api/adopt`, `/api/related`, `/api/show`, `/api/status`, `/api/agents` | `handoff`, the sidebar, `/move` | Starting, tracking and closing chats. What other mods may use is in [for-mods.md](for-mods.md). |
 | `POST /api/read` `{kind, machine, target, opts}` | `herdr-ref` | Reads a chat through its backend, or forwards the read through the hub |
-| `/api/board/*` | `board` | See [Handoffs](#handoffs) |
+| `/api/messages/*` (`/api/board/*` still works) | `handoff` | See [Handoffs](#handoffs) |
 | `GET /api/keys`, `POST /api/keys/hardware` | `herdr-members`, through the app | This machine's name and public keys; making its hardware key |
 | `POST /api/members/sign` | `herdr-members`, on the app's computer only | Signs the member list with the app key |
 | `POST /api/members/set`, `GET /api/members` | `herdr-members` | Verifies and stores a signed member list; reads it |
@@ -144,7 +144,7 @@ Mods can't draw lines, so the tab writes them as an SVG into `data/machines/` in
 
 | Key | Where | Used for |
 |---|---|---|
-| Engine token | `~/.config/herdr-chat/token`, made by each engine | Local clients (the pane, `board`, `herdr-ref`) logging in to that engine. Not a signing key. |
+| Engine token | `~/.config/herdr-chat/token`, made by each engine | Local clients (the pane, `handoff`, `herdr-ref`) logging in to that engine. Not a signing key. |
 | App key | On the app's computer only. Best: a P-384 or P-256 key in the Secure Enclave through Secretive, used with `ssh-keygen -Y sign`; without Secretive, Ed25519 in the Keychain. Only that computer's engine signs, since it alone listens on 127.0.0.1 only. `herdr-members repin` switches keys. | Signing the member list, which changes only when machines are added, removed or isolated, or a setting changes |
 | Pinned app key | `~/.config/herdr-chat/app-key.pub` on each machine, pinned the first time a list arrives through the app's own connection | Verifying member lists; a list signed by any other key is refused |
 | Machine keys | Ed25519 for signing and X25519 for encryption in `~/.config/herdr-chat/machine-key.json` (600), made on each machine; or P-256 in the Secure Enclave or a TPM after `herdr-members hardware` | Signing handoffs, replies and read requests; encryption between machines |
@@ -197,7 +197,7 @@ The app's computer is called "the Mac" below, since the Herdr app runs on macOS.
 
 ### Where a handoff opens
 
-`board post --space <id>` names the space its chat opens in, taking the id from a space reference ("Copy reference" on a space). The id is signed into the handoff and checked on arrival. When the chat starts, the sidebar opens it as a tab in that space, once, if the space is on the machine the chat runs on. Otherwise it waits in the inbox until you open it.
+`handoff post --space <id>` names the space its chat opens in, taking the id from a space reference ("Copy reference" on a space). The id is signed into the handoff and checked on arrival. When the chat starts, the sidebar opens it as a tab in that space, once, if the space is on the machine the chat runs on. Otherwise it waits in the inbox until you open it.
 
 ### Reads
 
@@ -216,9 +216,9 @@ The hub also watches the metadata with fixed rules and no model, since content c
 
 | Rule | Does |
 |---|---|
-| Burst: over 60 reads and board messages from one sender in 5 minutes | Warns and pauses the sender: the hub passes on nothing but its replies until you clear it |
+| Burst: over 60 reads and handoff messages from one sender in 5 minutes | Warns and pauses the sender: the hub passes on nothing but its replies until you clear it |
 | A pair of machines that has never talked before | Warns, after a first hour of learning |
-| A→B→C: a board message out of B within 10 minutes of one into it, to a third machine | Warns |
+| A→B→C: a handoff message out of B within 10 minutes of one into it, to a third machine | Warns |
 | Five refused joins for one name in 10 minutes | Warns |
 
 Pauses survive a hub restart (`hub-paused.json`); warnings are appended to `hub-warnings.jsonl`, both in `~/.local/state/herdr-chat/` on the hub.

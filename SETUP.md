@@ -9,7 +9,7 @@ skip steps that are already done. Nothing past step 4 is required: one machine w
 Check, and report in one short list:
 
 - The OS. The Herdr app runs on macOS. Other machines join it as Herdr remotes over ssh.
-- `bun`, `uv` and `python3`. All three are needed: Bun runs the engine, `uv` runs `board`, and Python runs the other tools.
+- `bun`, `uv` and `python3`. All three are needed: Bun runs the engine, `uv` runs `handoff`, and Python runs the other tools.
   Offer to install what's missing (`curl -fsSL https://bun.sh/install | bash`, `curl -LsSf https://astral.sh/uv/install.sh | sh`).
 - Which agent CLIs are installed: `claude` (Claude Code), `codex` (ChatGPT through Codex), `agy` (Gemini through
   Antigravity). At least one is needed; Claude Code has the most features.
@@ -38,8 +38,8 @@ git clone https://github.com/eolweus/herdr-chat ~/projects/herdr-chat
 name in lowercase. Only the Mac running the Herdr app needs a name, because remote machines go by their Herdr remote
 names. The installer:
 
-- starts the engine as a service (launchd on macOS, a systemd user unit on Linux), and the board listener next to it;
-- links `board`, `herdr-ref`, `herdr-members` and `herdr-hub` into `~/.local/bin` (`--bin` to change) and
+- starts the engine as a service (launchd on macOS, a systemd user unit on Linux), and the handoff listener next to it;
+- links `handoff`, `herdr-ref`, `herdr-members` and `herdr-hub` into `~/.local/bin` (`--bin` to change) and
   `~/.config/herdr-chat/bin`;
 - links the `machine-handoff` skill into `~/.claude/skills`, and the mods into the Herdr app.
 
@@ -86,9 +86,9 @@ questions. Then, on the Mac running the Herdr app:
 5. Optional: `herdr-members hardware <machine>` for each machine, then `herdr-members hardware`, moves machine keys into
    the Secure Enclave or a TPM. On a Mac this needs Xcode's `swiftc`, which the installer uses to build the helper.
 6. Nothing to set up for repo paths. When a handoff names a repo that's somewhere else on the receiving machine, the
-   board finds the clone by its git remote and records it in that machine's `~/.config/herdr-chat/projects.yaml`.
+   `handoff` finds the clone by its git remote and records it in that machine's `~/.config/herdr-chat/projects.yaml`.
    Edit that file only to point a repo at a different checkout.
 
 Check it works: from a chat on one machine, ask it to hand a small task to another machine. It uses the
-`machine-handoff` skill, or run `board post --to <machine> --title "Test" - <<< "Reply done."`. The handoff shows in the
+`machine-handoff` skill, or run `handoff post --to <machine> --title "Test" - <<< "Reply done."`. The handoff shows in the
 sidebar, and its reply comes back to the chat.

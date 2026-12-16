@@ -31,7 +31,7 @@ git clone https://github.com/eolweus/herdr-chat ~/projects/herdr-chat
 ~/projects/herdr-chat/scripts/install.sh --name <what to call this machine>
 ```
 
-The installer starts the engine and the board listener as services (launchd on macOS, systemd user units on Linux),
+The installer starts the engine and the handoff listener as services (launchd on macOS, systemd user units on Linux),
 links the tools into `~/.local/bin`, links the `machine-handoff` skill into `~/.claude/skills`, and links the mods into
 the Herdr app. It also clones [herdr-mods](https://github.com/eolweus/herdr-mods) next to this repo and links its mods:
 the launcher, the sidebar that lists handoffs, the Machines page and the folder picker (`--no-mods` skips them). Run it
@@ -44,9 +44,9 @@ For more machines, and handoffs between them, see [SETUP.md](SETUP.md) from step
 
 - `engine/`: the Bun server that runs the sessions, one per machine.
 - `mod/` and `history/`: the Herdr mods for chats and chat history.
-- `bin/`: `board` (handoffs between chats and machines), `herdr-ref` (read a chat, terminal or file from a copied
+- `bin/`: `handoff` (handoffs between chats and machines; `board` is its old name), `herdr-ref` (read a chat, terminal or file from a copied
   reference), and `herdr-members` and `herdr-hub` (who belongs, and the hub between machines).
-- `skills/machine-handoff`: tells an agent how to hand work to another machine with `board`.
+- `skills/machine-handoff`: tells an agent how to hand work to another machine with `handoff`.
 - `helpers/`: Secure Enclave and TPM helpers for hardware-backed machine keys.
 - `docs/machines-hub.md`: how machines, the hub, handoffs and reads work, and their security.
 - `docs/for-mods.md`: what other Herdr mods may rely on: reaching an engine, the handoff API and the shared values.
