@@ -313,6 +313,7 @@ export class AcpSession extends Session {
       else this.feed.end(Date.now() - started, "error", this.failure(e));
     }
     this.n.setState({ busy: false, status: null });
+    this.recount();
     this.lastUsed = Date.now();
     this.schedule();
     this.kind.afterTurn?.();
