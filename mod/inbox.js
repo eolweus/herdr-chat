@@ -1,12 +1,12 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { appHome, exec, home, machines, panes, props, readTextFile, run, settings, shared, spaces, theme, writeTextFile } from "herdr";
+import { home, machines, panes, props, run, settings, shared, spaces, theme } from "herdr";
 import { CodeCache, markdown } from "./markdown.js";
 import { agentMessages } from "./rows.js";
 import { FileLinks } from "./filelinks.js";
 import { elicitationCard, elicitMethods, handoffCard, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { AGENTS, agentIcon } from "./composer.js";
-import { endpoint } from "./engine.js";
+import { curlConfig, curlGet, endpoint } from "./engine.js";
 
 const POLL_MS = 1500;
 // A machine that stops answering keeps its last list this long, so a blip doesn't drop rows.
@@ -15,24 +15,6 @@ const KEEP_MS = 15000;
 const tilde = (path, h) => (h && path?.startsWith(h) ? `~${path.slice(h.length)}` : path ?? "");
 const firstLine = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 
-// Herdr's fetch costs up to a second of CPU per request, too much for a 1.5 s poll; curl doesn't.
-// Its config file keeps the token out of process listings.
-async function curlConfig(machine, token) {
-  const dir = `${appHome()}/data/herdr-chat/curl`;
-  await exec("mkdir", ["-p", "-m", "700", dir]);
-  const path = `${dir}/${machine ?? "local"}.conf`;
-  const text = `header = "authorization: Bearer ${token}"\n`;
-  const old = await readTextFile(path).catch(() => null);
-  if (old !== text) await writeTextFile(path, text, old);
-  return path;
-}
-
-async function curlGet(e, path) {
-  const r = await exec("curl", ["-s", "-m", "5", "-K", e.conf, "-w", "\n%{http_code}", `${e.url}${path}`]);
-  if (r.code !== 0) throw new Error(`curl ${r.code}`);
-  const at = r.stdout.lastIndexOf("\n");
-  return { status: Number(r.stdout.slice(at + 1)), body: r.stdout.slice(0, at) };
-}
 const lang = (tool) => (tool === "Bash" ? "bash" : "");
 
 export class Inbox {

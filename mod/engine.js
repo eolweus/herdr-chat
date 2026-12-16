@@ -1,5 +1,5 @@
 import { InputState } from "gpui-base";
-import { appHome, exec, props, readTextFile } from "herdr";
+import { appHome, exec, props, readTextFile, writeTextFile } from "herdr";
 
 export const PROTOCOL = 3;
 const PORT = 7777;
@@ -44,4 +44,23 @@ export async function post(machine, path, body) {
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(out.error ?? `${path}: HTTP ${res.status}`);
   return out;
+}
+
+// Herdr's fetch costs up to a second of CPU per request, too much for a 1.5 s poll; curl doesn't.
+// Its config file keeps the token out of process listings.
+export async function curlConfig(machine, token) {
+  const dir = `${appHome()}/data/herdr-chat/curl`;
+  await exec("mkdir", ["-p", "-m", "700", dir]);
+  const path = `${dir}/${machine ?? "local"}.conf`;
+  const text = `header = "authorization: Bearer ${token}"\n`;
+  const old = await readTextFile(path).catch(() => null);
+  if (old !== text) await writeTextFile(path, text, old);
+  return path;
+}
+
+export async function curlGet(e, path) {
+  const r = await exec("curl", ["-s", "-m", "5", "-K", e.conf, "-w", "\n%{http_code}", `${e.url}${path}`]);
+  if (r.code !== 0) throw new Error(`curl ${r.code}`);
+  const at = r.stdout.lastIndexOf("\n");
+  return { status: Number(r.stdout.slice(at + 1)), body: r.stdout.slice(0, at) };
 }
