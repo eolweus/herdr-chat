@@ -14,6 +14,7 @@ import { reopen as reopenHandoff } from "./handoffs";
 
 // A chat pane's connection: what it has open, and whether it gave the token.
 export type Data = { authed: boolean; session: Session | null; client: Client };
+export const viewers = new Set<Data>();
 const PROTOCOL = 3;
 
 // Only the app knows what it calls this machine, so panes tell the engine, and sessions and tools read it from there.
