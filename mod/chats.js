@@ -10,6 +10,7 @@ export function setChat(map, id, value) {
 }
 
 // Fields only the side panel shows, in module scope (shared by every copy of this mod) and by chat key, since a pane id can briefly be claimed by the wrong chat.
+// A layout reload gives the panel newer code than open chats, and copies on different versions don't share it, so running tasks also go in herdr-chat:chats.
 export const details = new Map();
 
 // Each shared()/panes() call copies the whole value out of Herdr, so lookups made per rendered item share one copy.
@@ -27,7 +28,7 @@ const SWEEP_MS = 5 * 60 * 1000;
 let sweptAt = Date.now() - SWEEP_MS + 60000;
 
 // owners/homes outlive close() so a reload keeps its pane; entries for panes and tabs that are gone are dropped here.
-const KEPT = ["key", "pane", "machine", "backend", "session", "folder", "branch", "model", "mode", "context", "related", "title"];
+const KEPT = ["key", "pane", "machine", "backend", "session", "folder", "branch", "model", "mode", "context", "related", "title", "tasks"];
 let slimmed = false;
 
 // Chats that never run (an unopened tab) keep entries in the old, heavy shape, which outlives restarts.

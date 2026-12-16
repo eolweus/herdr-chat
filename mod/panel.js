@@ -89,7 +89,8 @@ export class Panel {
     const tui = tuis.find((a) => a.pane === pick);
     if (!tui) {
       const c = shared("herdr-chat:chats")?.[pick];
-      return c && { ...c, ...details.get(c.key) };
+      const d = details.get(c?.key);
+      return c && { ...c, ...d, tasks: d?.tasks ?? c.tasks };
     }
     if (!this.terms.has(tui.address)) this.terms.set(tui.address, new TerminalSession(tui.address));
     const term = this.terms.get(tui.address);
