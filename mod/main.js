@@ -84,7 +84,8 @@ export default class HerdrChat extends View {
     if (p.file) return void (this.other = new FileView(p, cx));
     if (p.mcp) return void (this.other = new McpDialog(p.mcp, cx));
     // Without a key a pane can't publish to the side panel or be found again after a reload.
-    // Handoff chats were keyed board:<id> before the rename; tabs saved then still say so.
+    // Handoff chats were keyed board:<id> before the rename; tabs saved then still say so, until replaceOldTab swaps them.
+    this.oldKey = Boolean(p.key?.startsWith("board:"));
     this.key = p.key?.replace(/^board:/, "handoff:") ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     this.backend = p.backend ?? null;
     // The input's own up/down bindings sit deeper than this view, so the list's keys are bound inside it too.
@@ -396,8 +397,38 @@ export default class HerdrChat extends View {
   // The sidebar records the tab it opened each handoff in (docs/for-mods.md), so a handoff's chat knows its pane unfocused.
   recordedPane() {
     if (!this.handoff || !this.key) return null;
-    const e = (shared("handoffs.tabs") ?? {})[`${this.machine ?? ""}/${this.key}`];
+    const e = this.recordedTab()?.[1];
     return (e && panes().find((x) => x.mod === "herdr-chat" && x.tab === e.tab)?.pane) ?? null;
+  }
+
+  // Keyed "<machine>/<key>"; a tab saved without its machine is matched on the key alone.
+  recordedTab() {
+    return Object.entries(shared("handoffs.tabs") ?? {}).find(([id]) => id.endsWith(`/${this.key}`)) ?? null;
+  }
+
+  // A tab saved before the rename opens its chat as board:<id> forever, so once its pane is known it's swapped for one saying handoff:<id>.
+  // A tab holding more than the chat is left as it is.
+  replaceOldTab() {
+    if (this.swapped || !this.oldKey || !this.pane || !this.tickCx) return;
+    const ps = panes();
+    const tab = ps.find((x) => x.pane === this.pane)?.tab;
+    const space = tab && spaces().find((s) => (s.tabs ?? []).some((t) => t.id === tab));
+    if (!space || ps.filter((x) => x.tab === tab).length > 1) return;
+    this.swapped = true;
+    const index = space.tabs.findIndex((t) => t.id === tab) + 1;
+    const name = space.tabs.find((t) => t.id === tab)?.name || undefined;
+    const doIt = async (cmd, args) => {
+      const r = await exec("/bin/zsh", ["-lc", 'exec herdr-app do "$1" "$2"', "zsh", cmd, JSON.stringify(args)]);
+      try { return JSON.parse(r.stdout || "{}"); } catch { return {}; }
+    };
+    this.tickCx.spawn(async () => {
+      const made = await doIt("tab.new", { space: space.id, mod: "herdr-chat", props: { ...props(), key: this.key }, name, focus: false });
+      if (!made.tab) return;
+      await doIt("tab.move", { id: made.tab, index });
+      const id = this.recordedTab()?.[0] ?? `${space.machine ?? ""}/${this.key}`;
+      setShared("handoffs.tabs", { ...(shared("handoffs.tabs") ?? {}), [id]: { tab: made.tab, at: Date.now() } });
+      await doIt("tab.close", { id: tab, confirmed: true });
+    });
   }
 
   // A pane never focused since launch can't learn its id; its tab still has the name this chat gave it.
@@ -627,6 +658,7 @@ export default class HerdrChat extends View {
     this.checkReload();
     this.takeAttach();
     this.takeDocs(cx);
+    this.replaceOldTab();
     if (this.links.pending.size) cx.spawn(async (cx) => { if (await this.links.check(this.cwd, this.machine)) cx.notify(); });
     const shown = this.visible();
     this.shownSince = shown ? this.shownSince ?? Date.now() : null;
