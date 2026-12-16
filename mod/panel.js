@@ -5,7 +5,7 @@ import { openFile } from "./filelinks.js";
 import { TERMINAL_APPS, terminalFor } from "./terminal.js";
 import { AGENTS, agentIcon, machineColor } from "./composer.js";
 import { details } from "./chats.js";
-import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, taskBody, taskHead, taskIcon } from "./task.js";
+import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
 
 const DOCS = /\.(md|markdown|html?|pdf)$/i;
 
@@ -39,24 +39,29 @@ export class Panel {
     this.terms = new Map();
     this.prs = new Map();
     cx.timer.every(3000, () => this.poll());
-    cx.timer.every(TASK_POLL_MS, async () => { if (this.feed && await this.feed.poll()) cx.notify(); });
+    // Also redraws each second while tasks run, for their timers.
+    cx.timer.every(TASK_POLL_MS, async (cx) => {
+      const changed = this.feed ? await this.feed.poll() : false;
+      if (changed || this.timing) cx.notify();
+    });
   }
 
   // Mounted at the row's own size first, so the popover has somewhere to grow from.
   openTask(k, a, cx) {
-    this.feed = new TaskFeed({ key: a.key, id: k.id, type: k.type, description: k.description, machine: a.machine ?? null });
+    this.feed = new TaskFeed({ key: a.key, id: k.id, type: k.type, description: k.description, started: k.started ?? null, machine: a.machine ?? null });
     this.feedPane = a.pane ?? null;
     this.pop = 1;
     cx.notify();
-    this.feed.poll().then((changed) => changed && cx.notify());
-    cx.timer.after(16, () => { if (this.pop === 1) { this.pop = 2; cx.notify(); } });
+    this.feed.poll().then((changed) => changed && this.cx.notify());
+    cx.timer.after(16, (cx) => { if (this.pop === 1) { this.pop = 2; cx.notify(); } });
   }
 
+  // The click's cx is gone by the time the shrink ends, so the timer's own cx redraws.
   closeTask(cx) {
     if (this.pop !== 2) return;
     this.pop = 1;
     cx.notify();
-    cx.timer.after(MOTION.duration, () => { if (this.pop === 1) { this.pop = 0; this.feed = null; cx.notify(); } });
+    cx.timer.after(MOTION.duration, (cx) => { if (this.pop === 1) { this.pop = 0; this.feed = null; cx.notify(); } });
   }
 
   taskPopover(t) {
@@ -67,10 +72,10 @@ export class Panel {
       .transition("width", MOTION).transition("height", MOTION)
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().overflow_hidden()
       .child(v_flex().size_full().opacity(open ? 1 : 0).transition("opacity", MOTION)
-        .child(taskHead(feed, t, [
+        .child(taskHead(feed, t, open ? [
           headButton("task-tab", "Open in tab", t, toTab, { icon: "external-link", primary: true }),
           headButton("task-close", "Close", t, (_e, cx) => this.closeTask(cx)),
-        ]))
+        ] : []))
         .child(taskBody(feed, t, { size: 13 })));
     return Popover.new("task-popover").anchor("bottom_right").open(this.pop > 0)
       .on_open_change((o, cx) => { if (!o) this.closeTask(cx); })
@@ -275,8 +280,11 @@ export class Panel {
           run("layout.show", { id: "panel" });
         })))) : null;
     const count = (n) => div().text_size(12).text_color(t.dim).child(String(n));
+    this.timing = Boolean(a.tasks?.some((k) => k.started));
     const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => v_flex().w_full()
-      .child(row(taskIcon(k.type), k.description || k.type, svg("mods/herdr-chat/icons/chevron-right.svg").size(12).flex_none().text_color(t.dim))
+      .child(row(taskIcon(k.type), k.description || k.type, h_flex().flex_none().gap(6).items_center()
+        .when(Boolean(k.started), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(since(k.started))))
+        .child(svg("mods/herdr-chat/icons/chevron-right.svg").size(12).text_color(t.dim)))
         .id(`task-${k.id}`).px(6).mx(-6).py(3).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_size_change((size) => { this.rowW = size.width; })
         .tooltip("See what it's doing").on_click((_e, cx) => this.openTask(k, a, cx)))
