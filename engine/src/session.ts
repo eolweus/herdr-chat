@@ -866,7 +866,8 @@ export class Session {
     const shells = (await new Response(p.stdout).text()).split("\n").flatMap((l) => {
       const m = l.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
       if (!m || +m[2]! !== this.pid) return [];
-      const at = m[3]!.indexOf(" eval '"), end = m[3]!.search(/' < \/dev\/null && pwd -P >\| \S+\s*$/);
+      // Claude Code adds `< /dev/null` only when the command doesn't redirect its own input.
+      const at = m[3]!.indexOf(" eval '"), end = m[3]!.search(/'(?: < \/dev\/null)? && pwd -P >\| \S+\s*$/);
       return at >= 0 && end > at ? [{ pid: +m[1]!, command: flat(m[3]!.slice(at + 7, end).replaceAll(`'"'"'`, "'")) }] : [];
     });
     const running = this.n.items.filter((i) => i.kind === "tool" && i.name === "Bash" && i.status === "running");
