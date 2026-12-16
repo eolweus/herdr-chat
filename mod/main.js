@@ -260,6 +260,7 @@ export default class HerdrChat extends View {
 
   publish() {
     if (!this.key || !this.pane) return;
+    this.key = this.key.replace(/^board:/, "handoff:");
     const s = this.state;
     const data = {
       key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), branch: this.branch ?? null,
