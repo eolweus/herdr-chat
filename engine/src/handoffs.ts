@@ -8,11 +8,12 @@ export type Lifecycle = "open" | "closing" | "closed";
 const TURN_MAX_MS = 2 * 3600_000;
 const stamp = () => new Date().toISOString();
 
-// Closes posted from or to this machine, by handoff, when last sent; they count before the handoff's machine acts on them.
+// Closes not yet acted on, by handoff: once the listener has handled one, the pane's own state says what happened.
+const SETTLED = ["done", "archived", "failed", "refused", "rejected", "closed"];
 function closesAsked() {
   const at = new Map<string, number>();
   for (const e of messages.list({ all: true })) {
-    if (e.close && e.state.status !== "refused") at.set(e.close, Math.max(at.get(e.close) ?? 0, Date.parse(e.created)));
+    if (e.close && !SETTLED.includes(e.state.status)) at.set(e.close, Math.max(at.get(e.close) ?? 0, Date.parse(e.created)));
   }
   return at;
 }

@@ -50,5 +50,9 @@ test("a close sent or received shows as closing until the handoff is reopened", 
   expect(h.lifecycle(panes["handoff:c"]!)).toBe("closing");
   panes["handoff:c"]!.reopened = new Date(Date.now() + 1000).toISOString();
   expect(h.lifecycle(panes["handoff:c"]!)).toBe("open");
+  const close = messages.list({ all: true }).find((e) => e.close === sent.id)!;
+  delete panes["handoff:c"]!.reopened;
+  messages.setState(close.id, { status: "done" });
+  expect(h.lifecycle(panes["handoff:c"]!)).toBe("open");
   await expect(h.askClose("nope")).rejects.toThrow(/isn't a handoff/);
 });
