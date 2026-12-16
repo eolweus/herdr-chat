@@ -133,7 +133,6 @@ export default class HerdrChat extends View {
     });
     this.pickId = null;
     this.resumeId = p.resume ?? null;
-    this.reopenHandoff = p.reopen === true;
     this.since = new Since(this.key);
     this.vim = new Vim({ read: () => this.cx?.read_from_clipboard(), write: (s) => this.cx?.write_to_clipboard(s) });
     this.vim.known = this.input.value();
@@ -460,8 +459,7 @@ export default class HerdrChat extends View {
         await loadLocalName();
         this.ws = await WebSocket.connect(url);
         await this.ws.write(JSON.stringify({ type: "hello", v: PROTOCOL, token }));
-        await this.ws.write(JSON.stringify({ type: "open", key: this.key, cwd: this.cwd, machine: this.machine ?? localName(), ...(this.backend ? { backend: this.backend } : {}), ...(this.reopenHandoff ? { reopen: true } : {}) }));
-        this.reopenHandoff = false;
+        await this.ws.write(JSON.stringify({ type: "open", key: this.key, cwd: this.cwd, machine: this.machine ?? localName(), ...(this.backend ? { backend: this.backend } : {}) }));
         if (this.viewing) this.send({ type: "view", on: true });
         this.conn = "connected";
         this.error = null;

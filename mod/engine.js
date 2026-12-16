@@ -36,3 +36,12 @@ export async function openAuth(machine, server, url, send) {
   });
   return { server, url, input };
 }
+
+// A POST to the HTTP API of the engine on `machine` (null: this computer's).
+export async function post(machine, path, body) {
+  const e = await endpoint(machine, undefined);
+  const res = await fetch(`${e.url.replace(/^ws/, "http").replace(/\/+$/, "")}${path}`, { method: "POST", headers: { authorization: `Bearer ${e.token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error ?? `${path}: HTTP ${res.status}`);
+  return out;
+}

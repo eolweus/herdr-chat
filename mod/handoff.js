@@ -6,6 +6,7 @@ import { h_flex, v_flex, Popover } from "gpui-base";
 import { markdown } from "./markdown.js";
 import { openFile } from "./filelinks.js";
 import { exec, machines, notify, panes, run, setShared, shared, spaces } from "herdr";
+import { post } from "./engine.js";
 
 export const HANDOFF = "#a970ff";
 // Matches the sidebar: one-off handoffs purple, orchestrated teal, standalone neutral.
@@ -20,22 +21,26 @@ const color = (machine, t) => (shared("machine.colors") ?? {})[machine ?? "local
 const chip = (text, c) => div().flex_none().px(5).h(16).rounded(4).flex().items_center().bg(c + "26").text_color(c).text_size(10.5).font_semibold().child(text);
 const quoted = (s, flag) => s.match(new RegExp(`${flag}\\s+(?:"([^"]*)"|'([^']*)'|(\\S+))`))?.slice(1).find((x) => x !== undefined) ?? null;
 
-const closing = () => shared("handoffs.closing") ?? {};
+// Clicked here and not yet reported back as closing: the engine of the machine that sent it posts the close.
+const asked = new Map();
+const closing = (h) => h.state === "closing" || (h.state !== "closed" && Date.now() - (asked.get(h.id) ?? 0) < 60000);
 
-// The same signed close as `board close <id>`; the sidebar clears the mark once the session is gone.
 async function markDone(h) {
-  setShared("handoffs.closing", { ...closing(), [h.id]: Date.now() });
-  const r = await exec("board", ["close", h.id], { timeout: 60000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) }));
-  if (r.code === 0) return true;
-  const { [h.id]: _, ...rest } = closing();
-  setShared("handoffs.closing", rest);
-  notify({ title: "Couldn't close the handoff", body: (r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
-  return false;
+  asked.set(h.id, Date.now());
+  try {
+    await post(h.fromMachine ?? null, "/api/handoffs/close", { id: h.id });
+    return true;
+  } catch (e) {
+    asked.delete(h.id);
+    notify({ title: "Couldn't close the handoff", body: String(e?.message ?? e).slice(0, 300), level: "error" });
+    return false;
+  }
 }
 
 function doneButton(id, h, t, after) {
   const c = kindColor(h);
-  if (closing()[h.id]) return div().flex_none().text_size(12).text_color(t.dim).child(h.status === "working" ? "Closing after this turn…" : "Closing…");
+  if (h.state === "closed") return div().flex_none().text_size(12).text_color(t.dim).child("Closed");
+  if (closing(h)) return div().flex_none().text_size(12).text_color(t.dim).child(h.status === "working" ? "Closing after this turn…" : "Closing…");
   return div().id(id).flex_none().px(8).h(22).rounded(6).flex().items_center().cursor_pointer()
     .bg(c + "26").text_color(c).text_size(12).font_semibold().hover((s) => s.bg(c + "44"))
     .tooltip("Close this handoff's session once its current turn ends")
@@ -87,9 +92,7 @@ function openChat(target, h, near) {
   const open = chatPane(target.key);
   if (open) return run("pane.focus", { pane: open });
   const space = spaceOf(near);
-  // A closed handoff's chat reopens from its saved session.
-  const reopen = target.key.startsWith("board:");
-  run("tab.new", { mod: "herdr-chat", props: { key: target.key, machine: target.machine, ...(reopen ? { reopen: true } : {}) }, ...(space ? { space } : {}) });
+  run("tab.new", { mod: "herdr-chat", props: { key: target.key, machine: target.machine }, ...(space ? { space } : {}) });
 }
 
 export function handoffCard(item, t, view) {
@@ -166,7 +169,7 @@ export function handoffStrip(view, t) {
   const h = live().find((x) => x.key === view.key && (x.machine ?? null) === (view.machine ?? null)) ?? null;
   // Marked done here: once the session is gone, so is its tab.
   if (view.leaving && h) view.seen = true;
-  if (view.leaving && view.seen && !h && view.pane) { view.leaving = false; run("pane.close", { pane: view.pane }); }
+  if (view.leaving && view.seen && (!h || h.state === "closed") && view.pane) { view.leaving = false; run("pane.close", { pane: view.pane }); }
   const from = String(meta.from ?? "").split("/")[0] || "?";
   const sender = h && senderTitle(h);
   const back = h && (h.parent ?? (h.parentKey ? chatPane(h.parentKey) : null));
