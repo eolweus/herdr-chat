@@ -47,19 +47,25 @@ export class Inbox {
 
   async poll() {
     const names = props()?.engine ? [null] : [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
+    let changed = false;
     await Promise.all(names.map(async (machine) => {
+      const was = this.byMachine.get(machine);
       try {
         const e = await this.end(machine);
         const res = await fetch(`${e.url}/api/pending`, { headers: { authorization: `Bearer ${e.token}` } });
         if (res.status === 401) this.ends.delete(machine);
         if (!res.ok) throw new Error(String(res.status));
-        const { pending, held } = await res.json();
-        this.byMachine.set(machine, { list: pending.map((p) => ({ ...p, machine })), held: (held ?? []).map((h) => ({ ...h, machine })), at: Date.now() });
+        const raw = await res.text();
+        // Most polls bring the same answer; redrawing the whole list for it every 1.5 s showed in Herdr's CPU.
+        if (was?.raw === raw) { was.at = Date.now(); return; }
+        const { pending, held } = JSON.parse(raw);
+        this.byMachine.set(machine, { list: pending.map((p) => ({ ...p, machine })), held: (held ?? []).map((h) => ({ ...h, machine })), at: Date.now(), raw });
+        changed = true;
       } catch {
-        const was = this.byMachine.get(machine);
-        if (was && Date.now() - was.at > KEEP_MS) this.byMachine.delete(machine);
+        if (was && Date.now() - was.at > KEEP_MS) { this.byMachine.delete(machine); changed = true; }
       }
     }));
+    if (!changed) return;
     for (const m of this.byMachine.values()) for (const { item } of m.list) {
       if (item.kind === "permission" && item.detail) this.codes.prepare(`detail:${item.id}`, lang(item.tool), item.detail, theme());
       if (item.kind === "question" && !this.otherInputs.has(item.id)) this.prepareQuestion(item);
