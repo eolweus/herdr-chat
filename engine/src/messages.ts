@@ -119,7 +119,8 @@ export async function post(i: PostInput): Promise<Entry> {
   const id = newId();
   const m: Omit<Msg, "sig"> = {
     v: 1, id, from: i.from ? `${me()}/${i.from}` : me(), to: i.to, created: stamp(), body: String(i.body ?? ""),
-    hops: i.re || i.close ? 0 : parent ? (parent.hops ?? 0) + 1 : 0,
+    // Writing back to the chat that sent your handoff reports to it; it doesn't hand work further down.
+    hops: i.re || i.close || (parent && i.to === parent.from) ? 0 : parent ? (parent.hops ?? 0) + 1 : 0,
     ...(i.title ? { title: i.title } : {}), ...(i.project ? { project: i.project } : {}), ...(i.worktree ? { worktree: i.worktree } : {}),
     ...(i.base ? { base: i.base } : {}), ...(i.kind && i.kind !== "once" ? { kind: i.kind } : {}), ...(i.push ? { push: true } : {}),
     ...(i.self_close ? { self_close: true } : {}), ...(i.close ? { close: i.close } : {}), ...(i.re ? { re: i.re } : {}),
