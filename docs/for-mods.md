@@ -24,7 +24,7 @@ Each handoff has:
 - `state`: `open`, `closing` (a close is on its way or waits for the turn to end) or `closed`. The engine alone decides it, so show it as given. Engines from before `state` send only `closed`.
 - `status`: `working`, `blocked` or `idle`; `name`, the chat's own title; `result` (`done`, `failed` or null) and the last `report` (`{status, note, at}`).
 
-Opening a closed handoff's chat opens the handoff again.
+Writing in a closed handoff's chat opens the handoff again; opening its chat or reconnecting doesn't.
 
 ## Shared values
 
@@ -49,5 +49,6 @@ Commands: `herdr-chat.focus` focuses the chat pane's input.
 These make a chat richer when herdr-mods is installed. Without them the chat still works.
 
 - `handoffs` (shared): the sidebar's list of every machine's handoffs, each with the pane or handoff that sent it (`parent`, `parentKey`), `fromMachine` (null for this computer) and machine labels. A chat uses it for its handoff cards and its handoff bar.
+- `handoffs.tabs` (shared): the tab the sidebar opened each handoff in, `{"<machine>/<key>": {tab, at}}` (machine empty for this computer). A handoff's chat finds its pane there before it has been focused. The sidebar closes that tab once the handoff is closed.
 - `spaces-tree.handoff`, with the handoff in the shared value `handoffs.open`: opens a standalone handoff in a space of its own.
 - `spaces-tree.companion`, `folder-picker.result`, `files-work:*`, `changes-work:pin` and `machine.colors`: the files and changes views, the folder picker and machine colours.

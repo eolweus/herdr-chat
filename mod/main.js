@@ -16,7 +16,7 @@ import { Panel } from "./panel.js";
 import { FileView } from "./fileview.js";
 import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
-import { closeWhenEnded, handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
+import { handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
 import { moveChat } from "./move.js";
 import { McpDialog } from "./mcp.js";
 import { AGENTS, agentIcon, availableModes, modelLabel } from "./composer.js";
@@ -371,6 +371,7 @@ export default class HerdrChat extends View {
     const fresh = Date.now() - this.born < 5000 && panes().filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
     const mine = this.focusedInput || this.handle?.is_focused() || (fresh?.length === 1 && fresh[0] === f);
     if (f && f !== this.pane && chat(f) && (click || (!this.pane && mine && (!owner || owner === this.key)))) this.claim(f);
+    if (!this.pane) { const p = this.recordedPane(); if (p) this.claim(p); }
     if (!this.pane && Date.now() - this.born > 3000) { const p = this.paneByTab(); if (p) this.claim(p); }
     if (this.visible()) this.unseen = false;
     this.publishPane();
@@ -387,6 +388,13 @@ export default class HerdrChat extends View {
   firstLine() {
     const text = this.state.first ?? this.items.find((i) => i.kind === "user" && !isRunOutput(i) && !i.text?.startsWith("This session is being continued"))?.text;
     return text && bodyOf(text).split("\n")[0];
+  }
+
+  // The sidebar records the tab it opened each handoff in (docs/for-mods.md), so a handoff's chat knows its pane unfocused.
+  recordedPane() {
+    if (!this.handoff || !this.key) return null;
+    const e = (shared("handoffs.tabs") ?? {})[`${this.machine ?? ""}/${this.key}`];
+    return (e && panes().find((x) => x.mod === "herdr-chat" && x.tab === e.tab)?.pane) ?? null;
   }
 
   // A pane never focused since launch can't learn its id; its tab still has the name this chat gave it.
@@ -616,7 +624,6 @@ export default class HerdrChat extends View {
     this.checkReload();
     this.takeAttach();
     this.takeDocs(cx);
-    closeWhenEnded(this);
     if (this.links.pending.size) cx.spawn(async (cx) => { if (await this.links.check(this.cwd, this.machine)) cx.notify(); });
     const shown = this.visible();
     this.shownSince = shown ? this.shownSince ?? Date.now() : null;
