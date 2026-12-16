@@ -36,7 +36,7 @@ test("a handoff marked done mid-turn is closing until the turn ends, then closed
   expect(h.list(new Set(["handoff:a"]))[0]!.state).toBe("closed");
 });
 
-test("a tab opening a closed handoff opens it again", () => {
+test("writing in a closed handoff's chat opens it again", () => {
   panes["handoff:b"] = { session: null, cwd: "/tmp", handoff: handoff("b"), closed: new Date().toISOString() };
   h.reopen("handoff:b");
   expect(h.lifecycle(panes["handoff:b"]!)).toBe("open");

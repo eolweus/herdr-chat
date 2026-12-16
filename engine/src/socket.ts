@@ -54,7 +54,6 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
     if (m.machine) nameMachine(String(m.machine));
     d.session?.detach(d.client);
     const key = canonKey(String(m.key || crypto.randomUUID()));
-    reopenHandoff(key);
     const s = open(key, String(m.cwd || HOME), m.backend ? String(m.backend) : undefined);
     d.session = s;
     console.log(`open ${s.key}`);
@@ -128,7 +127,8 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
     return reopen(d, s, null, cwd);
   }
   switch (m.type) {
-    case "prompt": return s.prompt(String(m.text ?? ""), Array.isArray(m.images) ? m.images : [], typeof m.id === "string" ? m.id : undefined, m.priority === "later" ? "later" : undefined, true);
+    // Only writing in a closed handoff's chat opens it again; a tab reconnecting doesn't.
+    case "prompt": reopenHandoff(s.key); return s.prompt(String(m.text ?? ""), Array.isArray(m.images) ? m.images : [], typeof m.id === "string" ? m.id : undefined, m.priority === "later" ? "later" : undefined, true);
     case "unqueue": return s.unqueue(String(m.id));
     case "send_now": return s.sendNow(String(m.id));
     case "interrupt": return s.interrupt();

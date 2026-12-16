@@ -66,7 +66,7 @@ export function close(key: string, afterTurn: boolean): Lifecycle {
   return "closed";
 }
 
-// A tab opening a closed handoff shows it again, so it's open again; an earlier close no longer counts.
+// Writing in a closed handoff's chat opens it again; an earlier close no longer counts.
 export function reopen(key: string) {
   const p = panes[key];
   if (!p?.handoff || !p.closed) return;
