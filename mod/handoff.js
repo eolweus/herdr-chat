@@ -1,4 +1,4 @@
-// Board handoffs in a chat: the strip on a handoff's own pane, and the card where a chat posted one.
+// Handoffs in a chat: the strip on a handoff's own pane, and the card where a chat posted one.
 // The sidebar (spaces-tree) publishes every engine's handoffs, with their sender resolved, as shared "handoffs".
 
 import { div } from "gpui-kit";
@@ -14,8 +14,8 @@ const KIND_COLORS = { orchestrated: "#22a99a", standalone: "#8c929c" };
 const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
 const KIND_NAMES = { orchestrated: "Orchestrated handoff", standalone: "Standalone handoff" };
 
-// install.sh always links board here; ssh commands don't get the login PATH.
-const BOARD_SHOW = 'b=~/.config/herdr-chat/bin/board; [ -x "$b" ] || b=~/.local/bin/board; [ -x "$b" ] || b=board; "$b" show "$1"';
+// install.sh always links handoff here; ssh commands don't get the login PATH.
+const HANDOFF_SHOW = 'b=~/.config/herdr-chat/bin/handoff; [ -x "$b" ] || b=~/.local/bin/handoff; [ -x "$b" ] || b=handoff; "$b" show "$1"';
 const live = () => shared("handoffs") ?? [];
 const color = (machine, t) => (shared("machine.colors") ?? {})[machine ?? "local"] ?? t.dim;
 const chip = (text, c) => div().flex_none().px(5).h(16).rounded(4).flex().items_center().bg(c + "26").text_color(c).text_size(10.5).font_semibold().child(text);
@@ -48,7 +48,7 @@ function doneButton(id, h, t, after) {
     .child("✓ Mark done");
 }
 
-export const isHandoffPost = (item) => item.kind === "tool" && item.name === "Bash" && /(^|[\s/])board post\b/.test(item.detail ?? "");
+export const isHandoffPost = (item) => item.kind === "tool" && item.name === "Bash" && /(^|[\s/])(handoff|board) post\b/.test(item.detail ?? "");
 
 function chatPane(key) {
   return panes().find((p) => p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`)?.key === key)?.pane ?? null;
@@ -78,11 +78,11 @@ function state(h, t) {
   return div().flex_none().text_size(12).text_color(t.dim).child("Idle");
 }
 
-// A post to "munin" starts a handoff (its chat is board:<id>); one to "munin/chat:<key>" goes into that chat.
+// A post to "munin" starts a handoff (its chat is handoff:<id>); one to "munin/chat:<key>" goes into that chat.
 function postTarget(id, to) {
   const [name, ...rest] = to.split("/");
   const path = rest.join("/");
-  const key = path.startsWith("chat:") ? path.slice(5) : !path && id ? `board:${id}` : null;
+  const key = path.startsWith("chat:") ? path.slice(5).replace(/^board:/, "handoff:") : !path && id ? `handoff:${id}` : null;
   const machine = machines().some((m) => m.name === name) ? name : null;
   return { name, key, machine, followUp: Boolean(path) };
 }
@@ -118,9 +118,9 @@ export function handoffCard(item, t, view) {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(13).text_color(t.foreground).child(title))
         .when(Boolean(chat) && chat !== title, (el) => el.child(div().truncate().text_size(11.5).text_color(t.dim).child(`in the chat “${chat}”`))))
-      .when(!pending && !failed && (Boolean(h) || !target.key || target.key.startsWith("board:")), (el) => el.child(state(h, t)))
+      .when(!pending && !failed && (Boolean(h) || !target.key || target.key.startsWith("handoff:")), (el) => el.child(state(h, t)))
       .when(Boolean(h), (el) => el.child(doneButton(`handoff-done-${item.id}`, h, t)))
-      .when(canOpen, (el) => el.child(div().flex_none().text_size(12).text_color(t.accent).child(h || !target.key.startsWith("board:") ? "Open chat ›" : "Reopen chat ›"))));
+      .when(canOpen, (el) => el.child(div().flex_none().text_size(12).text_color(t.accent).child(h || !target.key.startsWith("handoff:") ? "Open chat ›" : "Reopen chat ›"))));
 }
 
 // The sender's title: another chat's, a terminal agent's, or the handoff it came from.
@@ -131,13 +131,13 @@ function senderTitle(h) {
   return chat?.title ?? panes().find((p) => p.pane === h.parent)?.title ?? null;
 }
 
-// Handoffs from before the engine kept the message: read it from the board on that machine.
+// Handoffs from before the engine kept the message: read it with handoff show on that machine.
 function loadMessage(view, meta, cx) {
   if (meta.message || view.handoffMessage !== undefined) return;
   view.handoffMessage = null;
   cx.spawn(async (cx) => {
     try {
-      const r = await exec("sh", ["-c", BOARD_SHOW, "sh", String(meta.id)], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
+      const r = await exec("sh", ["-c", HANDOFF_SHOW, "sh", String(meta.id)], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
       view.handoffMessage = r?.code === 0 ? String(r.stdout).split("\n\n---\n\n").pop().trim() : "";
     } catch { view.handoffMessage = ""; }
     cx.notify();
@@ -194,7 +194,7 @@ export function handoffStrip(view, t) {
     .when(Boolean(h), (el) => el.child(doneButton("handoff-strip-done", h, t, () => { view.leaving = true; })));
 }
 
-const KICKOFF = /^Handoff (\S+) from (\S+) \((signed|UNSIGNED[^)]*)\)\. Run `[^`]*board show (\S+)` and carry out the task it describes\.$/;
+const KICKOFF = /^Handoff (\S+) from (\S+) \((signed|UNSIGNED[^)]*)\)\. Run `[^`]*(?:handoff|board) show (\S+)` and carry out the task it describes\.$/;
 
 export function kickoff(item) {
   const m = item.kind === "user" && item.text?.length < 400 ? item.text.trim().match(KICKOFF) : null;
@@ -203,7 +203,7 @@ export function kickoff(item) {
   return { id: m[1], machine, sender: rest.join("/"), signed: m[3] === "signed" };
 }
 
-// The kickoff only names the board message; the message itself is read from the board where this chat runs.
+// The kickoff only names the message; the message itself is read where this chat runs.
 export function loadKickoffs(view, cx) {
   view.kickoffs ??= new Map();
   for (const item of view.items) {
@@ -213,7 +213,7 @@ export function loadKickoffs(view, cx) {
     cx.spawn(async (cx) => {
       let body = "";
       try {
-        const r = await exec("sh", ["-c", BOARD_SHOW, "sh", k.id], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
+        const r = await exec("sh", ["-c", HANDOFF_SHOW, "sh", k.id], { ...(view.machine ? { on: view.machine } : {}), timeout: 15000 });
         const out = r?.code === 0 ? String(r.stdout) : "";
         body = (out.includes("\n\n---\n\n") ? out.split("\n\n---\n\n").pop() : out.split("\n\n").slice(1).join("\n\n")).trim();
       } catch {}
@@ -223,7 +223,7 @@ export function loadKickoffs(view, cx) {
   }
 }
 
-// A handoff chat's engine name is "Board handoff <id>" until it renames itself, so its handoff title reads better.
+// A handoff chat's engine name is "Handoff <id>" until it renames itself, so its handoff title reads better.
 function chatTitle(key) {
   const h = live().find((x) => x.key === key);
   if (h) return h.title ?? h.name;
@@ -288,7 +288,7 @@ export function reportRow(item, r, t, view) {
     .when(Boolean(r.files), (el) => el.child(attachments(item, r, t, view)));
 }
 
-// board names the folder it fetched them into, or "not fetched yet".
+// handoff names the folder it fetched them into, or "not fetched yet".
 function attachments(item, r, t, view) {
   const dir = r.filesAt && !r.filesAt.startsWith("not ") ? r.filesAt.replace(/\/?$/, "/") : null;
   return h_flex().flex_wrap().gap(6).items_center().text_size(11.5).text_color(t.dim)

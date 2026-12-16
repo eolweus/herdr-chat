@@ -1,6 +1,6 @@
 import { exec, home, readTextFile, setShared, shared } from "herdr";
 
-// What this computer is called to the engines and the board: ~/.config/herdr-chat/machine, set by install.sh or the
+// What this computer is called to the engines and to handoffs: ~/.config/herdr-chat/machine, set by install.sh or the
 // setup agent, else its host name. Remote machines go by their Herdr names.
 const NAME = /^[\w.-]{1,64}$/;
 let name = null;

@@ -99,7 +99,7 @@ export class Inbox {
     cx.notify();
     try {
       const e = await this.end(h.machine);
-      const res = await fetch(`${e.url}/api/board/approve`, { method: "POST", headers: { authorization: `Bearer ${e.token}`, "content-type": "application/json" }, body: JSON.stringify({ id: h.id, approve }) });
+      const res = await fetch(`${e.url}/api/messages/approve`, { method: "POST", headers: { authorization: `Bearer ${e.token}`, "content-type": "application/json" }, body: JSON.stringify({ id: h.id, approve }) });
       if (!res.ok) throw new Error(String(res.status));
     } catch {
       this.answered.delete(`ho:${h.id}`);

@@ -83,7 +83,8 @@ export default class HerdrChat extends View {
     if (p.file) return void (this.other = new FileView(p, cx));
     if (p.mcp) return void (this.other = new McpDialog(p.mcp, cx));
     // Without a key a pane can't publish to the side panel or be found again after a reload.
-    this.key = p.key ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    // Handoff chats were keyed board:<id> before the rename; tabs saved then still say so.
+    this.key = p.key?.replace(/^board:/, "handoff:") ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     this.backend = p.backend ?? null;
     // The input's own up/down bindings sit deeper than this view, so the list's keys are bound inside it too.
     cx.bind_keys([["tab", "herdr-chat-complete"], ["enter", "herdr-chat-complete"], ["up", "herdr-chat-up"], ["down", "herdr-chat-down"], ["ctrl-k", "herdr-chat-up"], ["ctrl-j", "herdr-chat-down"]]
