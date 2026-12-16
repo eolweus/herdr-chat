@@ -33,8 +33,10 @@ git clone https://github.com/eolweus/herdr-chat ~/projects/herdr-chat
 
 The installer starts the engine and the board listener as services (launchd on macOS, systemd user units on Linux),
 links the tools into `~/.local/bin`, links the `machine-handoff` skill into `~/.claude/skills`, and links the mods into
-the Herdr app. Run it again to update. `--help` lists its options. Then open a chat from the launcher in
-[herdr-mods](https://github.com/eolweus/herdr-mods) (Cmd+T), or with `herdr-app do tab.new` and `mod: "herdr-chat"`.
+the Herdr app. It also clones [herdr-mods](https://github.com/eolweus/herdr-mods) next to this repo and links its mods:
+the launcher, the sidebar that lists handoffs, the Machines page and the folder picker (`--no-mods` skips them). Run it
+again to update. `--help` lists its options. Then open a chat from the launcher (Cmd+T), or with
+`herdr-app do tab.new` and `mod: "herdr-chat"`.
 
 For more machines, and handoffs between them, see [SETUP.md](SETUP.md) from step 4.
 

@@ -23,8 +23,9 @@ installed with Homebrew, `brew upgrade --cask codex` first.
 ## 2. herdr-mods
 
 herdr-chat works on its own, but [herdr-mods](https://github.com/eolweus/herdr-mods) adds the launcher (Cmd+T opens a
-chat), the spaces sidebar that lists handoffs, and the Machines page. **Ask** whether they want it; if so, follow its
-README.
+chat), the spaces sidebar that lists handoffs, the Machines page and the folder picker. The installer in step 3 clones
+it next to herdr-chat (or uses the checkout the app already has) and links its mods. **Ask** whether they want it; if
+not, add `--no-mods` in step 3.
 
 ## 3. Install
 

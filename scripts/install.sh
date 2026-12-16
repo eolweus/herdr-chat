@@ -1,10 +1,12 @@
 #!/usr/bin/env zsh
 # Install or update herdr-chat on this machine. Safe to run again.
-#   scripts/install.sh [--name <machine>] [--hosts <addr,...>] [--bin <dir>]
+#   scripts/install.sh [--name <machine>] [--hosts <addr,...>] [--bin <dir>] [--mods <dir> | --no-mods]
 #   --name   what this machine is called to the others (saved in ~/.config/herdr-chat/machine). Only the machine
 #            running the Herdr app needs one; remote machines take their Herdr remote name.
 #   --hosts  addresses the engine listens on (default 127.0.0.1); add a VPN address for other machines to reach it.
 #   --bin    where the CLI tools are linked (default ~/.local/bin)
+#   --mods   where herdr-mods is, or is cloned to (default: the checkout the app already uses, else next to this repo)
+#   --no-mods  don't install herdr-mods (the launcher, the sidebar that lists handoffs, the Machines page)
 # Extra environment for the engine, such as NODE_EXTRA_CA_CERTS, goes in ~/.config/herdr-chat/env as KEY=value lines
 # (or a systemd drop-in on Linux; the unit is rewritten on every run, drop-ins are kept).
 set -euo pipefail
@@ -15,12 +17,16 @@ cfg=~/.config/herdr-chat
 name=
 hosts=${HERDR_CHAT_HOSTS:-127.0.0.1}
 bin=${HERDR_CHAT_BIN:-$HOME/.local/bin}
+herdr_mods=
+with_mods=1
 while (( $# )); do
   case $1 in
     --name) name=$2; shift 2 ;;
     --hosts) hosts=$2; shift 2 ;;
     --bin) bin=${2:a}; shift 2 ;;
-    -h|--help) sed -n '2,9p' $0 | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --mods) herdr_mods=${2:a}; shift 2 ;;
+    --no-mods) with_mods=; shift ;;
+    -h|--help) sed -n '2,11p' $0 | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -187,6 +193,15 @@ if [[ -d $mods ]]; then
   ln -sfn $root/mod $mods/herdr-chat
   ln -sfn $root/history $mods/chat-history
   echo "mods: linked $mods/herdr-chat and $mods/chat-history"
+  if [[ -n $with_mods ]]; then
+    [[ -z $herdr_mods && -L $mods/spaces-tree ]] && herdr_mods=$(readlink $mods/spaces-tree) && herdr_mods=${herdr_mods:h:h}
+    herdr_mods=${herdr_mods:-${root:h}/herdr-mods}
+    if [[ ! -d $herdr_mods ]]; then
+      git clone -q https://github.com/eolweus/herdr-mods $herdr_mods && echo "mods: cloned herdr-mods into $herdr_mods"
+    fi
+    "$herdr_mods/install.sh" | { grep -v "^linked " || true; } | sed '/^$/d; s/^/mods: /'
+    echo "mods: linked herdr-mods from $herdr_mods (git pull there to update)"
+  fi
 fi
 
 if [[ -n $mac || -n $systemd ]]; then
