@@ -30,6 +30,8 @@ test("a handoff marked done mid-turn is closing until the turn ends, then closed
   expect(s.closed).toBe(true);
   expect(sessions.has("handoff:a")).toBe(false);
   expect(panes["handoff:a"]!.closing).toBeUndefined();
+  expect(h.list(new Set())[0]!.state).toBe("closed");
+  panes["handoff:a"]!.closed = new Date(Date.now() - 11 * 60_000).toISOString();
   expect(h.list(new Set())).toEqual([]);
   expect(h.list(new Set(["handoff:a"]))[0]!.state).toBe("closed");
 });
