@@ -85,7 +85,9 @@ export class TaskFeed {
     try {
       const e = await end(this.ref.machine ?? null, this.ref.engine);
       const r = await curlPost(e, "/api/task/stop", { key: this.ref.key, id: this.ref.id });
-      if (r.status !== 200) throw new Error(JSON.parse(r.body || "{}").error ?? `HTTP ${r.status}`);
+      const err = JSON.parse(r.body || "{}").error;
+      if (r.status === 404 && err === "not found") throw new Error("this engine predates Stop; restart it");
+      if (r.status !== 200) throw new Error(err ?? `HTTP ${r.status}`);
     } catch (e) {
       this.stopping = false;
       this.stopError = `Couldn't stop it: ${e?.message ?? e}`;

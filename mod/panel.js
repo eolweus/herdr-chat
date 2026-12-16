@@ -265,13 +265,34 @@ export class Panel {
       .when(Boolean(dot), (el) => el.child(div().size(7).mt(14).mr(4).flex_none().rounded(4).bg(dot)));
     const checkColor = { passed: t.done, pending: t.working, failed: t.blocked };
     const ended = { MERGED: ["Merged", t.ansi5], CLOSED: ["Closed", t.ansi1] };
+    const prRow = (p, i) => {
+      const [label, tint] = ended[p.d.state] ?? [null, p.d.isDraft ? t.dim : t.ansi2];
+      return change(`pr-${i}`, "git-pull-request", tint, label ? div().text_color(t.muted).child(p.d.title) : p.d.title,
+        lines(p.d.additions, p.d.deletions, label ? `#${p.d.number} · ${label}` : `#${p.d.number}`),
+        label ? null : checkColor[checks(p.d.statusCheckRollup)], () => exec("open", [p.url]));
+    };
+    const kind = (d) => (d.state === "OPEN" ? (d.isDraft ? "draft" : "open") : d.state.toLowerCase());
+    const KINDS = [["open", "Open", t.ansi2], ["draft", "Draft", t.dim], ["merged", "Merged", t.ansi5], ["closed", "Closed", t.ansi1]];
+    const pill = (text, c) => div().flex_none().px(5).h(14).rounded(7).flex().items_center().bg(c + "26").text_color(c).text_size(10).font_semibold().child(text);
+    const groups = new Map();
+    prs.forEach((p, i) => { if (!groups.has(p.repo)) groups.set(p.repo, []); groups.get(p.repo).push([p, i]); });
+    const group = (repo, items, gi) => {
+      const id = `changes:${repo}`;
+      const shut = !isOpen(id);
+      const n = Object.fromEntries(KINDS.map(([k]) => [k, items.filter(([p]) => kind(p.d) === k).length]));
+      const live = n.open + n.draft;
+      return v_flex().w_full().gap(4)
+        .child(h_flex().id(`repo-group-${gi}`).gap(10).items_start().min_w(0).py(3).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { setShared(`herdr-chat:open:${id}`, shut); cx.notify(); })
+          .child(svg(`mods/herdr-chat/icons/chevron-${shut ? "right" : "down"}.svg`).size(15).mt(1).flex_none().text_color(t.dim))
+          .child(v_flex().flex_1().min_w(0).gap(3)
+            .child(div().truncate().text_size(12.5).child(repo))
+            .child(h_flex().gap(4).flex_wrap().children(KINDS.filter(([k]) => n[k]).map(([k, name, c]) => pill(`${n[k]} ${name}`, c)))))
+          .when(live > 0, (el) => el.child(div().flex_none().mt(1).mr(4).text_size(11.5).text_color(t.dim).child(String(live)))))
+        .when(!shut, (el) => el.child(v_flex().w_full().pl(12).ml(7).border_l_1().border_color(t.border).children(items.map(([p, i]) => prRow(p, i)))));
+    };
     const changes = prs.length || repos.length ? section("changes", "Changes", () => body()
-      .children(prs.map((p, i) => {
-        const [label, tint] = ended[p.d.state] ?? [null, p.d.isDraft ? t.dim : t.ansi2];
-        return change(`pr-${i}`, "git-pull-request", tint, label ? div().text_color(t.muted).child(p.d.title) : p.d.title,
-          lines(p.d.additions, p.d.deletions, label ? `#${p.d.number} · ${label}` : `#${p.d.number}`),
-          label ? null : checkColor[checks(p.d.statusCheckRollup)], () => exec("open", [p.url]));
-      }))
+      .children([...groups].map(([repo, items], gi) => (items.length > 1 ? group(repo, items, gi) : prRow(...items[0]))))
       .children(repos.map((r, i) => change(`repo-${i}`, "square-diff", t.dim, r.name,
         lines(r.add, r.del, `${r.files} ${r.files === 1 ? "file" : "files"}`), null,
         () => {
