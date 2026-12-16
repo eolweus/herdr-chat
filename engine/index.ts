@@ -5,7 +5,7 @@ import { ReplaySession } from "./src/replay";
 import { moveToHardware, publicKeys } from "./src/keys";
 import { serveRead, setClosedByDefault } from "./src/serve";
 import { allowScreening } from "./src/acp-session";
-import * as board from "./src/board";
+import * as messages from "./src/messages";
 import { hubClose, hubData, hubMessage, hubOpen, on as onHub, startHub, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
@@ -14,7 +14,7 @@ import { CONTINUE, Running, cutOff } from "./src/running";
 import { relatedStore } from "./src/related";
 import { configuredName } from "./src/machine";
 import { HOME, HOSTS, LOCAL_ONLY, PORT, REPLAY, RUNNING_FILE, host } from "./src/config";
-import { findChat, open, panes, readChat, sessions } from "./src/panes";
+import { canonKey, findChat, open, panes, readChat, sessions } from "./src/panes";
 import { handle, viewers, type Data } from "./src/socket";
 import { api, json } from "./src/routes";
 import { startClosing } from "./src/handoffs";
@@ -46,7 +46,7 @@ else {
   host.onMac = process.env.HERDR_CHAT_APPROVE_HANDOFFS === "1" || existsSync(`${process.env.HERDR_CHAT_CONFIG ?? `${HOME}/.config/herdr-chat`}/app-key.ssh.pub`) || LOCAL_ONLY;
   setClosedByDefault(host.onMac);
   allowScreening(!host.onMac);
-  board.startBoard({ approveAll: host.onMac });
+  messages.startMessages({ approveAll: host.onMac });
   startClosing();
   startHub();
   refreshLimits();
@@ -125,7 +125,8 @@ setInterval(() => {
 // Chats a restart cut off mid-turn carry on by themselves.
 if (running) {
   const cut = cutOff(RUNNING_FILE);
-  for (const [key, c] of Object.entries(cut)) {
+  for (const [old, c] of Object.entries(cut)) {
+    const key = canonKey(old);
     const p = panes[key];
     if (!p?.session || p.closed || !existsSync(p.cwd)) continue;
     console.log(`continuing ${key} after restart${c.queue.length ? ` (${c.queue.length} queued)` : ""}`);

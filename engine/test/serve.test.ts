@@ -82,6 +82,6 @@ test("the Mac refuses readers its list doesn't name, even without reads set", as
   s.setClosedByDefault(false);
   expect(s.neverServed("/Users/x/.zsh_history")).toBe(true);
   expect(s.neverServed("/Users/x/Library/Application Support/Google/Chrome/Default/Cookies")).toBe(true);
-  expect(s.neverServed("/home/x/.local/state/herdr-chat/board.db")).toBe(true);
+  expect(s.neverServed("/home/x/.local/state/herdr-chat/handoffs.db")).toBe(true);
   expect(s.neverServed("/home/x/projects/app/src/main.ts")).toBe(false);
 });

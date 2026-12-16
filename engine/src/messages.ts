@@ -9,8 +9,10 @@ import { audit } from "./serve";
 import { machineName } from "./machine";
 
 const HOME = process.env.HOME!;
-const STATE = process.env.HERDR_CHAT_BOARD ?? `${HOME}/.local/state/herdr-chat/board.db`;
-const DATA = process.env.HERDR_CHAT_BOARD_FILES ?? `${HOME}/.local/share/herdr-chat/board`;
+const STATE = process.env.HERDR_CHAT_MESSAGES ?? `${HOME}/.local/state/herdr-chat/handoffs.db`;
+const DATA = process.env.HERDR_CHAT_MESSAGE_FILES ?? `${HOME}/.local/share/herdr-chat/handoffs`;
+// Where engines from before the rename kept them.
+const OLD_STATE = `${HOME}/.local/state/herdr-chat/board.db`, OLD_DATA = `${HOME}/.local/share/herdr-chat/board`;
 const CHUNK = 2 * 1024 * 1024;
 const MAX_FILE = 200 * 1024 * 1024;
 const RETRY_MS = 20_000;
@@ -45,6 +47,10 @@ let approveAll = false;
 function store() {
   if (db) return db;
   mkdirSync(dirname(STATE), { recursive: true });
+  if (!process.env.HERDR_CHAT_MESSAGES && !existsSync(STATE) && existsSync(OLD_STATE)) {
+    for (const x of ["", "-wal", "-shm"]) if (existsSync(OLD_STATE + x)) renameSync(OLD_STATE + x, STATE + x);
+    if (existsSync(OLD_DATA) && !existsSync(DATA)) renameSync(OLD_DATA, DATA);
+  }
   db = new Database(STATE);
   db.run("PRAGMA journal_mode = WAL");
   db.run("CREATE TABLE IF NOT EXISTS msgs (id TEXT PRIMARY KEY, msg TEXT NOT NULL, state TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, from_m TEXT, to_m TEXT, re TEXT)");
@@ -109,13 +115,13 @@ export type PostInput = {
   push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; attach?: string[]; parent?: string; backend?: string; space?: string;
 };
 
-// A chat started by a handoff passes its own board key, so a chain of handoffs is counted.
+// A chat started by a handoff passes its own key, so a chain of handoffs is counted.
 export async function post(i: PostInput): Promise<Entry> {
   if (!i.to || !ADDR.test(i.to)) throw new Error("--to names a machine, like munin or munin/<agent>");
   if (i.from && !/^[\w.:-]{1,100}$/.test(i.from)) throw new Error(`bad sender ${i.from}`);
   if (i.backend && !BACKEND.test(i.backend)) throw new Error(`bad backend ${i.backend}`);
   if (i.space && !SPACE.test(i.space)) throw new Error(`bad space ${i.space}; give a space reference's id, like sp1234…`);
-  const parent = i.parent?.startsWith("board:") ? get(i.parent.slice(6)) : null;
+  const parent = /^(handoff|board):/.test(i.parent ?? "") ? get(i.parent!.replace(/^\w+:/, "")) : null;
   const id = newId();
   const m: Omit<Msg, "sig"> = {
     v: 1, id, from: i.from ? `${me()}/${i.from}` : me(), to: i.to, created: stamp(), body: String(i.body ?? ""),
@@ -146,7 +152,7 @@ async function send(id: string) {
   sending.add(id);
   try {
     const { state: _s, sent: _t, ...msg } = e;
-    const r = await request(machineOf(e.to), "board", { msg }, 30_000);
+    const r = await request(machineOf(e.to), "handoff", { msg }, 30_000);
     if (r?.ok) {
       store().run("UPDATE msgs SET sent = 1 WHERE id = ?", [id]);
       setState(id, { status: e.state.status === "sent" ? "delivered" : e.state.status, delivered: stamp(), error: null });
@@ -161,7 +167,7 @@ async function send(id: string) {
 // Replies and closes only come from the machine the handoff involves; anything else is refused.
 export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: string } {
   const m = p?.msg;
-  if (!m || m.v !== 1 || typeof m.id !== "string" || !ID.test(m.id) || !ADDR.test(String(m.from)) || !ADDR.test(String(m.to))) return { error: "not a board message" };
+  if (!m || m.v !== 1 || typeof m.id !== "string" || !ID.test(m.id) || !ADDR.test(String(m.from)) || !ADDR.test(String(m.to))) return { error: "not a handoff message" };
   if (machineOf(m.from) !== from) return { error: "sender doesn't match the hub's" };
   if (machineOf(m.to) !== me()) return { error: `not for ${me()}` };
   if (!verifyFrom(from, unsigned(m), m.sig)) return { error: `signature from ${from} doesn't verify` };
@@ -191,7 +197,7 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
 }
 
 function refuse(from: string, m: Msg, reason: string) {
-  audit({ from, kind: "board", target: m.id, allowed: false, reason });
+  audit({ from, kind: "message", target: m.id, allowed: false, reason });
   return { error: `${me()} refused: ${reason}` };
 }
 
@@ -203,7 +209,7 @@ async function fetchFiles(e: Entry) {
     if (existsSync(dest) && hashFile(dest) === f.hash) continue;
     const parts: Buffer[] = [];
     for (let offset = 0; offset < f.size || offset === 0;) {
-      const r = await request(machineOf(e.from), "board-file", { id: e.id, hash: f.hash, offset }, 60_000);
+      const r = await request(machineOf(e.from), "handoff-file", { id: e.id, hash: f.hash, offset }, 60_000);
       if (r?.error) throw new Error(r.error);
       const chunk = Buffer.from(String(r.data ?? ""), "base64");
       parts.push(chunk);
@@ -263,7 +269,7 @@ async function settle(id: string) {
 const LISTENER = new Set(["status", "pane", "terminal", "closed", "picked", "error", "local_project", "project_missing", "archived"]);
 const LISTENER_STATUS = new Set(["running", "done", "failed", "closed", "archived"]);
 
-// What `board listen` may change; held, approval and screening states are this module's alone.
+// What `handoff listen` may change; held, approval and screening states are this module's alone.
 export function listenerSet(id: string, patch: Record<string, unknown>) {
   const e = get(id);
   if (!e) throw new Error(`no message ${id}`);
@@ -292,7 +298,7 @@ export async function approve(id: string, yes: boolean, note = "") {
   return setState(id, { status: "rejected", rejected: stamp() });
 }
 
-// Handoffs ready for `board listen` to launch on this machine.
+// Handoffs ready for `handoff listen` to launch on this machine.
 export const inbox = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "open");
 export const held = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "held");
 
@@ -308,11 +314,11 @@ function gc() {
   }
 }
 
-// Imported from the vault board: kept for listing, closing and replies, never relaunched.
-export function startBoard(opts: { approveAll: boolean }) {
+// Engines from before the rename still send "board" and "board-file".
+export function startMessages(opts: { approveAll: boolean }) {
   approveAll = opts.approveAll;
-  on("board", (from, p) => receive(from, p));
-  on("board-file", (from, p) => serveFile(from, p));
+  for (const k of ["handoff", "board"]) on(k, (from, p) => receive(from, p));
+  for (const k of ["handoff-file", "board-file"]) on(k, (from, p) => serveFile(from, p));
   for (const e of list({ all: true })) if (["fetching", "arrived", "screening"].includes(e.state.status)) {
     if (e.state.status === "screening") setState(e.id, { status: "arrived" });
     void settle(e.id);

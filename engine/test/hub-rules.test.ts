@@ -48,15 +48,15 @@ test("the member list names the hub, and hub.json can't override it", () => {
 test("the hub relays, counts and warns on new pairs and chains", () => {
   const b = join("b"), c = join("c"), d = join("d");
   expect(b.sent.at(-1).type).toBe("presence");
-  send(b, "b", "c", "board");
+  send(b, "b", "c", "handoff");
   expect(c.sent.some((m) => m.type === "deliver" && m.env.from === "b")).toBe(true);
-  send(c, "c", "d", "board");
+  send(c, "c", "d", "handoff");
   expect(d.sent.some((m) => m.type === "deliver" && m.env.from === "c")).toBe(true);
   send(d, "d", "b", "reply");
   expect(d.closed).toBeNull();
   expect(b.sent.some((m) => m.type === "deliver" && m.env.from === "d")).toBe(true);
   const s = hub.status() as any;
-  expect(s.activity["b>c"]).toEqual({ reads: 0, board: 1 });
+  expect(s.activity["b>c"]).toEqual({ reads: 0, handoffs: 1 });
   expect(s.warnings.map((w: any) => [w.machine, w.rule])).toEqual([["c", "new-pair"], ["c", "chain"]]);
   expect(s.paused).toEqual([]);
   send(c, "c", "b", "reply");

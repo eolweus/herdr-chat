@@ -2,12 +2,12 @@ import { existsSync } from "node:fs";
 import { AGENTS, agentList } from "./agents";
 import { currentMembers, moveToHardware, publicKeys, setMembers, signMembers } from "./keys";
 import { readDoc, readTerm } from "./serve";
-import * as board from "./board";
+import * as messages from "./messages";
 import { clearWarnings, membersChanged, request as hubRequest, setHub, status as hubStatus } from "./hub";
 import type { Item } from "./items";
 import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
-import { open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
+import { canonKey, open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
 import { viewers } from "./socket";
 import * as handoffs from "./handoffs";
 
@@ -35,23 +35,25 @@ function pending() {
 }
 
 export async function api(req: Request, path: string): Promise<Response> {
+  // The message store was /api/board/* before the rename.
+  if (path.startsWith("/api/board/")) path = `/api/messages/${path.slice(11)}`;
   if (!authed(req.headers.get("authorization")?.replace(/^Bearer /, ""))) return json({ error: "unauthorized" }, 401);
-  // For `board` and the sidebar: handoff sessions run here with no pane attached.
+  // For `handoff` and the sidebar: handoff sessions run here with no pane attached.
   if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs.list(new Set([...viewers].map((d) => d.session?.key))) });
-  if (req.method === "GET" && path === "/api/pending") return json({ pending: pending(), held: board.held() });
+  if (req.method === "GET" && path === "/api/pending") return json({ pending: pending(), held: messages.held() });
   if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
   if (req.method === "GET" && path === "/api/hub") return json(hubStatus());
   if (req.method === "GET" && path === "/api/agents") return json({ agents: agentList() });
   const url = new URL(req.url);
-  if (req.method === "GET" && path === "/api/board/list") return json({ msgs: url.searchParams.get("re") ? board.list({ re: url.searchParams.get("re")!, all: true }) : board.list({ all: url.searchParams.get("all") === "1" }) });
-  if (req.method === "GET" && path === "/api/board/inbox") return json({ msgs: board.inbox() });
-  if (req.method === "GET" && path === "/api/board/get") {
-    const e = board.get(url.searchParams.get("id") ?? "");
-    return e ? json({ msg: e, files: e.files?.length ? board.filesOf(e.id) : null }) : json({ error: "no such message" }, 404);
+  if (req.method === "GET" && path === "/api/messages/list") return json({ msgs: url.searchParams.get("re") ? messages.list({ re: url.searchParams.get("re")!, all: true }) : messages.list({ all: url.searchParams.get("all") === "1" }) });
+  if (req.method === "GET" && path === "/api/messages/inbox") return json({ msgs: messages.inbox() });
+  if (req.method === "GET" && path === "/api/messages/get") {
+    const e = messages.get(url.searchParams.get("id") ?? "");
+    return e ? json({ msg: e, files: e.files?.length ? messages.filesOf(e.id) : null }) : json({ error: "no such message" }, 404);
   }
   if (req.method === "GET" && path === "/api/status") {
-    const key = url.searchParams.get("key") ?? "";
+    const key = canonKey(url.searchParams.get("key") ?? "");
     const s = sessions.get(key);
     const p = panes[key];
     if (!s && !p) return json({ exists: false });
@@ -96,11 +98,11 @@ export async function api(req: Request, path: string): Promise<Response> {
     try { const r = await hubRequest(String(b.to ?? ""), "ping", { at }, 15_000); return json({ ok: !r?.error, ms: Date.now() - at, ...r }); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 502); }
   }
-  if (path.startsWith("/api/board/")) {
+  if (path.startsWith("/api/messages/")) {
     try {
-      if (path === "/api/board/post") return json({ msg: await board.post(b as board.PostInput) });
-      if (path === "/api/board/set") return json({ state: board.listenerSet(String(b.id), b.state ?? {}) });
-      if (path === "/api/board/approve") return json({ state: await board.approve(String(b.id), Boolean(b.approve), b.note ? String(b.note) : "") });
+      if (path === "/api/messages/post") return json({ msg: await messages.post(b as messages.PostInput) });
+      if (path === "/api/messages/set") return json({ state: messages.listenerSet(String(b.id), b.state ?? {}) });
+      if (path === "/api/messages/approve") return json({ state: await messages.approve(String(b.id), Boolean(b.approve), b.note ? String(b.note) : "") });
     } catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
     return json({ error: "not found" }, 404);
   }
@@ -121,7 +123,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     try { return json(await handoffs.askClose(String(b.id ?? ""))); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
-  const key = String(b.key ?? "");
+  const key = canonKey(String(b.key ?? ""));
   if (!key) return json({ error: "key needed" }, 400);
   if (path === "/api/close") {
     if (!panes[key] && !sessions.has(key)) return json({ error: `no session ${key}` }, 404);
@@ -144,7 +146,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     const s = open(key, cwd, backend && AGENTS[backend]?.available() ? backend : undefined);
     await s.load();
     const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
-    const space = b.space && board.SPACE.test(String(b.space)) ? String(b.space) : undefined;
+    const space = b.space && messages.SPACE.test(String(b.space)) ? String(b.space) : undefined;
     s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(b.message ? { message: String(b.message).slice(0, 20000) } : {}), ...(space ? { space } : {}), kind, result: null, report: null };
     if (panes[key]) for (const k of ["closing", "closed", "reopened"] as const) delete panes[key][k];
     remember(s);

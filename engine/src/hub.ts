@@ -133,7 +133,8 @@ function warn(w: Omit<Warning, "at">, pause = false) {
 }
 
 // Replies and attachment pulls answer something already counted, so they don't count again.
-const counted = (kind: string) => kind === "read" || kind === "board";
+const isHandoff = (kind: string) => kind === "handoff" || kind === "board";
+const counted = (kind: string) => kind === "read" || isHandoff(kind);
 
 function record(e: Pick<Envelope, "from" | "to" | "kind">) {
   const now = Date.now();
@@ -150,8 +151,8 @@ function record(e: Pick<Envelope, "from" | "to" | "kind">) {
     if (now - known.created > HOUR) warn({ machine: e.from, rule: "new-pair", detail: `talked to ${e.to} for the first time` });
     try { mkdirSync(state(), { recursive: true }); writeFileSync(PAIRS(), JSON.stringify(known)); } catch {}
   }
-  if (e.kind === "board") {
-    const before = relays.find((r) => r.kind === "board" && r.to === e.from && r.from !== e.to && now - r.at < CHAIN_MS);
+  if (isHandoff(e.kind)) {
+    const before = relays.find((r) => isHandoff(r.kind) && r.to === e.from && r.from !== e.to && now - r.at < CHAIN_MS);
     if (before) warn({ machine: e.from, rule: "chain", detail: `${before.from} → ${e.from} → ${e.to} within ${CHAIN_MS / 60_000} min` });
   }
 }
@@ -165,12 +166,12 @@ function joinFailed(machine: string) {
 }
 
 function activity() {
-  const now = Date.now(), out: Record<string, { reads: number; board: number }> = {};
+  const now = Date.now(), out: Record<string, { reads: number; handoffs: number }> = {};
   for (const r of relays) {
     if (now - r.at > HOUR || !counted(r.kind)) continue;
-    const a = (out[`${r.from}>${r.to}`] ??= { reads: 0, board: 0 });
+    const a = (out[`${r.from}>${r.to}`] ??= { reads: 0, handoffs: 0 });
     if (r.kind === "read") a.reads++;
-    else a.board++;
+    else a.handoffs++;
   }
   return out;
 }

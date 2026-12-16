@@ -1,17 +1,17 @@
-import * as board from "./board";
+import * as messages from "./messages";
 import { panes, savePanes, sessions, type Pane } from "./panes";
 
 // The one place a handoff's lifecycle is decided: open, closing once its turn ends, or closed.
 export type Lifecycle = "open" | "closing" | "closed";
 
-// The board listener waited this long for a turn to end before closing anyway.
+// The handoff listener waited this long for a turn to end before closing anyway.
 const TURN_MAX_MS = 2 * 3600_000;
 const stamp = () => new Date().toISOString();
 
 // Closes posted from or to this machine, by handoff, when last sent; they count before the handoff's machine acts on them.
 function closesAsked() {
   const at = new Map<string, number>();
-  for (const e of board.list({ all: true })) {
+  for (const e of messages.list({ all: true })) {
     if (e.close && e.state.status !== "refused") at.set(e.close, Math.max(at.get(e.close) ?? 0, Date.parse(e.created)));
   }
   return at;
@@ -48,7 +48,7 @@ export function closeNow(key: string) {
   delete p.closing;
   p.closed = stamp();
   savePanes();
-  if (p.handoff && board.get(p.handoff.id)) board.setState(p.handoff.id, { closed: p.closed });
+  if (p.handoff && messages.get(p.handoff.id)) messages.setState(p.handoff.id, { closed: p.closed });
 }
 
 // After its turn, so a handoff marked done mid-turn finishes what it was doing.
@@ -72,12 +72,12 @@ export function reopen(key: string) {
   savePanes();
 }
 
-// What `board close`, the sidebar and a handoff's own pane send: a signed close to the machine running it.
+// What `handoff close`, the sidebar and a handoff's own pane send: a signed close to the machine running it.
 export async function askClose(id: string) {
-  const orig = board.get(id);
+  const orig = messages.get(id);
   if (!orig || orig.re || orig.close) throw new Error(`${id} isn't a handoff this machine knows`);
   const to = orig.to.split("/")[0]!;
-  const msg = await board.post({ to, close: id, title: `close ${id}`, body: "close" });
+  const msg = await messages.post({ to, close: id, title: `close ${id}`, body: "close" });
   return { id: msg.id, to };
 }
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe as group, expect, mock, test } from "bun:test";
 import "./keys-env";
 
-// The screening model, as board.test.ts fakes the handoff screen: every prompt is kept, and `answer` decides.
+// The screening model, as messages.test.ts fakes the handoff screen: every prompt is kept, and `answer` decides.
 const prompts: string[] = [];
 let answer: (prompt: string) => string = () => "OK";
 const sdk = await import("@anthropic-ai/claude-agent-sdk");
