@@ -260,8 +260,13 @@ export default class HerdrChat extends View {
     return (this.state.related ?? []).map((r) => ({ path: r.path, machine: r.machine === null ? this.machine : r.machine === "local" ? null : r.machine }));
   }
 
+  // this.pane can briefly be another chat's until tick's owners check corrects it.
+  ownsPane() {
+    return (shared("herdr-chat:owners")?.[this.pane] ?? this.key) === this.key;
+  }
+
   publish() {
-    if (!this.key || !this.pane) return;
+    if (!this.key || !this.pane || !this.ownsPane()) return;
     const s = this.state;
     const data = {
       key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), branch: this.branch ?? null,
@@ -269,7 +274,7 @@ export default class HerdrChat extends View {
     };
     details.set(this.key, { usage: s.usage ?? null, outputs: this.outputs(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null });
     const json = JSON.stringify(data);
-    if (json === this.published && shared("herdr-chat:chats")?.[this.pane]) return;
+    if (json === this.published && shared("herdr-chat:chats")?.[this.pane]?.key === this.key) return;
     this.published = json;
     setChat("chats", this.pane, data);
   }
@@ -451,7 +456,7 @@ export default class HerdrChat extends View {
 
   // Herdr's pane header can't see into a mod pane, so the header clone reads this.
   publishPane() {
-    if (!this.pane || this.other) return;
+    if (!this.pane || this.other || !this.ownsPane()) return;
     const status = this.pending() ? "blocked" : this.state.busy ? "working" : this.unseen ? "done" : null;
     const first = this.firstLine();
     const title = this.handoff?.title ?? this.state.title ?? (first && first.slice(0, 80));
