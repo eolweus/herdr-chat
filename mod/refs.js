@@ -97,8 +97,9 @@ function goTo(r, cx) {
     if (s) run("space.select", { id: s.id });
     return Boolean(s);
   }
+  const chats = r.kind === "chat" ? shared("herdr-chat:chats") ?? {} : null;
   const pane = r.kind === "chat"
-    ? panes().find((p) => p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane]?.key === r.id && (shared("herdr-chat:chats")?.[p.pane]?.machine ?? null) === r.machine)
+    ? panes().find((p) => p.mod === "herdr-chat" && chats[p.pane]?.key === r.id && (chats[p.pane]?.machine ?? null) === r.machine)
     : panes().find((p) => p.terminal && p.terminal.split("/").pop() === r.id && (p.terminal.includes("/") ? p.terminal.split("/")[0] : null) === r.machine);
   if (pane) run("pane.focus", { pane: pane.pane });
   return Boolean(pane);

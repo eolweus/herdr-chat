@@ -51,7 +51,8 @@ function doneButton(id, h, t, after) {
 export const isHandoffPost = (item) => item.kind === "tool" && item.name === "Bash" && /(^|[\s/])(handoff|board) post\b/.test(item.detail ?? "");
 
 function chatPane(key) {
-  return panes().find((p) => p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane]?.key === key)?.pane ?? null;
+  const chats = shared("herdr-chat:chats") ?? {};
+  return panes().find((p) => p.mod === "herdr-chat" && chats[p.pane]?.key === key)?.pane ?? null;
 }
 
 function spaceOf(pane) {

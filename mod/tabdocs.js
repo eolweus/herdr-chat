@@ -10,8 +10,9 @@ export const stripTabDocs = (text) => (text ?? "").replace(BLOCK, "");
 export function tabDocs(view) {
   const me = panes().find((p) => p.pane === view.pane);
   if (!me) return "";
+  const chats = shared("herdr-chat:chats") ?? {};
   const lines = panes().filter((p) => p.mod === "herdr-chat" && p.tab === me.tab && p.pane !== me.pane).flatMap((p) => {
-    const info = shared("herdr-chat:chats")?.[p.pane];
+    const info = chats[p.pane];
     return (info?.related ?? []).map((r) => `- chat "${info.title ?? "untitled"}": ${docRef(r.path, r.machine)}`);
   });
   const sig = [...new Set(lines)].sort().join("\n");

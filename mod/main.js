@@ -443,7 +443,8 @@ export default class HerdrChat extends View {
     const name = shortName(this.handoff?.title ?? this.state.title ?? this.firstLine());
     if (!name || !this.key) return null;
     const tabs = new Set(spaces().flatMap((sp) => sp.tabs).filter((tb) => tb.name === name).map((tb) => tb.id));
-    const free = ps.filter((x) => x.mod === "herdr-chat" && tabs.has(x.tab) && !shared("herdr-chat:chats")?.[x.pane]);
+    const chats = shared("herdr-chat:chats") ?? {};
+    const free = ps.filter((x) => x.mod === "herdr-chat" && tabs.has(x.tab) && !chats[x.pane]);
     return free.length === 1 ? free[0].pane : null;
   }
 
