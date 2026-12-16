@@ -56,6 +56,11 @@ export async function api(req: Request, path: string): Promise<Response> {
     if (!s && !p) return json({ exists: false });
     return json({ exists: true, live: Boolean(s), state: p ? handoffs.lifecycle(p) : "open", closed: p?.closed ?? null, status: s?.activity ?? "idle" });
   }
+  if (req.method === "GET" && path === "/api/task") {
+    const s = sessions.get(url.searchParams.get("key") ?? "");
+    if (!s) return json({ error: "this chat isn't running" }, 404);
+    return json(await s.taskView(url.searchParams.get("id") ?? "", url.searchParams.get("type") ?? ""));
+  }
   if (req.method !== "POST") return json({ error: "not found" }, 404);
   const b = (await req.json().catch(() => ({}))) as Record<string, any>;
   // `herdr-show`: a file on this machine opens in the Files viewer beside the asking chat, or beside any open chat.

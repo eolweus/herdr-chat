@@ -1,4 +1,4 @@
-import { forkSession, getSessionInfo, getSessionMessages, query, type ElicitationRequest, type ElicitationResult, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, query, type ElicitationRequest, type ElicitationResult, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -328,6 +328,27 @@ export class Session {
   older(before: string) {
     const end = this.n.items.findIndex((i) => i.id === before);
     return { type: "older", before, ...(end < 0 ? { items: [], older: false } : this.page(end)) };
+  }
+
+  // What one background task is doing, for the panel's task view: a shell's output tail, or a subagent's conversation.
+  async taskView(id: string, type: string) {
+    const task = this.state.tasks.find((t) => t.id === id) ?? null;
+    const sid = this.state.session;
+    if ((task?.type ?? type) === "local_agent" && sid) {
+      const msgs = await getSubagentMessages(sid, id, { dir: this.cwd }).catch(() => []);
+      const n = new Normalizer(this.cwd);
+      for (const m of msgs) n.feed({ ...m, parent_tool_use_id: null, isReplay: true });
+      // The agent's answer comes as a SubagentHandback call, not as text.
+      const handbacks = new Map<string, string>();
+      for (const m of msgs as any[]) for (const b of m.message?.content ?? []) if (b?.type === "tool_use" && b.name === "SubagentHandback") handbacks.set(b.id, String(b.input?.message ?? ""));
+      const items = n.items.filter((i) => i.kind === "user" || i.kind === "text" || (i.kind === "tool" && !i.parent))
+        .map((i) => (i.kind === "tool" && !handbacks.has(i.id) ? { id: i.id, kind: "tool", verb: i.verb, meta: i.meta, status: i.status }
+          : { id: i.id, kind: i.kind === "tool" ? "text" : i.kind, text: (handbacks.get(i.id) ?? (i as { text?: string }).text ?? "").slice(-20000) }));
+      return { task, kind: "agent", items: items.slice(-150) };
+    }
+    const out = await (this.q as any)?.getTaskOutput?.(id).catch(() => null);
+    if (out) return { task, kind: "log", output: out.output, truncated: out.truncated, total: out.total_bytes };
+    return { task, kind: "none" };
   }
 
   async image(id: string, i: number) {
