@@ -406,7 +406,9 @@ def cmd_ls(a):
         kind = f"[{m.fm['kind']}] " if m.fm.get("kind") and not m.fm.get("re") else ""
         held = f"  (held: {m.fm['held']})" if m.fm.get("status") == "held" else ""
         err = f"  ({m.fm['error']})" if m.fm.get("error") and m.fm.get("status") in ("sent", "fetching") else ""
-        print(f"{flag} {m.fm['id']}  {m.fm.get('status', '?'):9} {kind}{m.fm['from']} -> {m.fm['to']}  {m.fm.get('title') or ''}{held}{err}")
+        # Closing stamps the handoff closed but leaves the status its listener last set.
+        status = "closed" if m.fm.get("closed") and m.fm.get("status") in ("open", "running") else m.fm.get("status", "?")
+        print(f"{flag} {m.fm['id']}  {status:9} {kind}{m.fm['from']} -> {m.fm['to']}  {m.fm.get('title') or ''}{held}{err}")
 
 
 def cmd_gc(a):
