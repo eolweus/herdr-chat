@@ -293,10 +293,16 @@ def cmd_post(a):
         kind = up.fm.get("kind") or "once"
     msg = post(a.to, body, title=a.title, project=a.project, worktree=a.worktree, attach=a.attach, bundle=a.bundle,
                self_close=a.self_close, base=a.base, kind=kind, push=a.may_push, backend=a.backend, space=space_id(a.space))
+    refused(msg)
     note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
     print(f"posted {msg.fm['id']} -> {a.to}{note}")
     if (to := a.to.split("/", 1)[0]) != me():
         print(f"if {to} is the machine running the Herdr app, the handoff waits for approval there")
+
+
+def refused(msg):
+    if msg.fm.get("status") == "refused":
+        sys.exit(f"{msg.fm['id']} was refused: {msg.fm.get('error')}")
 
 
 def cmd_reply(a):
@@ -307,6 +313,7 @@ def cmd_reply(a):
         sys.exit("one-off handoffs reply once, with --status done or failed")
     msg = post(str(orig.fm["from"]), body, title=f"re: {orig.fm.get('title') or orig.fm['id']}", re_=orig.fm["id"], result=a.status,
                kind=kind, attach=a.attach)
+    refused(msg)
     print(f"replied {msg.fm['id']} -> {orig.fm['from']}")
     chat = os.environ.get("HERDR_CHAT_KEY")
     if chat and chat.startswith("handoff:"):
