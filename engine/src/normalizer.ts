@@ -148,6 +148,7 @@ export class Normalizer {
   private system(msg: Msg) {
     switch (msg.subtype) {
       case "init":
+        if (msg.plugin_errors?.length) this.pluginErrors(msg.plugin_errors);
         return this.setState({
           model: msg.model, mode: msg.permissionMode, session: msg.session_id,
           ...(msg.effort !== undefined ? { effort: msg.effort } : {}),
@@ -205,6 +206,14 @@ export class Normalizer {
         return this.touch(e);
       }
     }
+  }
+
+  // Names and messages come byte-exact from settings and plugin folders.
+  private pluginErrors(errors: Msg[]) {
+    const clean = (v: unknown) => String(v ?? "").replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, 300);
+    const n = errors.length;
+    const lines = errors.map((e) => `${clean(e.plugin)}: ${clean(e.message) || clean(e.type)}`);
+    this.upsert({ id: "plugin_errors", kind: "notice", level: "warning", text: [`${n} plugin${n === 1 ? "" : "s"} didn't load`, ...lines].join("\n") });
   }
 
   // One notice per turn; the system message, when one comes, knows the category the reply frame lacks.

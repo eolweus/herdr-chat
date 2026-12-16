@@ -375,3 +375,23 @@ group("browser tools", () => {
     expect(n.get("c2")).toMatchObject({ status: "ok", verb: "Opened", meta: "https://example.com" });
   });
 });
+
+group("plugins that didn't load", () => {
+  test("one warning lists each plugin with its message", () => {
+    const n = new Normalizer("/tmp");
+    const init = { type: "system", subtype: "init", session_id: "s", plugin_errors: [
+      { plugin: "foo@market", type: "dependency-unsatisfied", message: "Needs bar" },
+      { plugin: "inline[0]", type: "path-not-found", message: "", path: "/x" },
+    ] };
+    n.feed(init);
+    n.feed(init);
+    const notices = n.items.filter((i) => i.kind === "notice");
+    expect(notices).toEqual([{ id: "plugin_errors", kind: "notice", level: "warning", text: "2 plugins didn't load\nfoo@market: Needs bar\ninline[0]: path-not-found" }]);
+  });
+
+  test("a clean load shows nothing", () => {
+    const n = new Normalizer("/tmp");
+    n.feed({ type: "system", subtype: "init", session_id: "s" });
+    expect(n.items).toEqual([]);
+  });
+});
