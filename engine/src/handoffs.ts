@@ -25,12 +25,13 @@ export function lifecycle(p: Pane, closes = closesAsked()): Lifecycle {
   return p.closing || (p.handoff && asked(closes, p.handoff.id, p.reopened)) ? "closing" : "open";
 }
 
-// A handoff closed while its tab stays open is still that tab's handoff, so the sidebar keeps it under its sender.
-export function list(shown: Set<string | undefined>) {
+// Closed ones stay listed a while, so a sidebar that was offline or reloading still sees the close and shuts their tabs.
+const CLOSED_LISTED_MS = 10 * 60_000;
+
+export function list() {
   const closes = closesAsked();
-  // Kept a while after closing too, so a tab on another machine sees it close and closes itself.
-  const recent = (p: Pane) => Date.now() - Date.parse(p.closed!) < 10 * 60_000;
-  return Object.entries(panes).filter(([key, p]) => p.handoff && (!p.closed || shown.has(key) || recent(p))).map(([key, p]) => {
+  const recent = (p: Pane) => Date.now() - Date.parse(p.closed!) < CLOSED_LISTED_MS;
+  return Object.entries(panes).filter(([, p]) => p.handoff && (!p.closed || recent(p))).map(([key, p]) => {
     const s = sessions.get(key);
     return {
       key, cwd: p.cwd, session: p.session, ...p.handoff!, message: undefined, status: s?.activity ?? "idle",

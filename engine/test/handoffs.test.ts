@@ -24,16 +24,15 @@ test("a handoff marked done mid-turn is closing until the turn ends, then closed
   sessions.set("handoff:a", s);
   expect(h.lifecycle(panes["handoff:a"]!)).toBe("open");
   expect(h.close("handoff:a", true)).toBe("closing");
-  expect(h.list(new Set())[0]).toMatchObject({ key: "handoff:a", state: "closing" });
+  expect(h.list()[0]).toMatchObject({ key: "handoff:a", state: "closing" });
   s.activity = "idle";
   expect(h.close("handoff:a", true)).toBe("closed");
   expect(s.closed).toBe(true);
   expect(sessions.has("handoff:a")).toBe(false);
   expect(panes["handoff:a"]!.closing).toBeUndefined();
-  expect(h.list(new Set())[0]!.state).toBe("closed");
+  expect(h.list()[0]!.state).toBe("closed");
   panes["handoff:a"]!.closed = new Date(Date.now() - 11 * 60_000).toISOString();
-  expect(h.list(new Set())).toEqual([]);
-  expect(h.list(new Set(["handoff:a"]))[0]!.state).toBe("closed");
+  expect(h.list()).toEqual([]);
 });
 
 test("writing in a closed handoff's chat opens it again", () => {

@@ -8,7 +8,6 @@ import type { Item } from "./items";
 import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
 import { canonKey, open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
-import { viewers } from "./socket";
 import * as handoffs from "./handoffs";
 
 export const json = (o: unknown, status = 200) => Response.json(o, { status });
@@ -39,7 +38,7 @@ export async function api(req: Request, path: string): Promise<Response> {
   if (path.startsWith("/api/board/")) path = `/api/messages/${path.slice(11)}`;
   if (!authed(req.headers.get("authorization")?.replace(/^Bearer /, ""))) return json({ error: "unauthorized" }, 401);
   // For `handoff` and the sidebar: handoff sessions run here with no pane attached.
-  if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs.list(new Set([...viewers].map((d) => d.session?.key))) });
+  if (req.method === "GET" && path === "/api/handoffs") return json({ handoffs: handoffs.list() });
   if (req.method === "GET" && path === "/api/pending") return json({ pending: pending(), held: messages.held() });
   if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
