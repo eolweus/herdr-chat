@@ -341,7 +341,9 @@ export class Session {
     const task = this.state.tasks.find((t) => t.id === id) ?? null;
     const sid = this.state.session;
     if ((task?.type ?? type) === "local_agent" && sid) {
-      const msgs = await getSubagentMessages(sid, id, { dir: this.cwd }).catch(() => []);
+      // A chat that changed folder keeps its transcripts under the one it started in, so fall back to a search.
+      let msgs = await getSubagentMessages(sid, id, { dir: this.cwd }).catch(() => []);
+      if (!msgs.length) msgs = await getSubagentMessages(sid, id).catch(() => []);
       const n = new Normalizer(this.cwd);
       for (const m of msgs) n.feed({ ...m, parent_tool_use_id: null, isReplay: true });
       // The agent's answer comes as a SubagentHandback call, not as text.
