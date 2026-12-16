@@ -27,7 +27,19 @@ const SWEEP_MS = 5 * 60 * 1000;
 let sweptAt = Date.now() - SWEEP_MS + 60000;
 
 // owners/homes outlive close() so a reload keeps its pane; entries for panes and tabs that are gone are dropped here.
+const KEPT = ["key", "pane", "machine", "backend", "session", "folder", "branch", "model", "mode", "context", "related", "title"];
+let slimmed = false;
+
+// Chats that never run (an unopened tab) keep entries in the old, heavy shape, which outlives restarts.
+function slimChats() {
+  slimmed = true;
+  const all = shared("herdr-chat:chats") ?? {};
+  if (!Object.values(all).some((v) => v && Object.keys(v).some((k) => !KEPT.includes(k)))) return;
+  setShared("herdr-chat:chats", Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v && Object.fromEntries(KEPT.filter((f) => f in v).map((f) => [f, v[f]]))])));
+}
+
 export function sweepChats() {
+  if (!slimmed) slimChats();
   if (Date.now() - sweptAt < SWEEP_MS) return;
   sweptAt = Date.now();
   const sp = spaces();
