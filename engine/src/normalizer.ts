@@ -28,6 +28,8 @@ function startupError(msg: Msg) {
   return detail ? `${why}. ${detail}` : why;
 }
 
+const STOPPED: Record<string, string> = { user: "Stopped by you", session: "Stopped by another session", system: "Stopped by the system" };
+
 const RESULT_LIMIT = 4000;
 const PROGRESS_DRIFT_MS = 3000;
 const HIDDEN_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
@@ -224,6 +226,20 @@ export class Normalizer {
     this.upsert({ id, kind: "notice", level: "error", text: text || `Claude declined this message: ${refusal(null, null)}` });
   }
 
+  private stopBy: string | null = null;
+  private interrupted: Item | null = null;
+
+  // The Interrupt hook and the CLI's interrupted message can come in either order.
+  stopped(source: string) {
+    const text = STOPPED[source];
+    if (!text) return;
+    if (this.interrupted?.kind === "notice") {
+      this.interrupted.text = text;
+      this.touch(this.interrupted);
+      this.interrupted = null;
+    } else this.stopBy = text;
+  }
+
   private taskTools = new Map<string, string>();
 
   // Their CLI is gone, so no word on them will come.
@@ -415,12 +431,19 @@ export class Normalizer {
     }
     if (results.length || msg.parent_tool_use_id) return;
     const raw = textOf(content);
-    if (raw.startsWith("[Request interrupted by user")) return this.notice("info", "Interrupted");
+    if (raw.startsWith("[Request interrupted by user")) {
+      const notice = this.upsert({ id: `notice:${++this.n}`, kind: "notice", level: "info", text: this.stopBy ?? "Interrupted" });
+      this.interrupted = this.stopBy || msg.isReplay ? null : notice;
+      this.stopBy = null;
+      return;
+    }
     const text = cleanUserText(raw);
     const images = imagesOf(content);
     if (text === null && !images.length) return;
     if (msg.uuid && this.byId.has(msg.uuid)) return;
     if (!msg.isReplay) this.setState({ busy: true });
+    this.stopBy = null;
+    this.interrupted = null;
     this.endTurn();
     const id = msg.uuid ?? `user:${++this.n}`;
     this.turn = { id, reply: false, at: 0 };

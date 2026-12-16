@@ -395,3 +395,30 @@ group("plugins that didn't load", () => {
     expect(n.items).toEqual([]);
   });
 });
+
+group("who stopped a turn", () => {
+  const interrupted = { type: "user", message: { content: [{ type: "text", text: "[Request interrupted by user]" }] } };
+  const notices = (n: Normalizer) => n.items.filter((i) => i.kind === "notice").map((i) => i.kind === "notice" && i.text);
+
+  test("the Interrupt hook names who, whether it comes before or after the CLI's message", () => {
+    const before = new Normalizer("/tmp");
+    before.stopped("session");
+    before.feed(interrupted);
+    expect(notices(before)).toEqual(["Stopped by another session"]);
+    const after = new Normalizer("/tmp");
+    after.feed(interrupted);
+    after.stopped("user");
+    expect(notices(after)).toEqual(["Stopped by you"]);
+    expect(after.dirty.has(after.items[0]!.id)).toBe(true);
+  });
+
+  test("without the hook it stays Interrupted, and a stale hook doesn't carry into the next turn", () => {
+    const n = new Normalizer("/tmp");
+    n.feed(interrupted);
+    n.stopped("system");
+    n.stopped("user");
+    n.feed({ type: "user", uuid: "u2", message: { content: "again" } });
+    n.feed(interrupted);
+    expect(notices(n)).toEqual(["Stopped by the system", "Interrupted"]);
+  });
+});

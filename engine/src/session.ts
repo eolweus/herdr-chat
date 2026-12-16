@@ -507,7 +507,10 @@ export class Session {
         permissionMode: this.options.permissionMode as any,
         model: this.options.model,
         enableFileCheckpointing: true,
-        hooks: { CwdChanged: [{ hooks: [async (input) => { if (input.hook_event_name === "CwdChanged") this.moved(input.new_cwd); return {}; }] }] },
+        hooks: {
+          CwdChanged: [{ hooks: [async (input) => { if (input.hook_event_name === "CwdChanged") this.moved(input.new_cwd); return {}; }] }],
+          Interrupt: [{ hooks: [async (input) => { if (input.hook_event_name === "Interrupt") { this.n.stopped(input.source); this.schedule(); } return {}; }] }],
+        },
         // A person answers every ask; an unchecked action's allow covers that one call.
         askWhenAutoModeCannotCheck: true,
         includeHookEvents: true,
