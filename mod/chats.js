@@ -1,0 +1,32 @@
+import { panes, setShared, shared, spaces } from "herdr";
+
+export function setChat(map, id, value) {
+  const key = `herdr-chat:${map}`;
+  const all = shared(key) ?? {};
+  if (value == null ? !(id in all) : JSON.stringify(all[id]) === JSON.stringify(value)) return;
+  const next = { ...all };
+  if (value == null) delete next[id]; else next[id] = value;
+  setShared(key, next);
+}
+
+const SWEEP_MS = 5 * 60 * 1000;
+let sweptAt = Date.now() - SWEEP_MS + 60000;
+
+// owners/homes outlive close() so a reload keeps its pane; entries for panes and tabs that are gone are dropped here.
+export function sweepChats() {
+  if (Date.now() - sweptAt < SWEEP_MS) return;
+  sweptAt = Date.now();
+  const sp = spaces();
+  const livePanes = new Set(panes().map((p) => p.pane));
+  const liveTabs = new Set(sp.flatMap((s) => (s.tabs ?? []).map((t) => t.id)));
+  const shown = new Set(sp.map((s) => s.machine ?? null));
+  const dead = (live, id) => typeof id === "string" && !live.has(id) && shown.has(id.includes("/") ? id.split("/")[0] : null);
+  const prune = (map, gone) => {
+    const all = shared(`herdr-chat:${map}`) ?? {};
+    const keep = Object.fromEntries(Object.entries(all).filter(([k, v]) => !gone(k, v)));
+    if (Object.keys(keep).length !== Object.keys(all).length) setShared(`herdr-chat:${map}`, keep);
+  };
+  for (const map of ["chats", "panes", "owners"]) prune(map, (pane) => dead(livePanes, pane));
+  prune("homes", (_, pane) => dead(livePanes, pane));
+  prune("tabs", (tab) => dead(liveTabs, tab));
+}

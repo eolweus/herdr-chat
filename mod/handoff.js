@@ -51,7 +51,7 @@ function doneButton(id, h, t, after) {
 export const isHandoffPost = (item) => item.kind === "tool" && item.name === "Bash" && /(^|[\s/])(handoff|board) post\b/.test(item.detail ?? "");
 
 function chatPane(key) {
-  return panes().find((p) => p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`)?.key === key)?.pane ?? null;
+  return panes().find((p) => p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane]?.key === key)?.pane ?? null;
 }
 
 function spaceOf(pane) {
@@ -127,7 +127,7 @@ export function handoffCard(item, t, view) {
 function senderTitle(h) {
   if (h.parentKey) return live().find((x) => x.key === h.parentKey)?.title ?? "a handoff";
   if (!h.parent) return null;
-  const chat = shared(`herdr-chat:pane:${h.parent}`);
+  const chat = shared("herdr-chat:panes")?.[h.parent];
   return chat?.title ?? panes().find((p) => p.pane === h.parent)?.title ?? null;
 }
 
@@ -225,7 +225,7 @@ function chatTitle(key) {
   const h = live().find((x) => x.key === key);
   if (h) return h.title ?? h.name;
   const pane = chatPane(key);
-  return (pane && (shared(`herdr-chat:info:${pane}`)?.title ?? panes().find((p) => p.pane === pane)?.title)) || null;
+  return (pane && (shared("herdr-chat:chats")?.[pane]?.title ?? panes().find((p) => p.pane === pane)?.title)) || null;
 }
 
 // The chat a message came from, as a link that focuses it or opens it again.

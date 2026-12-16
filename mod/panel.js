@@ -25,7 +25,7 @@ const size = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
 
 const COLORS = { messages: "ansi4", mcp_tools: "ansi1", system_tools: "ansi2", skills: "ansi3", custom_agents: "ansi5", memory_files: "ansi6" };
 
-// Chats publish themselves to shared "herdr-chat:info:<pane>"; Claude Code terminals are read from
+// Chats publish themselves to shared "herdr-chat:chats" (by pane); Claude Code terminals are read from
 // their transcript. The panel follows the focused one, else the last one it showed in the focused tab.
 export class Panel {
   constructor(cx) {
@@ -44,7 +44,7 @@ export class Panel {
     if (pick !== this.last) { this.last = pick; this.watch = null; }
     if (!pick) return null;
     const tui = tuis.find((a) => a.pane === pick);
-    if (!tui) return shared(`herdr-chat:info:${pick}`);
+    if (!tui) return shared("herdr-chat:chats")?.[pick];
     if (!this.terms.has(tui.address)) this.terms.set(tui.address, new TerminalSession(tui.address));
     const term = this.terms.get(tui.address);
     if (this.watch !== term) { this.watch = term; this.poll(); }
@@ -54,7 +54,7 @@ export class Panel {
   async poll() {
     const term = this.watch;
     if (!term) {
-      const info = this.last ? shared(`herdr-chat:info:${this.last}`) : null;
+      const info = this.last ? shared("herdr-chat:chats")?.[this.last] : null;
       if (info !== this.shown) { this.shown = info; this.cx.notify(); }
       return;
     }

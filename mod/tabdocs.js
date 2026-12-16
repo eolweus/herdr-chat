@@ -11,7 +11,7 @@ export function tabDocs(view) {
   const me = panes().find((p) => p.pane === view.pane);
   if (!me) return "";
   const lines = panes().filter((p) => p.mod === "herdr-chat" && p.tab === me.tab && p.pane !== me.pane).flatMap((p) => {
-    const info = shared(`herdr-chat:info:${p.pane}`);
+    const info = shared("herdr-chat:chats")?.[p.pane];
     return (info?.related ?? []).map((r) => `- chat "${info.title ?? "untitled"}": ${docRef(r.path, r.machine)}`);
   });
   const sig = [...new Set(lines)].sort().join("\n");

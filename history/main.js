@@ -122,7 +122,7 @@ export default class ChatHistory extends View {
   open(c, cx, keep = false) {
     if (!c) return;
     const pane = this.me();
-    const open = c.handoffKey && panes().find((x) => x.mod === "herdr-chat" && shared(`herdr-chat:info:${x.pane}`)?.key === c.handoffKey);
+    const open = c.handoffKey && panes().find((x) => x.mod === "herdr-chat" && shared("herdr-chat:chats")?.[x.pane]?.key === c.handoffKey);
     if (open) {
       run("pane.focus", { pane: open.pane });
       if (!keep && pane) run("pane.close", { pane });

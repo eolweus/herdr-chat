@@ -77,15 +77,15 @@ export class Inbox {
       return [space?.name, tab?.name].filter(Boolean).join(" · ");
     };
     const chats = [...this.byMachine.values()].flatMap((m) => m.list).filter((c) => !this.answered.has(c.item.id)).map((c) => {
-      const pane = ps.find((p) => p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`)?.key === c.key && (shared(`herdr-chat:info:${p.pane}`)?.machine ?? null) === c.machine);
+      const pane = ps.find((p) => p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane]?.key === c.key && (shared("herdr-chat:chats")?.[p.pane]?.machine ?? null) === c.machine);
       return { kind: "chat", id: `${c.machine ?? ""}/${c.key}`, name: firstLine(c.title) || "Chat", where: [pane ? where(pane) : c.handoff ? "handoff" : "no pane open", tilde(c.cwd, this.home), c.machine].filter(Boolean).join(" · "), pane: pane?.pane ?? null, chat: c };
     });
     const terms = ps.filter((p) => p.terminal && p.status === "blocked").map((p) => ({
       kind: "terminal", id: `term/${p.pane}`, name: p.name || p.title || p.program?.name || "Agent", where: [where(p), tilde(p.cwd, this.home)].filter(Boolean).join(" · "), pane: p.pane, program: p.program,
     }));
     const seen = new Set(chats.map((c) => c.pane).filter(Boolean));
-    const stale = ps.filter((p) => p.mod === "herdr-chat" && !seen.has(p.pane) && shared(`herdr-chat:pane:${p.pane}`)?.status === "blocked").map((p) => {
-      const info = shared(`herdr-chat:pane:${p.pane}`);
+    const stale = ps.filter((p) => p.mod === "herdr-chat" && !seen.has(p.pane) && shared("herdr-chat:panes")?.[p.pane]?.status === "blocked").map((p) => {
+      const info = shared("herdr-chat:panes")?.[p.pane];
       return { kind: "pane", id: `pane/${p.pane}`, name: firstLine(info?.title) || "Chat", where: [where(p), info?.folder].filter(Boolean).join(" · "), pane: p.pane, backend: info?.backend };
     });
     const handoffs = [...this.byMachine.values()].flatMap((m) => m.held ?? []).filter((h) => !this.answered.has(`ho:${h.id}`)).map((h) => ({

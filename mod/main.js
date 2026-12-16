@@ -17,7 +17,7 @@ import { FileView } from "./fileview.js";
 import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
 import { handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
-import { pruneShared } from "./prune.js";
+import { setChat, sweepChats } from "./chats.js";
 import { moveChat } from "./move.js";
 import { McpDialog } from "./mcp.js";
 import { AGENTS, agentIcon, availableModes, modelLabel } from "./composer.js";
@@ -154,8 +154,6 @@ export default class HerdrChat extends View {
       this.input.focus();
     });
     cx.timer.after(400, () => this.findPane());
-    // After a minute, so other machines' panes have shown up.
-    cx.timer.after(60000, () => cx.spawn(async () => { await pruneShared(); }));
     if (checking()) return;
     // Herdr only sends "focus" for pane.go, not for clicks, tab switches or pane.focus.
     cx.timer.every(200, (cx) => this.tick(cx));
@@ -270,9 +268,9 @@ export default class HerdrChat extends View {
       model: s.model, mode: s.mode, usage: s.usage ?? null, context: s.context, outputs: this.outputs(), related: this.related(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null, title: s.title ?? null,
     };
     const json = JSON.stringify(data);
-    if (json === this.published && shared(`herdr-chat:info:${this.pane}`)) return;
+    if (json === this.published && shared("herdr-chat:chats")?.[this.pane]) return;
     this.published = json;
-    setShared(`herdr-chat:info:${this.pane}`, data);
+    setChat("chats", this.pane, data);
   }
 
   // Read hands Claude a downscaled copy; the viewer shows the file itself while it's still there.
@@ -356,7 +354,7 @@ export default class HerdrChat extends View {
   async close() {
     this.gone = true;
     this.other?.dispose?.();
-    if (this.pane && !this.other) { setShared(`herdr-chat:info:${this.pane}`, null); setShared(`herdr-chat:pane:${this.pane}`, null); }
+    if (this.pane && !this.other) { setChat("chats", this.pane, null); setChat("panes", this.pane, null); }
     await this.ws?.close().catch(() => {});
   }
 
@@ -366,11 +364,11 @@ export default class HerdrChat extends View {
   findPane(click = false) {
     if (this.gone) return;
     const chat = (id) => panes().find((x) => x.pane === id)?.mod === "herdr-chat";
-    const home = this.key && shared(`herdr-chat:home:${this.key}`);
-    if (this.pane && (shared(`herdr-chat:owner:${this.pane}`) ?? this.key) !== this.key) this.pane = null;
-    if (!this.pane && home && chat(home) && (shared(`herdr-chat:owner:${home}`) ?? this.key) === this.key) this.pane = home;
+    const home = this.key && shared("herdr-chat:homes")?.[this.key];
+    if (this.pane && (shared("herdr-chat:owners")?.[this.pane] ?? this.key) !== this.key) this.pane = null;
+    if (!this.pane && home && chat(home) && (shared("herdr-chat:owners")?.[home] ?? this.key) === this.key) this.pane = home;
     const f = focused()?.pane;
-    const owner = f && (shared(`herdr-chat:owner:${f}`) ?? shared(`herdr-chat:info:${f}`)?.key);
+    const owner = f && (shared("herdr-chat:owners")?.[f] ?? shared("herdr-chat:chats")?.[f]?.key);
     const fresh = Date.now() - this.born < 5000 && panes().filter((x) => x.mod === "herdr-chat" && !this.panesAtBirth?.has(x.pane)).map((x) => x.pane);
     const mine = this.focusedInput || this.handle?.is_focused() || (fresh?.length === 1 && fresh[0] === f);
     if (f && f !== this.pane && chat(f) && (click || (!this.pane && mine && (!owner || owner === this.key)))) this.claim(f);
@@ -384,8 +382,8 @@ export default class HerdrChat extends View {
   claim(pane) {
     this.pane = pane;
     if (!this.key) return;
-    setShared(`herdr-chat:owner:${pane}`, this.key);
-    setShared(`herdr-chat:home:${this.key}`, pane);
+    setChat("owners", pane, this.key);
+    setChat("homes", this.key, pane);
   }
 
   firstLine() {
@@ -435,7 +433,7 @@ export default class HerdrChat extends View {
     const name = shortName(this.handoff?.title ?? this.state.title ?? this.firstLine());
     if (!name || !this.key) return null;
     const tabs = new Set(spaces().flatMap((sp) => sp.tabs).filter((tb) => tb.name === name).map((tb) => tb.id));
-    const free = panes().filter((x) => x.mod === "herdr-chat" && tabs.has(x.tab) && !shared(`herdr-chat:info:${x.pane}`));
+    const free = panes().filter((x) => x.mod === "herdr-chat" && tabs.has(x.tab) && !shared("herdr-chat:chats")?.[x.pane]);
     return free.length === 1 ? free[0].pane : null;
   }
 
@@ -447,9 +445,9 @@ export default class HerdrChat extends View {
     const title = this.handoff?.title ?? this.state.title ?? (first && first.slice(0, 80));
     this.nameTab(this.handoff?.title ?? this.state.title ?? first, first);
     const json = JSON.stringify({ folder: tilde(this.cwd, this.home), cwd: this.cwd, status, title, named: Boolean(this.state.title), backend: this.state.backend ?? "claude", asleep: this.conn === "connected" && Boolean(this.state.session) && this.state.running === false });
-    if (json === this.paneShared && shared(`herdr-chat:pane:${this.pane}`)) return;
+    if (json === this.paneShared && shared("herdr-chat:panes")?.[this.pane]) return;
     this.paneShared = json;
-    setShared(`herdr-chat:pane:${this.pane}`, JSON.parse(json));
+    setChat("panes", this.pane, JSON.parse(json));
   }
 
   // A tab holding only this chat follows the session's title (its first message until Claude or /rename names it),
@@ -464,10 +462,10 @@ export default class HerdrChat extends View {
     if (chats.length !== tab.panes || chats[0]?.pane !== this.pane) return;
     const name = shortName(chats.length > 1 ? `${chats.length} | ${text}` : text);
     if (!name || name === tab.name) return;
-    const ours = shared(`herdr-chat:tab:${tab.id}`) ?? this.tabName;
+    const ours = shared("herdr-chat:tabs")?.[tab.id] ?? this.tabName;
     if (tab.named && tab.name !== ours && tab.name !== shortName(first) && tab.name !== name) return;
     this.tabName = name;
-    setShared(`herdr-chat:tab:${tab.id}`, name);
+    setChat("tabs", tab.id, name);
     if (tab.name !== name) run("tab.rename", { id: tab.id, name });
   }
 
@@ -646,8 +644,9 @@ export default class HerdrChat extends View {
     if (this.gone) return;
     this.tickCx = cx;
     this.find?.pump(cx);
+    sweepChats();
     // A new chat's input takes focus before its pane exists, so the pane is looked up once it does.
-    if (!this.pane || (shared(`herdr-chat:owner:${this.pane}`) ?? this.key) !== this.key) this.findPane();
+    if (!this.pane || (shared("herdr-chat:owners")?.[this.pane] ?? this.key) !== this.key) this.findPane();
     // A tab's chat count changes without any message, so its name is checked now and then.
     if (this.pane && Date.now() - (this.tabCheckedAt ?? 0) > 2000) {
       this.tabCheckedAt = Date.now();
@@ -728,7 +727,7 @@ export default class HerdrChat extends View {
   reload(focus = true) {
     const pane = this.pane ?? panes().find((x) => x.mod === "herdr-chat" && x.focused)?.pane;
     if (this.gone) return;
-    const owner = pane && (shared(`herdr-chat:owner:${pane}`) ?? shared(`herdr-chat:info:${pane}`)?.key);
+    const owner = pane && (shared("herdr-chat:owners")?.[pane] ?? shared("herdr-chat:chats")?.[pane]?.key);
     if (!pane || !panes().some((x) => x.pane === pane) || (owner && owner !== this.key)) return notify({ title: "Couldn't reload this chat", body: "Its pane wasn't found", level: "error" });
     const draft = this.input.value();
     run("pane.split", { direction: "right", pane, mod: "herdr-chat", props: { ...props(), key: this.key, machine: this.machine, cwd: this.cwd, draft, reloaded: focus } });
