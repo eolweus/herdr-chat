@@ -308,8 +308,17 @@ def refused(msg):
 def cmd_reply(a):
     orig = find(a.id)
     body = read_body(a.body)
-    kind = kind_of(orig)
-    if a.status not in FINAL and kind == "once":
+    if orig.fm.get("re"):
+        # A reply can't be replied to; the chat that sent it takes a follow-up in its handoff's kind instead.
+        up = find_msg(orig.fm["re"])
+        msg = post(str(orig.fm["from"]), body, title=f"re: {orig.fm.get('title') or orig.fm['id']}", kind=(up.fm.get("kind") if up else None) or "once",
+                   attach=a.attach)
+        refused(msg)
+        print(f"posted {msg.fm['id']} -> {orig.fm['from']} ({orig.fm['id']} is a reply, so this went as a follow-up to the chat that sent it)")
+        return
+    # The receiver checks the reply against the kind it sent, so take that and not this chat's own.
+    kind = orig.fm.get("kind") or "once"
+    if a.status not in FINAL and kind == "once" and os.environ.get("HERDR_CHAT_KEY") == f"handoff:{orig.fm['id']}":
         sys.exit("one-off handoffs reply once, with --status done or failed")
     msg = post(str(orig.fm["from"]), body, title=f"re: {orig.fm.get('title') or orig.fm['id']}", re_=orig.fm["id"], result=a.status,
                kind=kind, attach=a.attach)
@@ -691,7 +700,7 @@ def deliver(m):
             return
         m.set(status="running", picked=stamp())
         result = m.fm.get("result")
-        agent = live_agent(m.target) if signed and m.target and m.fm.get("kind") == "orchestrated" else None
+        agent = live_agent(m.target) if signed and m.target and m.fm.get("kind") != "standalone" else None
         if agent:
             prompt_when_ready(agent, report(m))
         if not agent or result == "blocked":

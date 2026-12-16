@@ -68,8 +68,9 @@ and confirm it in one line.
 
 8. **Wait for the reply** (one-off only; orchestrated reports arrive in this chat by themselves, and standalone ones
    as notifications): run `handoff wait <id>` in the background, then report the id in one line and end the turn.
-   When the reply arrives the command exits and you are re-invoked with it; act on it then. If this session ends
-   first, the reply comes as a Herdr notification. `handoff ls` shows open messages.
+   When the reply arrives the command exits and you are re-invoked with it; act on it then. Without a waiter the
+   reply is prompted into this chat if it's still open, and otherwise comes as a Herdr notification. `handoff ls`
+   shows open messages.
 
 9. **Follow-ups and closing** (handoffs posted without `--self-close`): the reply's `from` is the receiving agent's
    session, so `handoff post --to <that machine/session> ...` continues in the same session. When you need nothing
