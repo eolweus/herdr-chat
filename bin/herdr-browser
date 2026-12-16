@@ -1,0 +1,158 @@
+#!/usr/bin/env -S PATH=${HOME}/.bun/bin:${PATH} bun
+// terminal-browser in Herdr: browsers live in their own hc terminals, shown as a pane or kept hidden (headless).
+import { readFileSync } from "node:fs";
+
+const HOME = process.env.HOME!;
+const SOCKET = `${HOME}/.local/state/herdr-terminal-browser/bridge.sock`;
+const PREFIX = "browser-";
+
+const USAGE = `herdr-browser: terminal-browser in Herdr panes or hidden terminals
+
+  open [url] [--headless | --right | --down | --tab] [--pane <pane>]
+                         start a browser; prints its terminal and browser key
+  show [t] [--right | --down | --tab]   give a hidden browser a pane
+  hide [t]               take its pane away; it keeps running headless
+  peek [t]               float it over the tab
+  close [t]              end it
+  ls                     browsers with their terminal, key, pane and page
+  action [t] -- <cmd>    terminal-browser action (agent-browser commands) on it
+  here [url]             run terminal-browser in this terminal (used by the launcher)
+
+[t] is a terminal (t31, browser-…) or a browser key; default: the newest browser.
+--pane defaults to the calling chat's or terminal's pane, so the browser opens beside it.`;
+
+async function sh(cmd: string[], quiet = false): Promise<string> {
+  const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  if (code !== 0 && !quiet) throw new Error(`${cmd.slice(0, 3).join(" ")}: ${(err || out).trim()}`);
+  return out;
+}
+
+const herdr = (command: string, args: object) => sh(["herdr-app", "do", command, JSON.stringify(args)]);
+const env = () => ["/usr/bin/env", `TERMINAL_BROWSER_TERMINAL_SOCKET=${SOCKET}`, "PIXEL_SKIP_GRAPHICS_CHECK=1"];
+
+type Browser = { terminal: string; name: string; key: string | null; tty: string | null; pane: string | null; url: string | null; created: number };
+
+async function browsers(): Promise<Browser[]> {
+  const [hcls, tb, view] = await Promise.all([
+    sh(["hc", "ls", "--json"]).then(JSON.parse),
+    sh(["terminal-browser", "ls", "--all", "--json"], true).then((s) => (s ? JSON.parse(s) : { browsers: [] })),
+    sh(["herdr-app", "ls"], true).then((s) => (s ? JSON.parse(s) : { spaces: [] })),
+  ]);
+  const panes = new Map<string, string>();
+  for (const space of view.spaces) for (const tab of space.tabs) for (const t of tab.terminals) if (t.pane) panes.set(t.terminal, t.pane);
+  const live = hcls.terminals.filter((t: any) => t.state === "live" && !t.address.includes("/"));
+  const all = await Promise.all(live.map(async (t: any) => {
+    const info = JSON.parse(await sh(["hc", "get", t.address, "--json"]));
+    const tty = info.pid ? `/dev/${(await sh(["ps", "-o", "tty=", "-p", String(info.pid)], true)).trim()}` : null;
+    const b = tb.browsers.find((x: any) => x.tty === tty);
+    const tab = b?.tabs?.find((x: any) => x.active);
+    return { terminal: t.address, name: t.name ?? "", key: b?.key ?? null, tty, pane: panes.get(t.address) ?? null, url: tab?.url ?? null, created: info.created_ms };
+  }));
+  return all.filter((b) => b.key || b.name.startsWith(PREFIX));
+}
+
+async function pick(ref?: string): Promise<Browser> {
+  const all = (await browsers()).sort((a, b) => b.created - a.created);
+  const hit = ref ? all.find((b) => [b.terminal, b.name, b.key].includes(ref)) : all[0];
+  if (!hit) throw new Error(ref ? `no browser ${ref}` : "no browser running (herdr-browser open)");
+  return hit;
+}
+
+// The pane to open beside: --pane, else the calling Claude chat's pane, else the calling terminal's.
+async function callerPane(): Promise<string | null> {
+  const key = process.env.HERDR_CHAT_KEY;
+  if (key) {
+    try {
+      const shared = JSON.parse(readFileSync(`${HOME}/.config/herdr-app/shared.json`, "utf8"));
+      const pane = shared["herdr-chat:homes"]?.[key];
+      if (pane) return pane;
+    } catch {}
+  }
+  const t = process.env.HC_TERMINAL_ID;
+  if (t) {
+    const view = JSON.parse(await sh(["herdr-app", "ls"], true) || '{"spaces":[]}');
+    for (const space of view.spaces) for (const tab of space.tabs) for (const x of tab.terminals) if (x.terminal === t && x.pane) return x.pane;
+  }
+  return null;
+}
+
+async function show(b: Browser, place: string, pane: string | null) {
+  if (b.pane) return;
+  if (pane && place !== "tab") await herdr("pane.focus", { pane }).catch(() => {});
+  await herdr("terminal.keep", { terminal: b.terminal, place });
+}
+
+// The launcher closes itself and splits, so a new pane changes size just as it starts; terminal-browser misses a resize that early.
+async function settled() {
+  const size = async () => (await sh(["sh", "-c", "stty size </dev/tty"], true)).trim();
+  let last = await size();
+  for (let i = 0; i < 12; i++) {
+    await Bun.sleep(120);
+    const now = await size();
+    if (now === last && i >= 2) return;
+    last = now;
+  }
+}
+
+function flags(args: string[]) {
+  const place = args.includes("--tab") ? "tab" : args.includes("--down") ? "down" : "right";
+  const i = args.indexOf("--pane");
+  const pane = i >= 0 ? args[i + 1] : null;
+  const ours = new Set(["--tab", "--down", "--right", "--headless", "--pane"]);
+  const rest = args.filter((a, j) => !ours.has(a) && !(i >= 0 && j === i + 1));
+  return { place, pane, headless: args.includes("--headless"), rest };
+}
+
+async function main() {
+  const [cmd, ...args] = process.argv.slice(2);
+  const f = flags(args);
+  switch (cmd) {
+    case "here": {
+      await settled();
+      const p = Bun.spawn([...env(), "terminal-browser", "open", ...args], { stdio: ["inherit", "inherit", "inherit"] });
+      process.exit(await p.exited);
+    }
+    case "open": {
+      const name = `${PREFIX}${Date.now().toString(36)}`;
+      await sh(["hc", "run", "--bg", "--no-parent", "--no-notify", "--name", name, "--cwd", process.cwd(), "--", ...env(), "terminal-browser", "open", ...f.rest]);
+      let b: Browser | undefined;
+      for (let i = 0; i < 60 && !b?.key; i++) {
+        await Bun.sleep(250);
+        b = (await browsers()).find((x) => x.name === name);
+      }
+      if (!b?.key) throw new Error(`${name} started but no browser registered (hc read ${name})`);
+      if (!f.headless) await show(b, f.place, f.pane ?? (await callerPane()));
+      console.log(`${b.terminal} ${b.key}${f.headless ? " (headless)" : ""}`);
+      return;
+    }
+    case "show":
+      return show(await pick(f.rest[0]), f.place, f.pane ?? (await callerPane()));
+    case "hide":
+      return void (await herdr("terminal.park", { terminal: (await pick(f.rest[0])).terminal }));
+    case "peek":
+      return void (await herdr("terminal.peek", { terminal: (await pick(f.rest[0])).terminal }));
+    case "close":
+      return void (await sh(["hc", "kill", (await pick(f.rest[0])).terminal]));
+    case "ls": {
+      for (const b of await browsers()) console.log([b.terminal, b.key ?? "-", b.pane ? "shown" : "headless", b.url ?? ""].join("\t"));
+      return;
+    }
+    case "action": {
+      const dash = args.indexOf("--");
+      if (dash < 0 && args.at(-1) !== "done") throw new Error("action [t] -- <command>, or action [t] done");
+      const b = await pick(dash < 0 ? (args.length > 1 ? args[0] : undefined) : args.slice(0, dash)[0]);
+      const tail = dash < 0 ? ["done"] : ["--", ...args.slice(dash + 1)];
+      const p = Bun.spawn(["terminal-browser", "action", "--browser", b.key!, ...tail], { stdio: ["inherit", "inherit", "inherit"] });
+      process.exit(await p.exited);
+    }
+    default:
+      console.log(USAGE);
+      process.exit(cmd && cmd !== "help" && cmd !== "--help" ? 1 : 0);
+  }
+}
+
+main().catch((e) => {
+  console.error(`herdr-browser: ${e.message ?? e}`);
+  process.exit(1);
+});

@@ -32,8 +32,9 @@ git clone https://github.com/eolweus/herdr-chat ~/projects/herdr-chat
 ```
 
 The installer starts the engine and the handoff listener as services (launchd on macOS, systemd user units on Linux),
-links the tools into `~/.local/bin`, links the `machine-handoff` skill into `~/.claude/skills`, and links the mods into
-the Herdr app. It also clones [herdr-mods](https://github.com/eolweus/herdr-mods) next to this repo and links its mods:
+links the tools into `~/.local/bin`, links the skills into `~/.claude/skills`, and links the mods into the Herdr app.
+On the Mac with the Herdr app it also starts the bridge that lets [terminal-browser](https://terminal-browser.com)
+open pages in Herdr panes; install terminal-browser yourself to use it. It also clones [herdr-mods](https://github.com/eolweus/herdr-mods) next to this repo and links its mods:
 the launcher, the sidebar that lists handoffs, the Machines page and the folder picker (`--no-mods` skips them). Run it
 again to update. `--help` lists its options. Then open a chat from the launcher (Cmd+T), or with
 `herdr-app do tab.new` and `mod: "herdr-chat"`.
@@ -45,8 +46,13 @@ For more machines, and handoffs between them, see [SETUP.md](SETUP.md) from step
 - `engine/`: the Bun server that runs the sessions, one per machine.
 - `mod/` and `history/`: the Herdr mods for chats and chat history.
 - `bin/`: `handoff` (handoffs between chats and machines), `herdr-ref` (read a chat, terminal or file from a copied
-  reference), and `herdr-members` and `herdr-hub` (who belongs, and the hub between machines).
-- `skills/machine-handoff`: tells an agent how to hand work to another machine with `handoff`.
+  reference), `herdr-members` and `herdr-hub` (who belongs, and the hub between machines), and `herdr-browser`
+  (a terminal-browser in a Herdr pane, or hidden).
+- `browser/bridge.ts`: answers terminal-browser's terminal socket protocol with `herdr-app` and `hc`, since Herdr app
+  terminals identify as Ghostty. To use plain `terminal-browser` in a Herdr terminal, export
+  `TERMINAL_BROWSER_TERMINAL_SOCKET=~/.local/state/herdr-terminal-browser/bridge.sock` there.
+- `skills/`: `machine-handoff` tells an agent how to hand work to another machine with `handoff`; `herdr-browser` how
+  to open and drive a browser in Herdr.
 - `helpers/`: Secure Enclave and TPM helpers for hardware-backed machine keys.
 - `docs/machines-hub.md`: how machines, the hub, handoffs and reads work, and their security.
 - `docs/for-mods.md`: what other Herdr mods may rely on: reaching an engine, the handoff API and the shared values.

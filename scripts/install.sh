@@ -169,6 +169,30 @@ else
   echo "  handoff listen"
 fi
 
+# Herdr app terminals say they're Ghostty, so terminal-browser reaches Herdr through this bridge instead (herdr-browser).
+if [[ -n $mac && -d ~/.config/herdr-app ]]; then
+  bridge="export PATH='$cfg/bin:$bin:$HOME/.local/bin':\$PATH; exec '$(command -v bun)' '$root/browser/bridge.ts'"
+  plist=~/Library/LaunchAgents/com.herdr-chat.browser-bridge.plist
+  cat > $plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.herdr-chat.browser-bridge</string>
+  <key>ProgramArguments</key>
+  <array><string>$zsh</string><string>-lc</string><string>${bridge//&/&amp;}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/herdr-chat-browser.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/herdr-chat-browser.log</string>
+</dict>
+</plist>
+EOF
+  relaunch com.herdr-chat.browser-bridge $plist
+  echo "browser: launchd com.herdr-chat.browser-bridge, log ~/Library/Logs/herdr-chat-browser.log"
+  command -v terminal-browser >/dev/null || echo "browser: no terminal-browser, so herdr-browser can't open pages (https://terminal-browser.com)"
+fi
+
 # The tools: always in ~/.config/herdr-chat/bin, where the app and other machines look, and in --bin for your shell.
 for tool in $root/bin/*(N); do
   ln -sfn $tool $cfg/bin/${tool:t}
