@@ -64,3 +64,10 @@ export async function curlGet(e, path) {
   const at = r.stdout.lastIndexOf("\n");
   return { status: Number(r.stdout.slice(at + 1)), body: r.stdout.slice(0, at) };
 }
+
+export async function curlPost(e, path, body) {
+  const r = await exec("curl", ["-s", "-m", "10", "-K", e.conf, "-X", "POST", "-H", "content-type: application/json", "--data-binary", JSON.stringify(body), "-w", "\n%{http_code}", `${e.url}${path}`]);
+  if (r.code !== 0) throw new Error(`curl ${r.code}`);
+  const at = r.stdout.lastIndexOf("\n");
+  return { status: Number(r.stdout.slice(at + 1)), body: r.stdout.slice(0, at) };
+}

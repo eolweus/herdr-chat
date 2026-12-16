@@ -330,6 +330,12 @@ export class Session {
     return { type: "older", before, ...(end < 0 ? { items: [], older: false } : this.page(end)) };
   }
 
+  async stopTask(id: string) {
+    if (!this.q || !this.state.tasks.some((t) => t.id === id)) return false;
+    await this.q.stopTask(id);
+    return true;
+  }
+
   // What one background task is doing, for the panel's task view: a shell's output tail, or a subagent's conversation.
   async taskView(id: string, type: string) {
     const task = this.state.tasks.find((t) => t.id === id) ?? null;

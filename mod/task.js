@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { panes, run, settings, spaces, theme } from "herdr";
 import { CodeCache, markdown } from "./markdown.js";
-import { curlConfig, curlGet, endpoint } from "./engine.js";
+import { curlConfig, curlGet, curlPost, endpoint } from "./engine.js";
 import { machineColor } from "./composer.js";
 
 const POLL_MS = 1000;
@@ -70,10 +70,27 @@ export class TaskFeed {
     const s = this.scroll;
     this.stick = !this.data || s.offset().y + s.viewport_size().height >= s.content_size().height - 24;
     this.sig = sig;
+    if (!data?.task) this.stopping = false;
     this.data = data;
     this.error = error;
     if (this.stick) s.scroll_to_item(1);
     return true;
+  }
+
+  // "Stopping…" holds until a poll finds the task gone; the poll timers redraw then.
+  async stop() {
+    if (this.stopping) return;
+    this.stopping = true;
+    this.stopError = null;
+    try {
+      const e = await end(this.ref.machine ?? null, this.ref.engine);
+      const r = await curlPost(e, "/api/task/stop", { key: this.ref.key, id: this.ref.id });
+      if (r.status !== 200) throw new Error(JSON.parse(r.body || "{}").error ?? `HTTP ${r.status}`);
+    } catch (e) {
+      this.stopping = false;
+      this.stopError = `Couldn't stop it: ${e?.message ?? e}`;
+      this.sig = "";
+    }
   }
 
   running() {
@@ -94,13 +111,15 @@ export function taskHead(feed, t, buttons) {
       .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
         .when(live, (el) => el.child(div().text_color(t.working).frames(SPIN, 120)))
         .when(Boolean(machineColor(r.machine)), (el) => el.child(div().size(7).rounded(4).bg(machineColor(r.machine))))
-        .child(div().truncate().child(sub))))
+        .child(div().truncate().child(sub))
+        .when(Boolean(feed.stopError), (el) => el.child(div().truncate().text_color(t.blocked).child(feed.stopError)))))
+    .when(live, (el) => el.child(headButton(`task-stop-${r.id}`, feed.stopping ? "Stopping…" : "Stop", t, (_e, cx) => { feed.stop(); cx.notify(); }, { icon: "square", danger: true })))
     .children(buttons);
 }
 
-export function headButton(id, label, t, fn, { icon, primary } = {}) {
+export function headButton(id, label, t, fn, { icon, primary, danger } = {}) {
   return h_flex().id(id).flex_none().gap(6).items_center().px(10).h(26).rounded(7).cursor_pointer().text_size(12)
-    .border_1().border_color(primary ? t.accent : t.border).bg(primary ? t.accent : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
+    .border_1().border_color(primary ? t.accent : t.border).bg(primary ? t.accent : t.raised).text_color(primary ? t.solid_foreground : danger ? t.blocked : t.foreground)
     .hover((s) => s.opacity(0.85)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((e, cx) => { cx.stop_propagation(); fn(e, cx); })
     .when(Boolean(icon), (el) => el.child(svg(`mods/herdr-chat/icons/${icon}.svg`).size(13)))

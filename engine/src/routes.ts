@@ -127,6 +127,12 @@ export async function api(req: Request, path: string): Promise<Response> {
   }
   const key = String(b.key ?? "");
   if (!key) return json({ error: "key needed" }, 400);
+  if (path === "/api/task/stop") {
+    const s = sessions.get(key);
+    if (!s) return json({ error: "this chat isn't running" }, 404);
+    try { return json({ ok: await s.stopTask(String(b.id ?? "")) }); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 500); }
+  }
   if (path === "/api/close") {
     if (!panes[key] && !sessions.has(key)) return json({ error: `no session ${key}` }, 404);
     return json({ ok: true, state: handoffs.close(key, Boolean(b.after_turn)) });
