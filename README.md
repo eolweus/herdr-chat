@@ -2,7 +2,8 @@
 
 Coding agents as chat panes in the Herdr app: Claude Code, ChatGPT through Codex, and Gemini through Antigravity. An
 engine on each machine runs the sessions and keeps them going while no pane is open. Tool calls fold into one line,
-edits show as diffs, images can be pasted, and the side panel shows context use, files changed and MCP servers.
+edits show as diffs, images can be pasted, and the Context panel shows context use, todos, files changed and MCP servers,
+for chats and for Claude Code and Codex running in terminals.
 
 ![herdr-chat](mod/screenshot.png)
 
