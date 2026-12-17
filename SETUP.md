@@ -85,9 +85,10 @@ questions. Then, on the Mac running the Herdr app:
    approval; `herdr-members screen <model>` picks it (haiku by default).
 5. Optional: `herdr-members hardware <machine>` for each machine, then `herdr-members hardware`, moves machine keys into
    the Secure Enclave or a TPM. On a Mac this needs Xcode's `swiftc`, which the installer uses to build the helper.
-6. Nothing to set up for repo paths. When a handoff names a repo that's somewhere else on the receiving machine, the
-   `handoff` finds the clone by its git remote and records it in that machine's `~/.config/herdr-chat/projects.yaml`.
-   Edit that file only to point a repo at a different checkout.
+6. Optional: `handoff paths --scan` on each machine records its clones, which the other machines then see. Without it,
+   `handoff` finds a clone when a handoff first needs one and records it in `~/.config/herdr-chat/projects.yaml`.
+   `handoff paths --set [owner/repo] <path>` points a repo at a different checkout, and `handoff paths --start <dir>`
+   sets where handoffs without a known folder start (`~/projects` by default).
 
 Check it works: from a chat on one machine, ask it to hand a small task to another machine. It uses the
 `machine-handoff` skill, or run `handoff post --to <machine> --title "Test" - <<< "Reply done."`. The handoff shows in the

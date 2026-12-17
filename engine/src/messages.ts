@@ -35,7 +35,7 @@ export type File = { name: string; hash: string; size: number };
 export type Msg = {
   v: 1; id: string; from: string; to: string; created: string; body: string; hops: number;
   title?: string; project?: string; worktree?: string; base?: string; kind?: string; push?: boolean; self_close?: boolean;
-  close?: string; re?: string; result?: string; repo?: string; files?: File[]; legacy?: boolean; backend?: string; model?: string; space?: string;
+  close?: string; re?: string; result?: string; repo?: string; root?: string; files?: File[]; legacy?: boolean; backend?: string; model?: string; space?: string;
   job?: string; name?: string; board?: "post" | "wake"; seq?: number; by?: string; at?: string[]; orig?: Msg; dm?: boolean; sig: string;
 };
 // What only this machine knows about a message: whether it was sent, held, launched, closed.
@@ -121,7 +121,7 @@ function attach(id: string, paths: string[]): File[] {
 
 export type PostInput = {
   to: string; body: string; from?: string; title?: string; project?: string; worktree?: string; base?: string; kind?: string;
-  push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; attach?: string[]; parent?: string; backend?: string; model?: string; space?: string;
+  push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; root?: string; attach?: string[]; parent?: string; backend?: string; model?: string; space?: string;
   job?: string; name?: string; dm?: boolean;
 };
 
@@ -144,7 +144,7 @@ export async function post(i: PostInput): Promise<Entry> {
     ...(i.title ? { title: i.title } : {}), ...(i.project ? { project: i.project } : {}), ...(i.worktree ? { worktree: i.worktree } : {}),
     ...(i.base ? { base: i.base } : {}), ...(i.kind && i.kind !== "once" ? { kind: i.kind } : {}), ...(i.push ? { push: true } : {}),
     ...(i.self_close ? { self_close: true } : {}), ...(i.close ? { close: i.close } : {}), ...(i.re ? { re: i.re } : {}),
-    ...(i.result ? { result: i.result } : {}), ...(i.repo ? { repo: i.repo } : {}), ...(i.backend && !i.re && !i.close ? { backend: i.backend } : {}),
+    ...(i.result ? { result: i.result } : {}), ...(i.repo ? { repo: i.repo } : {}), ...(i.root && /^[0-9a-f]{40}$/.test(i.root) ? { root: i.root } : {}), ...(i.backend && !i.re && !i.close ? { backend: i.backend } : {}),
     ...(i.model && !i.re && !i.close ? { model: i.model } : {}),
     ...(i.space && !i.re && !i.close ? { space: i.space } : {}),
     ...(i.name && !i.re && !i.close && !i.dm ? { job: i.job ?? id, name: i.name } : {}),

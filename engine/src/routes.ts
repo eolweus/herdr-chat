@@ -9,7 +9,7 @@ import type { Item } from "./items";
 import type { ChatSession } from "./chat";
 import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
-import { open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
+import { open, openable, panes, readChat, relocate, remember, savePanes, sessions } from "./panes";
 import { allRepos } from "./repos";
 import * as handoffs from "./handoffs";
 import * as board from "./board";
@@ -190,6 +190,14 @@ export async function api(req: Request, path: string): Promise<Response> {
     if (b.model) await pickModel(s, String(b.model));
     if (b.text) s.prompt(String(b.text), []);
     return json({ key });
+  }
+  if (path === "/api/relocate") {
+    const cwd = String(b.cwd || "");
+    if (!cwd.startsWith("/") || !existsSync(cwd)) return json({ error: `${cwd} doesn't exist on this machine` }, 400);
+    if (!(sessions.get(key)?.handoff ?? panes[key]?.handoff)) return json({ error: `${key} isn't a handoff's chat` }, 400);
+    // The chat asking is usually the one being replaced, so it gets its answer before it stops.
+    setTimeout(() => relocate(key, cwd, String(b.text ?? "")).catch((e) => console.warn(`relocate ${key}: ${e}`)), 1000);
+    return json({ ok: true, key, cwd });
   }
   // A session copied here from another machine (/move): resume it under a new key.
   if (path === "/api/adopt") {

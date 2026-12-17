@@ -125,3 +125,25 @@ export function handoffLookup() {
   };
 }
 useHandoffs(handoffLookup);
+
+// A handoff started in the wrong folder starts over in the right one, under the same key, so its board and replies still find it.
+export async function relocate(key: string, cwd: string, text: string) {
+  const s = sessions.get(key), p = panes[key];
+  if (!p?.handoff && !s?.handoff) throw new Error(`${key} isn't a handoff's chat`);
+  const mode = s?.state.mode, model = s?.state.model, backend = s?.backend ?? p?.backend;
+  const clients = s ? [...s.clients] : [];
+  if (s) {
+    s.close();
+    sessions.delete(key);
+    s.clients.clear();
+  }
+  panes[key] = { ...p!, session: null, cwd, title: undefined, preamble: undefined, cleared: undefined, closing: undefined, closed: undefined };
+  savePanes();
+  const next = open(key, cwd, backend);
+  for (const c of clients) next.clients.add(c);
+  await next.load();
+  for (const c of next.clients) next.sendSnapshot(c);
+  if (mode) await next.set({ mode });
+  if (model) await next.set({ model });
+  if (text) next.prompt(text, []);
+}

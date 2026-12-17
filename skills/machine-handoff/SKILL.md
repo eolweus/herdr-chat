@@ -21,11 +21,16 @@ and confirm it in one line.
    `--to <machine>/chat:<key>` sends into a live chat that isn't on your board; only use it when the user named one.
 
 2. **Where it runs.** `--project ~/path/to/repo` as it exists on the *target* machine; use `~/` paths, homes differ
-   between machines. `handoff paths` lists where common repos live on each machine; the receiver maps those itself,
-   and falls back to a clone with the same remote, so your local path works for any repo the target has. Add
-   `--worktree <branch>` when the task should work on a branch in its own worktree, and `--base <ref>` when a new
-   branch should start somewhere other than the project's HEAD. No project → a scratch dir; fine for tasks that
-   don't touch a repo.
+   between machines. `handoff paths` lists where repos live on each machine, as each machine shares them. The post
+   carries the repo's owner/repo and first commit, and the receiver finds its own clone by those, so your local path
+   works for any repo the target has. Not in a checkout of the repo? Pass `--repo owner/repo` (or its URL) instead.
+   Add `--worktree <branch>` when the task should work on a branch in its own worktree, and `--base <ref>` when a new
+   branch should start somewhere other than the project's HEAD. No project or repo → the target's start folder
+   (`handoff paths --start`, `~/projects` by default); fine for tasks that don't touch a repo.
+
+   **Receiving one that names a repo this machine has no checkout of:** find it (`handoff paths --scan`), or clone
+   it beside the owner's other checkouts, then run `handoff relocate <path>` and stop. It records the path, which
+   the other machines then see, and starts the handoff over in a new chat in that folder.
 
 3. **Code in progress.** If the target needs commits that only exist here: commit, then add `--bundle` (needs
    `--worktree <branch>`; ships the branch as a git bundle). If `handoff` says the bundle failed, stop and ask the

@@ -6,7 +6,7 @@
 """Hand tasks between machines through the herdr-chat engines.
 
   handoff post --to <machine>[/agent|workspace] [--name N] [--project P] [--worktree B [--base REF] [--bundle]]
-             [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
+             [--repo owner/repo] [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
              [--space <space id or reference>]
              [--may-push] [--self-close] [BODY|-]
   handoff post [--job ID] "@name … #12"      a post to this chat's board; it wakes only the @names it starts with
@@ -17,7 +17,8 @@
   handoff wait <id>
   handoff close <id> | @name | --all
   handoff ls [--all]
-  handoff paths
+  handoff paths [REPO] [--scan | --set [owner/repo] PATH | --start [DIR]]
+  handoff relocate PATH                     from a handoff's chat: start it over in that folder
   handoff listen
 
 Messages are signed with each machine's own key and sent through the hub (herdr-hub use <machine>).
@@ -48,6 +49,7 @@ HOME = Path.home()
 WORK = HOME / ".local/share/herdr-chat/work"
 WAITING = HOME / ".local/state/herdr-chat/waiting"
 PROJECTS = Path(os.environ.get("HERDR_CHAT_PROJECTS", HOME / ".config/herdr-chat/projects.yaml"))
+SETTINGS = PROJECTS.parent / "handoff.json"
 ENGINE = herdrchat.URL
 # How agents on this machine are told to run handoff: where it's on PATH, else the copy install.sh always links.
 HANDOFF_CMD = (lambda w: w.replace(str(HOME), "~", 1) if w else "~/.config/herdr-chat/bin/handoff")(shutil.which("handoff"))
@@ -57,7 +59,7 @@ LONG = ("orchestrated", "standalone")
 # Long-lived handoffs report along the way; only done and failed end them.
 FINAL = ("done", "failed")
 MSG_FIELDS = ("id", "from", "to", "title", "project", "worktree", "re", "result", "created", "self_close", "close", "base",
-              "kind", "push", "repo", "hops", "legacy", "backend", "model", "space", "job", "name", "board", "seq")
+              "kind", "push", "repo", "root", "hops", "legacy", "backend", "model", "space", "job", "name", "board", "seq")
 
 
 def space_id(value):
@@ -206,9 +208,36 @@ def repo_slug(url):
     return m.group(1).lower() if m else None
 
 
+def norm_repo(x):
+    x = str(x or "").strip()
+    return repo_slug(x) or (x.lower() if re.fullmatch(r"[\w.-]+/[\w.-]+", x) else None)
+
+
 def origin_slug(path):
     r = run("git", "-C", str(path), "remote", "get-url", "origin", check=False)
     return repo_slug(r.stdout) if r.returncode == 0 else None
+
+
+def repo_root(path):
+    r = run("git", "-C", str(path), "rev-list", "--max-parents=0", "HEAD", check=False)
+    roots = sorted(r.stdout.split()) if r.returncode == 0 else []
+    return roots[0] if roots else None
+
+
+def settings():
+    try:
+        return json.loads(SETTINGS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def start_dir():
+    """Where a handoff starts when it names no folder, or one this machine doesn't have."""
+    for d in (settings().get("start"), "~/projects"):
+        if d and os.path.isdir(os.path.expanduser(d)):
+            return os.path.expanduser(d)
+    WORK.mkdir(parents=True, exist_ok=True)
+    return str(WORK)
 
 
 def known_projects():
@@ -241,18 +270,32 @@ def mapped_project(project, repo):
     return os.path.expanduser(path) if path and os.path.isdir(os.path.expanduser(path)) else None
 
 
-def find_clone(slug, max_depth=5):
+def clones(max_depth=5):
     skip = {"Library", "node_modules", "Applications", "Pictures", "Music", "Movies"}
-    found = []
     for root, dirs, _ in os.walk(HOME):
         depth = len(Path(root).relative_to(HOME).parts)
         if os.path.isdir(os.path.join(root, ".git")):
             dirs[:] = []
-            if origin_slug(root) == slug:
-                found.append(root)
+            yield root
             continue
         dirs[:] = [] if depth >= max_depth else [d for d in dirs if not d.startswith(".") and d not in skip]
-    return min(found, key=len) if found else None
+
+
+def freshest(paths):
+    # Of several clones, the one fetched or committed to last; a stale copy is rarely the one to work in.
+    def touched(p):
+        times = [os.path.getmtime(f) for f in (Path(p) / ".git/FETCH_HEAD", Path(p) / ".git/HEAD") if f.exists()]
+        return max(times, default=0)
+    return max(paths, key=touched) if paths else None
+
+
+def find_clone(slug, root=None):
+    """A clone of owner/repo, by its remote; failing that, one sharing the repo's first commit (a renamed repo, an odd remote)."""
+    repos = list(clones())
+    found = [p for p in repos if origin_slug(p) == slug] if slug else []
+    if not found and root:
+        found = [p for p in repos if repo_root(p) == root]
+    return freshest(found)
 
 
 def chat_addr(value):
@@ -265,10 +308,15 @@ def chat_addr(value):
 
 
 def post(to, body, title=None, project=None, worktree=None, re_=None, result=None, attach=(), bundle=False, sender=None,
-         self_close=False, close=None, base=None, kind=None, push=False, backend=None, model=None, space=None, name=None, dm=False):
+         self_close=False, close=None, base=None, kind=None, push=False, backend=None, model=None, space=None, name=None, dm=False,
+         repo=None):
     chat, term, pane = (os.environ.get(k) for k in ("HERDR_CHAT_KEY", "HC_TERMINAL_ID", "HERDR_PANE_ID"))
     where = sender or (f"chat:{chat}" if chat else f"term:{term}" if term else pane)
-    repo = origin_slug(Path(project).expanduser()) if project and Path(project).expanduser().is_dir() else None
+    here = Path(project).expanduser() if project and Path(project).expanduser().is_dir() else None
+    root = repo_root(here) if here else None
+    if repo and not norm_repo(repo):
+        raise SystemExit(f"--repo takes owner/repo or a git URL, not {repo}")
+    repo = norm_repo(repo) if repo else origin_slug(here) if here else None
     if project and project.startswith(f"{HOME}/"):
         project = "~/" + project[len(f"{HOME}/"):]
     if base and not worktree:
@@ -282,7 +330,7 @@ def post(to, body, title=None, project=None, worktree=None, re_=None, result=Non
         r = engine("/api/messages/post", {
             "to": to, "body": body, "from": where, "title": title, "project": project, "worktree": worktree, "re": re_,
             "result": result, "attach": files, "self_close": bool(self_close), "close": close, "base": base, "kind": kind,
-            "push": bool(push), "repo": repo, "parent": chat, "backend": backend, "model": model, "space": space, "name": name, "dm": dm}, timeout=120)
+            "push": bool(push), "repo": repo, "root": root, "parent": chat, "backend": backend, "model": model, "space": space, "name": name, "dm": dm}, timeout=120)
     return Msg(r["msg"])
 
 
@@ -322,7 +370,7 @@ def cmd_post(a):
         kind = up.fm.get("kind") or "once"
     msg = post(a.to, body, title=a.title, project=a.project, worktree=a.worktree, attach=a.attach, bundle=a.bundle,
                self_close=a.self_close, base=a.base, kind=kind, push=a.may_push, backend=a.backend, model=a.model, space=space_id(a.space),
-               name=a.name)
+               name=a.name, repo=a.repo)
     refused(msg)
     note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
     member = f" as @{msg.fm['name']} (board #{msg.fm['seq']})" if msg.fm.get("name") and msg.fm.get("seq") else ""
@@ -438,13 +486,91 @@ def cmd_board(a):
         print(f"(read up to #{b['head']}; run handoff board --since {b['head']} for what's new)")
 
 
+def toplevel(path):
+    r = run("git", "-C", str(path), "rev-parse", "--show-toplevel", check=False)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def record(path, repo=None):
+    path = os.path.abspath(os.path.expanduser(path))
+    top = toplevel(path)
+    slug = norm_repo(repo) if repo else origin_slug(path) if top else None
+    if not slug:
+        sys.exit(f"handoff: {tilde(path)} has no origin remote to name it by; give the repo too: paths --set <owner/repo> <path>")
+    if top and (theirs := origin_slug(top)) and theirs != slug:
+        sys.exit(f"handoff: {tilde(path)} is a clone of {theirs}, not {slug}")
+    remember_project(slug, path)
+    return slug
+
+
 def cmd_paths(a):
-    if not known_projects():
-        print(f"No repos recorded in {tilde(PROJECTS)} yet; handoff finds a clone by its git remote and records it there.")
-    for repo, paths in known_projects().items():
+    if a.start is not None:
+        if a.start:
+            d = os.path.abspath(os.path.expanduser(a.start))
+            if not os.path.isdir(d):
+                sys.exit(f"handoff: {d} isn't a folder")
+            SETTINGS.write_text(json.dumps(settings() | {"start": tilde(d)}, indent=2) + "\n")
+        print(f"handoffs without a known folder start in {tilde(start_dir())}")
+        return
+    if a.set:
+        if len(a.set) > 2:
+            sys.exit("handoff: paths --set takes [owner/repo] <path>")
+        repo, path = (None, a.set[0]) if len(a.set) == 1 else a.set
+        print(f"{record(path, repo)} on {me()}: {tilde(os.path.abspath(os.path.expanduser(path)))}")
+        return
+    if a.scan:
+        table = known_projects()
+        by_slug = {}
+        for p in clones():
+            if slug := origin_slug(p):
+                by_slug.setdefault(slug, []).append(p)
+        for slug, paths in sorted(by_slug.items()):
+            have = (table.get(slug) or {}).get(me())
+            if have and os.path.isdir(os.path.expanduser(have)):
+                continue
+            remember_project(slug, freshest(paths))
+            print(f"added {slug}: {tilde(freshest(paths))}" + (f" (also at {', '.join(tilde(p) for p in paths if p != freshest(paths))})" if len(paths) > 1 else ""))
+        return
+    try:
+        machines = engine("/api/repos")["machines"]
+    except (RuntimeError, KeyError):
+        machines = {}
+        for repo, paths in known_projects().items():
+            for machine, path in (paths or {}).items():
+                machines.setdefault(machine, {})[repo] = path
+    repos = sorted({r for m in machines.values() for r in m})
+    if not repos:
+        print(f"No repos recorded yet; `handoff paths --scan` finds this machine's clones.")
+    for repo in repos:
+        if a.repo and a.repo not in repo:
+            continue
         print(repo)
-        for machine, path in paths.items():
-            print(f"  {machine:<8}{path}")
+        for machine in sorted(machines):
+            if path := machines[machine].get(repo):
+                print(f"  {machine:<8}{path}")
+
+
+def cmd_relocate(a):
+    key = os.environ.get("HERDR_CHAT_KEY", "")
+    if not key.startswith("handoff:"):
+        sys.exit("handoff: relocate moves the handoff whose chat runs it, and this isn't a handoff's chat")
+    m = find_msg(key.removeprefix("handoff:"))
+    if not m:
+        sys.exit(f"handoff: this machine doesn't know the handoff {key}")
+    path = os.path.abspath(os.path.expanduser(a.path))
+    if not os.path.isdir(path):
+        sys.exit(f"handoff: {path} isn't a folder")
+    if toplevel(path):
+        slug = origin_slug(path)
+        if m.fm.get("repo") and slug and slug != m.fm["repo"]:
+            sys.exit(f"handoff: {tilde(path)} is a clone of {slug}, but the handoff is for {m.fm['repo']}")
+        if slug or m.fm.get("repo"):
+            remember_project(slug or m.fm["repo"], toplevel(path))
+    cwd = engine_cwd(m, path)
+    m.set(local_project=tilde(path), project_missing=False, relocated_from=tilde(os.getcwd()))
+    engine("/api/relocate", {"key": key, "cwd": cwd, "text": kickoff(m, m.signed)})
+    print(f"Recorded the path. This handoff starts over in a new chat in {tilde(cwd)} in a moment, and this chat stops; "
+          "do nothing more here.")
 
 
 def cmd_agents(a):
@@ -622,14 +748,20 @@ def preamble(m):
 def finish_preamble(m, lines):
     if m.fm.get("local_project"):
         lines.append(f"The project {m.fm['project']} is at {m.fm['local_project']} on this machine.")
+    if m.fm.get("relocated_from"):
+        lines.append(f"This handoff was moved here from {m.fm['relocated_from']}; that chat found the checkout and stopped. "
+                     "Start the task from the beginning.")
     if m.fm.get("project_missing"):
         repo = f" (repo {m.fm['repo']})" if m.fm.get("repo") else ""
-        branch = (f" Then set up the branch {m.fm['worktree']} in its own worktree yourself"
-                  + (", fetching it from the attached .bundle" if any(str(f).endswith(".bundle") for f in m.fm.get("files") or []) else "")
-                  + "." if m.fm.get("worktree") else "")
-        lines.append(f"The sender's project path {m.fm['project']}{repo} doesn't exist on this machine, so you were started in a "
-                     f"scratch directory. Find the matching local checkout (compare git remotes) and work there; if there is none, "
-                     f"reply failed saying so. `{HANDOFF_CMD} paths` lists where common repos live on each machine.{branch}")
+        branch = f" The new chat gets the branch {m.fm['worktree']} in its own worktree." if m.fm.get("worktree") else ""
+        lines.append(f"The sender's project {m.fm.get('project') or ''}{repo} has no known checkout on this machine, so you were "
+                     f"started in {tilde(os.getcwd())}. Find the checkout: `{HANDOFF_CMD} paths` lists the known ones, "
+                     f"`{HANDOFF_CMD} paths --scan` searches this machine and records what it finds, and a clone is the same repo "
+                     f"when its origin remote names the same owner/repo"
+                     + (f" or it has the first commit {m.fm['root']}" if m.fm.get("root") else "")
+                     + ". If there is none, clone it beside this machine's other checkouts from the same owner. Then run "
+                     f"`{HANDOFF_CMD} relocate <path>` and stop: it records the path and starts this handoff over in a new chat "
+                     f"there, which does the work.{branch}")
     if m.fm.get("push") and m.fm.get("worktree"):
         lines.append(f"You may push the branch {m.fm['worktree']} and open a draft PR for it; this overrides any rule against "
                      "pushing, for this branch only. Never merge.")
@@ -712,18 +844,22 @@ SETUP_RETRIES = [5, 20, 60]
 
 
 def local_project(m):
-    if not m.fm.get("project"):
+    if m.fm.get("local_project") and os.path.isdir(os.path.expanduser(m.fm["local_project"])):
+        return os.path.expanduser(m.fm["local_project"])
+    if not m.fm.get("project") and not m.fm.get("repo"):
         return None
-    path = os.path.expanduser(str(m.fm["project"]))
-    # Older posts carry the sender's expanded home, which doesn't exist here.
-    foreign = re.match(r"/(?:Users|home)/[^/]+/(.*)", path)
-    if not os.path.isdir(path) and foreign:
-        path = str(HOME / foreign.group(1))
-    if os.path.isdir(path):
-        return path
-    clone = mapped_project(m.fm["project"], m.fm.get("repo"))
-    if not clone and m.fm.get("repo") and (clone := find_clone(m.fm["repo"])):
-        remember_project(m.fm["repo"], clone)
+    if m.fm.get("project"):
+        path = os.path.expanduser(str(m.fm["project"]))
+        # Older posts carry the sender's expanded home, which doesn't exist here.
+        foreign = re.match(r"/(?:Users|home)/[^/]+/(.*)", path)
+        if not os.path.isdir(path) and foreign:
+            path = str(HOME / foreign.group(1))
+        if os.path.isdir(path) and (not m.fm.get("repo") or origin_slug(path) in (None, m.fm["repo"])):
+            return path
+    clone = mapped_project(m.fm.get("project") or "", m.fm.get("repo"))
+    if not clone and (m.fm.get("repo") or m.fm.get("root")) and (clone := find_clone(m.fm.get("repo"), m.fm.get("root"))):
+        if slug := origin_slug(clone) or m.fm.get("repo"):
+            remember_project(slug, clone)
     if clone:
         log("project", m.fm["project"], "not here, using clone", clone, m.fm["id"])
         m.set(local_project=clone)
@@ -752,7 +888,7 @@ def prepare_branch(m, project):
 def engine_cwd(m, project):
     branch = m.fm.get("worktree")
     if not branch or not project:
-        return project or str(WORK)
+        return project or start_dir()
     exists, checkout = prepare_branch(m, project)
     if checkout:
         return checkout
@@ -787,7 +923,7 @@ def open_pane(m, label, project):
     ws = workspace_for(target=target) if target else None
     if not ws:
         ws = workspace_for(project=project) if project else workspace_for(target="handoffs")
-    cwd = project or str(WORK)
+    cwd = project or start_dir()
     if ws:
         res = herdr("tab", "create", "--workspace", ws, "--cwd", cwd, "--label", label, "--no-focus")
     else:
@@ -954,6 +1090,8 @@ def main():
     s.add_argument("--job", help="which board, when this chat is on two")
     s.add_argument("--title")
     s.add_argument("--project")
+    s.add_argument("--repo", help="the repo, as owner/repo or its URL, when there's no --project checkout to take it from; "
+                                  "the receiver finds its own clone")
     s.add_argument("--worktree")
     s.add_argument("--base", help="branch or commit a new --worktree branch starts from (default: the project's HEAD)")
     s.add_argument("--bundle", action="store_true")
@@ -998,7 +1136,17 @@ def main():
     s = sub.add_parser("ls")
     s.add_argument("--all", action="store_true")
     s.set_defaults(fn=cmd_ls)
-    sub.add_parser("paths", help="where common repos live on each machine").set_defaults(fn=cmd_paths)
+    s = sub.add_parser("paths", help="where repos live on each machine; each machine shares its own through the hub")
+    s.add_argument("repo", nargs="?", help="only repos whose name contains this")
+    s.add_argument("--set", nargs="+", metavar="[REPO] PATH", help="record this machine's checkout of a repo (owner/repo or URL; "
+                                                                  "taken from the checkout's origin when left out)")
+    s.add_argument("--scan", action="store_true", help="find this machine's clones and record the ones not recorded yet")
+    s.add_argument("--start", nargs="?", const="", metavar="DIR",
+                   help="show, or set, where handoffs without a known folder start (default ~/projects)")
+    s.set_defaults(fn=cmd_paths)
+    s = sub.add_parser("relocate", help="from a handoff's chat: start the handoff over in the right folder")
+    s.add_argument("path")
+    s.set_defaults(fn=cmd_relocate)
     sub.add_parser("agents", help="the agents and models each machine can run").set_defaults(fn=cmd_agents)
     sub.add_parser("listen").set_defaults(fn=cmd_listen)
     sub.add_parser("gc").set_defaults(fn=cmd_gc)
