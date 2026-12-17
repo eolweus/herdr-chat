@@ -1,4 +1,5 @@
-import { shared } from "herdr";
+import { spaces } from "herdr";
+import { chatSnapshot } from "./chats.js";
 import { boardFor } from "./board.js";
 import { chatRef, tokenizeRefs } from "./refs.js";
 import { localName } from "./machine.js";
@@ -14,13 +15,21 @@ export function mentionMatches(view, q) {
     description: [m.machine, m.status && m.status !== "unknown" ? m.status : null, m.result].filter(Boolean).join(" · "),
   }));
   if (b?.me === "coordinator") members.push({ mention: "member", name: "all", description: "every worker on this chat's board" });
+  // Only chats with a live pane; the tab's name is what people see, so it's searched and shown too.
+  const { chats: all, ps } = chatSnapshot();
+  const tabs = new Map(spaces().flatMap((s) => s.tabs ?? []).map((t) => [t.id, t]));
+  const tabOf = new Map(ps.map((p) => [p.pane, tabs.get(p.tab)]));
   const seen = new Set();
-  const chats = Object.values(shared("herdr-chat:chats") ?? {}).filter((c) => {
+  const chats = Object.entries(all).filter(([pane, c]) => {
     const id = `${c?.machine ?? ""}|${c?.key}`;
-    if (!c?.key || c.key === view.key || seen.has(id)) return false;
+    if (!c?.key || c.key === view.key || !tabOf.has(pane) || seen.has(id)) return false;
     seen.add(id);
     return true;
-  }).map((c) => ({ mention: "chat", name: c.handoffTitle || c.title || "untitled", raw: c.title, description: `${c.machine ?? localName()} · ${c.folder ?? ""}`, chat: { ...c, title: c.handoffTitle || c.title } }));
+  }).map(([pane, c]) => {
+    const tab = tabOf.get(pane);
+    const title = c.handoffTitle || (tab?.named ? tab.name : null) || c.title || "untitled";
+    return { mention: "chat", name: title, raw: [c.title, tab?.name].join(" "), description: `${c.machine ?? localName()} · ${c.folder ?? ""}`, chat: { ...c, title } };
+  });
   // Words split on - or _ (the token has no spaces) each have to appear somewhere: the name, the raw title, where it runs, or its key.
   const words = q.split(/[\s_-]+/).filter(Boolean);
   const hay = (x) => [x.name, x.raw, x.chat?.key, x.description].filter(Boolean).join(" ").toLowerCase();
