@@ -84,6 +84,8 @@ export class AcpFeed {
   private user: ItemOf<"user"> | null = null;
   private n = 0;
   private calls = new Map<string, Msg>();
+  // agy's ask_question ends the turn and prints the question as text; the card stands in for that text.
+  private asking = false;
   private thinkingStart = 0;
 
   constructor(private nz: Normalizer, private prefix: string, private others: () => Model[] = () => [], private backend = "agy", private modes: Modes = MODES) {}
@@ -106,6 +108,7 @@ export class AcpFeed {
   feed(u: Msg, replay = false) {
     switch (u.sessionUpdate) {
       case "user_message_chunk": {
+        this.asking = false;
         if (!replay) return;
         this.settle();
         const text = u.content?.type === "text" ? u.content.text : "";
@@ -121,6 +124,7 @@ export class AcpFeed {
       case "agent_thought_chunk": {
         this.user = null;
         const kind = u.sessionUpdate === "agent_message_chunk" ? "text" : "thinking";
+        if (this.asking && kind === "text") return;
         const text = u.content?.type === "text" ? u.content.text : "";
         if (this.last?.kind !== kind) {
           this.settle();
@@ -133,7 +137,7 @@ export class AcpFeed {
       }
       case "tool_call":
       case "tool_call_update":
-        return this.tool(u);
+        return this.tool(u, replay);
       case "usage_update":
         if (!replay) this.nz.setState({ context: { used: u.used ?? 0, max: u.size ?? this.nz.state.context.max } });
         return;
@@ -161,11 +165,12 @@ export class AcpFeed {
   }
 
   // An update carries only what changed (codex-acp sends status and output alone), so it's read on top of the call so far.
-  private tool(update: Msg) {
+  private tool(update: Msg, replay = false) {
     const id = update.toolCallId;
     if (!id) return;
     const u: Msg = { ...this.calls.get(id), ...Object.fromEntries(Object.entries(update).filter(([, v]) => v != null)) };
     this.calls.set(id, u);
+    if (u.name === "ask_question") return this.question(id, u, replay);
     if (HIDDEN.has(u.name)) return;
     this.settle();
     const { name, input } = asClaudeTool(u);
@@ -187,7 +192,19 @@ export class AcpFeed {
   }
 
   // A turn's end: anything still running finished with it.
+  private question(id: string, u: Msg, replay: boolean) {
+    const qs: Msg[] = (u.rawInput ?? u.args ?? {}).questions ?? [];
+    if (!qs.length || this.nz.get(`q:${id}`)) return;
+    this.settle();
+    this.asking = true;
+    this.nz.upsert({
+      id: `q:${id}`, kind: "question", state: replay ? "withdrawn" : "pending",
+      questions: qs.map((q) => ({ question: String(q.question ?? ""), header: "", multiSelect: Boolean(q.is_multi_select), options: (q.options ?? []).map((o: unknown) => ({ label: String(o), description: "" })) })),
+    });
+  }
+
   end(ms: number, stopReason: string | undefined, error?: string) {
+    this.asking = false;
     this.settle();
     for (const item of this.nz.items) {
       if (item.kind === "tool" && (item.status === "running" || item.status === "waiting")) {

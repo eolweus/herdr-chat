@@ -83,10 +83,12 @@ group("probe session", () => {
   });
 });
 
-test("questions stay hidden; agy writes them out as text", () => {
+test("agy's question is a card in place of the text it writes out, answered with the next message", () => {
   const n = play("acp-agy-question.jsonl");
   expect(n.items.some((i) => i.kind === "tool")).toBe(false);
-  expect(n.items.some((i) => i.kind === "text" && i.text.includes("Which colour"))).toBe(true);
+  expect(n.items.some((i) => i.kind === "text" && i.text.includes("Which colour"))).toBe(false);
+  const q = n.items.find((i) => i.kind === "question");
+  expect(q).toMatchObject({ state: "pending", questions: [{ question: "Which colour do you prefer?", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] }] });
 });
 
 test("a PR agy makes with gh is found like Claude's", () => {
