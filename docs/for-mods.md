@@ -15,7 +15,6 @@ Each machine runs one engine on port 7777 (`HERDR_CHAT_PORT`).
 | Call | Answer |
 |---|---|
 | `GET /api/handoffs` | `{handoffs: [...]}`: every handoff running on this machine, plus those closed in the last ten minutes (with `closed` set), so a sidebar that missed the change still closes their tabs |
-| `POST /api/handoffs/sent {key}` | `{sent: [...]}`: every handoff the chat `key` on this machine started, newest first, with `to`, `title`, `kind`, `status`, `replies`, `at` (latest activity), `quiet` (open and silent for an hour) and `last` (the latest reply's result and first line). Follow-ups into existing chats aren't listed. |
 | `POST /api/handoffs/close {id}` | Posts the signed close. Send it to the engine of the machine that sent the handoff; the handoff's own machine closes it once its turn ends. Answers `{id, to}`, or `{error}` with status 400. |
 
 Each handoff has:

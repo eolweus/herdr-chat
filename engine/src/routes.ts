@@ -123,7 +123,6 @@ export async function api(req: Request, path: string): Promise<Response> {
       : { error: `unknown kind ${req.kind}` };
     return json(r, "error" in r && r.error ? 404 : 200);
   }
-  if (path === "/api/handoffs/sent") return json({ sent: messages.sentBy(String(b.key ?? "")) });
   if (path === "/api/handoffs/close") {
     try { return json(await handoffs.askClose(String(b.id ?? ""))); }
     catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
