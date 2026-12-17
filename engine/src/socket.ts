@@ -6,6 +6,7 @@ import { pastChats, searchChats } from "./agents";
 import { refreshGemini } from "./agy-cache";
 import { projectServers } from "./projects";
 import { summarize } from "./summary";
+import { saveSuggestions } from "./suggest";
 import type { Cleared } from "./items";
 import { LEARNED_FILE, NAME as MACHINE_NAME } from "./machine";
 import { HOME, REPLAY, authed } from "./config";
@@ -128,8 +129,14 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
   }
   switch (m.type) {
     // Only writing in a closed handoff's chat opens it again; a tab reconnecting doesn't.
-    case "prompt": reopenHandoff(s.key); return s.prompt(String(m.text ?? ""), Array.isArray(m.images) ? m.images : [], typeof m.id === "string" ? m.id : undefined, m.priority === "later" ? "later" : undefined, true);
+    case "prompt": reopenHandoff(s.key); s.clearSuggestion(); return s.prompt(String(m.text ?? ""), Array.isArray(m.images) ? m.images : [], typeof m.id === "string" ? m.id : undefined, m.priority === "later" ? "later" : undefined, true);
     case "unqueue": return s.unqueue(String(m.id));
+    // For every chat on this machine, and the ones it opens later.
+    case "suggestions": {
+      saveSuggestions(Boolean(m.on));
+      for (const x of sessions.values()) x.setSuggestions(Boolean(m.on));
+      return;
+    }
     case "send_now": return s.sendNow(String(m.id));
     case "interrupt": return s.interrupt();
     case "stop_tool": return s.stopTool(String(m.item));

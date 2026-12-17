@@ -4,6 +4,7 @@ import { contentOf, fieldsOf } from "./elicit";
 import { prsOf, reposOf } from "./changes";
 import { memoryOf, type Proc, type Server } from "./memory";
 import { relatedStore } from "./related";
+import { suggestNext, suggestionsOn } from "./suggest";
 
 export type Client = { send(o: unknown): void };
 
@@ -123,6 +124,35 @@ export abstract class ChatSession {
     this.launch = cwd;
     this.n = new Normalizer(cwd);
     this.n.state.session = sessionId;
+    this.n.state.suggestions = suggestionsOn();
+  }
+
+  private suggestFor = 0;
+
+  // After a turn, when suggestions are on: the person's likely next message, unless they've already typed one.
+  protected suggestLater() {
+    if (!this.state.suggestions || this.state.busy) return;
+    const n = ++this.suggestFor;
+    suggestNext(this.n.items).then((text) => {
+      if (n !== this.suggestFor || !text || this.state.busy || !this.state.suggestions) return;
+      this.n.setState({ suggestion: text });
+      this.schedule();
+    }).catch(() => {});
+  }
+
+  protected suggested(text: string | null) {
+    ++this.suggestFor;
+    if (this.state.suggestion !== text) { this.n.setState({ suggestion: text }); this.schedule(); }
+  }
+
+  setSuggestions(on: boolean) {
+    this.n.setState({ suggestions: on });
+    if (!on) this.suggested(null);
+    this.schedule();
+  }
+
+  clearSuggestion() {
+    this.suggested(null);
   }
 
   get state(): State {

@@ -93,6 +93,7 @@ export default class HerdrChat extends View {
     // The input's own up/down bindings sit deeper than this view, so the list's keys are bound inside it too.
     cx.bind_keys([["tab", "herdr-chat-complete"], ["enter", "herdr-chat-complete"], ["up", "herdr-chat-up"], ["down", "herdr-chat-down"], ["ctrl-k", "herdr-chat-up"], ["ctrl-j", "herdr-chat-down"]]
       .flatMap(([keystroke, action]) => ["HerdrChatCommands", "HerdrChatCommands > Input"].map((context) => ({ keystroke, action, context }))));
+    cx.bind_keys([["tab", "herdr-chat-suggest"], ["right", "herdr-chat-suggest"], ["escape", "herdr-chat-suggest-escape"]].map(([keystroke, action]) => ({ keystroke, action, context: "HerdrChatSuggest > Input" })));
     this.machine = p.machine || null;
     this.cwd = p.cwd ?? focused()?.cwd ?? null;
     this.items = [];
@@ -192,12 +193,34 @@ export default class HerdrChat extends View {
   // Only while the box is empty, where the placeholder shows; a draft keeps its box until it's cleared.
   renameInput() {
     const name = modelLabel(this.state) || this.agent();
-    const placeholder = `Ask ${name}…`;
+    const placeholder = this.suggestion() ?? `Ask ${name}…`;
     if (placeholder !== this.placeholder && !this.input.value()) this.makeInput(placeholder);
   }
 
   agent() {
     return AGENTS[this.state.backend ?? "claude"] ?? "Claude";
+  }
+
+  // The agent's guess at the next message, shown in the empty box; Tab or → takes it. Not in vim's normal mode, whose keys it would take.
+  suggestion() {
+    const s = this.state;
+    if (!s.suggestions || !s.suggestion || s.busy || this.input?.value() || this.commandMatches().length || this.vimContext() === "HerdrChatVimNormal") return null;
+    return s.suggestion;
+  }
+
+  takeSuggestion(cx) {
+    const text = this.suggestion();
+    if (!text) return;
+    this.input.set_value(text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    cx.notify();
+  }
+
+  setSuggestions(on, cx) {
+    this.send({ type: "suggestions", on });
+    this.state = { ...this.state, suggestions: on, ...(on ? {} : { suggestion: null }) };
+    this.renameInput();
+    cx.notify();
   }
 
   // The agent can only change before the first message.
@@ -1996,6 +2019,9 @@ export default class HerdrChat extends View {
       .on_action("herdr-chat-vim-enter", (_e, cx) => this.vimAction("enter", cx))
       .on_action("herdr-chat-vim-cmd-enter", (_e, cx) => this.vimAction("cmd-enter", cx))
       .on_action("herdr-chat-complete", (_e, cx) => { const cmds = this.commandMatches(); if (cmds.length) this.complete(cmds[this.commandAt] ?? cmds[0], cx); })
+      .on_action("herdr-chat-suggest", (_e, cx) => this.takeSuggestion(cx))
+      // The suggestion's context sits between the box and vim's, so vim's Escape is passed on.
+      .on_action("herdr-chat-suggest-escape", (_e, cx) => { if (this.vimOn()) this.vimAction("escape", cx); })
       .on_action("herdr-chat-up", (_e, cx) => this.moveCommand(-1, cx))
       .on_action("herdr-chat-down", (_e, cx) => this.moveCommand(1, cx))
       .on_key_down((e, cx) => this.onKey(e, cx))

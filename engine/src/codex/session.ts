@@ -168,7 +168,6 @@ export class CodexSession extends ChatSession {
       case "turn/completed": this.turnEnded(p.turn); break;
       case "thread/goal/updated": this.n.setState({ goal: goalOf(p.goal) }); break;
       case "thread/goal/cleared": this.n.setState({ goal: null }); break;
-      case "thread/prediction/updated": if (p.result?.type === "completed" && p.result.text) this.n.setState({ suggestion: p.result.text.trim() }); break;
       case "mcpServer/startupStatus/updated":
       case "mcpServer/oauthLogin/completed": this.mcp(); break;
     }
@@ -186,13 +185,7 @@ export class CodexSession extends ChatSession {
     if (info === "unauthorized") this.n.notice("error", `Run \`codex login\` on ${process.env.HERDR_MACHINE ?? "this machine"}.`);
     const next = this.queue.shift();
     if (next) { this.requeue(); this.run(next); }
-    else { this.restLater(); this.suggest(turn?.id); }
-  }
-
-  // The next message the person will likely send, when they've turned suggestions on.
-  private suggest(turnId: string | undefined) {
-    if (!turnId || !this.state.suggestions || !this.c?.has("thread/prediction/request")) return;
-    this.c.request("thread/prediction/request", { threadId: this.sid, sourceTurnId: turnId }, 30_000).catch(() => {});
+    else { this.restLater(); this.suggestLater(); }
   }
 
   private exited(c: CodexClient) {
@@ -360,7 +353,7 @@ export class CodexSession extends ChatSession {
   private async run(entry: Entry) {
     this.lastUsed = Date.now();
     if (this.idle) { clearTimeout(this.idle); this.idle = null; }
-    if (this.state.suggestion) this.n.setState({ suggestion: null });
+    this.clearSuggestion();
     const slash = entry.text.match(/^\/(\w[\w-]*)(?:\s+([\s\S]*))?$/);
     const command = slash && COMMANDS.some((c) => c.name === slash[1]) ? slash : null;
     const skill = slash && !command ? (this.state.commands as Msg[]).find((c) => c.name === slash[1] && c.path) : null;

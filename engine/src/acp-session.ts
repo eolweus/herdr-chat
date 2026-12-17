@@ -301,7 +301,7 @@ export class AcpSession extends ChatSession {
     this.kind.afterTurn?.();
     const next = this.queue.shift();
     if (next) { this.requeue(); this.run(next); }
-    else this.restLater();
+    else { this.restLater(); this.suggestLater(); }
   }
 
   // The agent keeps the conversation on disk, so an idle chat needn't keep it running.

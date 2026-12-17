@@ -65,6 +65,7 @@ export class Session extends ChatSession {
   protected box = inbox<SDKUserMessage>();
   // Handed to the CLI while a turn ran, and not yet picked up by one.
   private waiting = new Map<string, Waiting>();
+  private suggests = false;
   private options: { permissionMode?: string; model?: string; effort?: string; flags?: Record<string, unknown> } = {};
   readonly backend: string = "claude";
 
@@ -290,6 +291,7 @@ export class Session extends ChatSession {
         permissionMode: this.options.permissionMode as any,
         model: this.options.model,
         enableFileCheckpointing: true,
+        promptSuggestions: this.state.suggestions,
         hooks: {
           CwdChanged: [{ hooks: [async (input) => { if (input.hook_event_name === "CwdChanged") this.moved(input.new_cwd); return {}; }] }],
           Interrupt: [{ hooks: [async (input) => { if (input.hook_event_name === "Interrupt") { this.n.stopped(input.source); this.schedule(); } return {}; }] }],
@@ -304,6 +306,7 @@ export class Session extends ChatSession {
       } as Options,
     });
     this.q = q;
+    this.suggests = this.state.suggestions;
     this.n.setState({ running: true });
     if (this.options.flags) q.applyFlagSettings(this.options.flags as any).catch(() => {});
     (async () => {
@@ -376,7 +379,10 @@ export class Session extends ChatSession {
       this.rest();
       // The CLI starts a turn for what's still waiting right away.
       if (this.waiting.size) this.n.setState({ busy: true });
+      // Claude Code suggests on its own once started with them on; turned on since, the engine asks.
+      else if (!this.suggests) this.suggestLater();
     }
+    if (msg.type === "prompt_suggestion" && this.state.suggestions && !this.state.busy) this.suggested(msg.suggestion);
     if (msg.type === "command_lifecycle" && msg.state !== "queued" && this.waiting.delete(msg.command_uuid)) this.changed();
     this.schedule();
   }
