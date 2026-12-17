@@ -136,6 +136,28 @@ export function codexSaid(line: string): Said | null {
   return text && !text.startsWith("<") ? { role: p.type === "user_message" ? "user" : "assistant", text: text.slice(0, MAX_MESSAGE) } : null;
 }
 
+// An Antigravity conversation is a SQLite file of protobuf steps; the readable prose in them is what was said, by either side.
+export function agySaid(path: string): Said[] {
+  let db: Database | null = null;
+  const out: Said[] = [];
+  try {
+    // Read-only needs agy's lock files; a conversation agy isn't using has none, and nothing writes it then.
+    try { db = new Database(path, { readonly: true }); db.query("SELECT 1 FROM steps LIMIT 1").get(); }
+    catch { db?.close(); db = new Database(`file:${path}?immutable=1`, { readonly: true }); }
+    for (const r of db.query("SELECT step_payload FROM steps ORDER BY idx").all() as { step_payload: Uint8Array | null }[]) {
+      if (!r.step_payload) continue;
+      for (const run of Buffer.from(r.step_payload).toString("utf8").match(/[^\x00-\x08\x0e-\x1f\ufffd]{24,}/g) ?? []) {
+        const text = run.trim();
+        if ((text.match(/ /g) ?? []).length >= 3 && !text.startsWith("{")) out.push({ role: "assistant", text: text.slice(0, MAX_MESSAGE) });
+      }
+    }
+  } catch {
+  } finally {
+    db?.close();
+  }
+  return out;
+}
+
 const cap = (a: string, b: string) => (a.length >= MAX_TEXT ? a : (a ? `${a}\n${b}` : b).slice(0, MAX_TEXT));
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() ?? "";
 

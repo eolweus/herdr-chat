@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { HistoryIndex, claudeSaid, codexSaid, parseQuery, type Listed, type Said, type Source } from "../src/history-index";
+import { HistoryIndex, agySaid, claudeSaid, codexSaid, parseQuery, type Listed, type Said, type Source } from "../src/history-index";
 
 const FIX = `${import.meta.dir}/fixtures/history`;
 const DAY = 86_400_000;
@@ -53,6 +54,19 @@ test("keeps what the person and Claude wrote, not tool output, thinking, sidecha
 test("keeps what the person and Codex said, not reasoning, tool output, instructions or environment notes", () => {
   const said = readFileSync(`${FIX}/codex.jsonl`, "utf8").split("\n").map(codexSaid).filter(Boolean);
   expect(said).toEqual([{ role: "user", text: "Rotate the netlify dns token" }, { role: "assistant", text: "Rotated it and updated the secret." }]);
+});
+
+test("keeps the prose in an Antigravity conversation's steps, not ids or tool arguments", () => {
+  const path = `${mkdtempSync(`${tmpdir()}/hc-history-`)}/c.db`;
+  const db = new Database(path);
+  db.run("CREATE TABLE steps (idx INTEGER, step_payload BLOB)");
+  const bytes = (...parts: (string | number[])[]) => Buffer.concat(parts.map((p) => (typeof p === "string" ? Buffer.from(p) : Buffer.from(p))));
+  db.run("INSERT INTO steps VALUES (0, ?), (1, ?), (2, NULL)", [
+    bytes([8, 14, 0x12, 0xb7], "Ask me which of two colours I prefer, then write it down", [0x1a, 0x24], "07373fd9-44a1-4f09-adf6-4112cb2b2f5e"),
+    bytes([2, 0xff], '{"questions":[{"options":["Red","Blue"], "question": "Which?"}]}', [1], "You chose blue, so the file says blue now."),
+  ]);
+  db.close();
+  expect(agySaid(path).map((s) => s.text)).toEqual(["Ask me which of two colours I prefer, then write it down", "You chose blue, so the file says blue now."]);
 });
 
 test("appended lines are read from where the last pass stopped", async () => {
