@@ -1,12 +1,13 @@
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { appHome, checking, exec, focused, machines, panes, readTextFile, run, shared, theme } from "herdr";
 import { WebSocket } from "websocket";
 
 const PORT = 7777;
 const PROTOCOL = 3;
-const ICONS = { claude: { svg: "icons/claude.svg" }, agy: { image: "icons/antigravity.svg" } };
-const AGENTS = { claude: "Claude", agy: "Antigravity" };
+const ICONS = { claude: { svg: "icons/claude.svg" }, agy: { image: "icons/antigravity.svg" }, codex: { svg: "mods/herdr-chat/icons/bot.svg" } };
+const AGENTS = { claude: "Claude", agy: "Antigravity", codex: "Codex" };
+const DAY = 86_400_000;
 
 const icon = (backend, size, color) => {
   const i = ICONS[backend] ?? ICONS.claude;
@@ -14,6 +15,28 @@ const icon = (backend, size, color) => {
 };
 const machineColor = (m) => (shared("machine.colors") ?? {})[m ?? "local"] ?? null;
 const tilde = (path, h) => (h && path?.startsWith(h) ? `~${path.slice(h.length)}` : path ?? "");
+const recency = (when) => 1 + 0.6 * 0.5 ** (Math.max(0, Date.now() - when) / DAY / 14);
+const machineOf = (addr) => String(addr ?? "").split("/", 1)[0];
+
+// An engine that doesn't rank: a title with every word counts double, newer a little more.
+function localScore(c, words) {
+  const t = c.title.toLowerCase();
+  return (words.length && words.every((w) => t.includes(w)) ? 2 : 1) * recency(c.when);
+}
+
+// Plain and marked runs of a snippet; spaces at the edges are kept non-breaking so the runs don't run together.
+function runs(text, marks) {
+  const out = [];
+  let at = 0;
+  for (const [a, b] of marks ?? []) {
+    if (a > at) out.push([text.slice(at, a), false]);
+    out.push([text.slice(a, b), true]);
+    at = b;
+  }
+  if (at < text.length) out.push([text.slice(at), false]);
+  return out.map(([s, m]) => [s.replace(/^ | $/g, "\u00a0"), m]);
+}
+
 const ago = (ms) => {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : s < 86400 * 30 ? `${Math.floor(s / 86400)}d` : new Date(ms).toISOString().slice(0, 10);
@@ -42,11 +65,12 @@ export default class ChatHistory extends View {
     this.query = "";
     this.asked = 0;
     this.at = 0;
+    this.scroll = ScrollHandle.new();
     this.search = InputState.new({ placeholder: "Search chats on every machine" });
     this.search.on("change", (_e, cx) => {
       this.query = this.search.value();
       const n = ++this.asked;
-      cx.timer.after(250, () => { if (n === this.asked) this.ask(); });
+      cx.timer.after(120, () => { if (n === this.asked) this.ask(); });
     });
     this.search.on("submit", (e, cx) => this.open(this.list()[this.at], cx, e?.shift));
     this.search.focus();
@@ -64,7 +88,7 @@ export default class ChatHistory extends View {
   }
 
   connect(name, cx) {
-    const link = { ws: null, state: "connecting", home: null };
+    const link = { ws: null, state: "connecting", home: null, ranked: null };
     this.links.set(name, link);
     const machine = name || null;
     cx.spawn(async (cx) => {
@@ -81,9 +105,13 @@ export default class ChatHistory extends View {
             const raw = await link.ws.read();
             if (typeof raw !== "string") continue;
             const m = JSON.parse(raw);
+            if (m.type === "hello") { link.ranked = Boolean(m.ranked); cx.notify(); }
             if (m.type === "history" && m.id === link.id) {
               this.results.set(name, m.chats.map((c) => ({ ...c, machine })));
               link.state = "ready";
+              link.indexing = Boolean(m.indexing);
+              // The first build after an engine start answers from what it has so far, so ask again until it's done.
+              if (m.indexing) { const id = link.id; cx.timer.after(2000, () => { if (link.id === id) this.askOne(name); }); }
               cx.notify();
             }
           }
@@ -110,27 +138,36 @@ export default class ChatHistory extends View {
     for (const name of this.links.keys()) this.askOne(name);
   }
 
+  // Every machine's results in one ranked list; a chat moved between machines shows once, where it was last used.
   list() {
-    return [...this.results.values()].flat().sort((a, b) => b.when - a.when);
+    const all = [...this.results.values()].flat();
+    const q = this.query.trim();
+    const local = [...this.links.values()].some((l) => l.ws && l.ranked === false);
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const score = (c) => (!q ? 0 : local ? localScore(c, words) : c.score ?? 0);
+    const seen = new Map();
+    for (const c of all) if (!seen.has(c.id) || seen.get(c.id).when < c.when) seen.set(c.id, c);
+    return [...seen.values()].sort((a, b) => score(b) - score(a) || b.when - a.when);
   }
 
   me() {
     return panes().find((x) => x.mod === "chat-history" && x.focused && x.tab === focused()?.tab)?.pane;
   }
 
-  // Opening a chat closes this pane unless Shift is held.
+  // A chat a pane owns opens under that pane's key, focusing the pane if it's open; any other resumes in a new pane. Shift keeps this pane.
   open(c, cx, keep = false) {
     if (!c) return;
     const pane = this.me();
-    const chats = c.handoffKey ? shared("herdr-chat:chats") ?? {} : null;
-    const open = c.handoffKey && panes().find((x) => x.mod === "herdr-chat" && chats[x.pane]?.key === c.handoffKey);
+    const owned = c.key ?? c.handoffKey;
+    const chats = owned ? shared("herdr-chat:chats") ?? {} : null;
+    const open = owned && panes().find((x) => x.mod === "herdr-chat" && chats[x.pane]?.key === owned);
     if (open) {
       run("pane.focus", { pane: open.pane });
       if (!keep && pane) run("pane.close", { pane });
       return;
     }
-    const key = c.handoffKey ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    const props = c.handoffKey ? { key, cwd: c.cwd, machine: c.machine, backend: c.backend, reopen: true } : { key, cwd: c.cwd, machine: c.machine, resume: c.id, backend: c.backend };
+    const key = owned ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const props = owned ? { key, cwd: c.cwd, machine: c.machine, backend: c.backend, reopen: true } : { key, cwd: c.cwd, machine: c.machine, resume: c.id, backend: c.backend };
     run("pane.split", { ...(pane && { pane }), direction: "right", mod: "herdr-chat", props });
     if (!keep && pane) run("pane.close", { pane });
     cx.notify();
@@ -141,26 +178,42 @@ export default class ChatHistory extends View {
     if (e.key === "down") this.at = Math.min(n - 1, this.at + 1);
     else if (e.key === "up") this.at = Math.max(0, this.at - 1);
     else return;
+    this.scroll.scroll_to_item(this.at);
     cx.stop_propagation();
     cx.notify();
+  }
+
+  snippet(c, t) {
+    const who = c.field === "assistant" ? `${AGENTS[c.backend] ?? "Agent"}: ` : c.field === "first" && c.handoff ? "Task: " : c.field === "user" || c.field === "first" ? "You: " : "";
+    return h_flex().min_w(0).overflow_hidden().text_size(12).text_color(t.muted)
+      .when(Boolean(who), (el) => el.child(div().flex_none().text_color(t.dim).child(who.replace(/ $/, "\u00a0"))))
+      .children(runs(c.snippet, c.marks).map(([s, m], i, all) => div().when(i === all.length - 1, (el) => el.flex_1().min_w(0).truncate()).when(i < all.length - 1, (el) => el.flex_none())
+        .when(m, (el) => el.text_color(t.foreground).font_weight(600)).child(s)));
   }
 
   row(c, i, t) {
     const home = this.links.get(c.machine ?? "")?.home;
     const color = machineColor(c.machine);
     const where = `${c.machine ?? "this computer"} · ${tilde(c.cwd, home) || "?"}`;
+    const sender = c.handoff ? machineOf(c.handoff.from) : null;
+    const alt = c.alt && !/^handoff [\w-]+$/i.test(c.alt) ? c.alt : null;
     return h_flex().id(`chat-${c.machine ?? ""}-${c.id}`).gap(10).px(10).py(7).rounded(8).items_start().cursor_pointer()
       .when(i === this.at, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover))
       .on_click((e, cx) => { this.at = i; this.open(c, cx, e.modifiers?.shift); })
       .child(div().pt(2).child(icon(c.backend, 14, t.dim)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(c.title))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(alt ? `${c.title}  ·  ${alt}` : c.title))
+          .when(c.similar > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`+${c.similar} similar`)))
           .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(c.when))))
-        .when(Boolean(c.snippet), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(c.snippet)))
+        .when(Boolean(c.snippet), (el) => el.child(this.snippet(c, t)))
         .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
           .when(Boolean(color), (el) => el.child(div().w(7).h(7).rounded(4).flex_none().bg(color)))
           .child(div().flex_1().min_w(0).truncate().child(where))
+          .when(Boolean(c.handoff), (el) => el.child(h_flex().flex_none().gap(4).items_center()
+            .when(Boolean(machineColor(sender)), (el) => el.child(div().w(6).h(6).rounded(3).bg(machineColor(sender))))
+            .child(`handoff from ${sender || "?"}${c.handoff.name ? ` · @${c.handoff.name}` : ""}`)))
+          .when(Boolean(c.partial), (el) => el.child(div().flex_none().child("some words")))
           .when(Boolean(c.branch) && c.branch !== "HEAD", (el) => el.child(div().flex_none().child(c.branch)))));
   }
 
@@ -169,15 +222,19 @@ export default class ChatHistory extends View {
     const list = this.list();
     const waiting = [...this.links.entries()].filter(([, l]) => l.state === "searching" || l.state === "connecting").map(([n]) => n || "this computer");
     const offline = [...this.links.entries()].filter(([, l]) => l.state === "offline").map(([n]) => n || "this computer");
+    const old = [...this.links.entries()].filter(([, l]) => l.ws && l.ranked === false).map(([n]) => n || "this computer");
+    const indexing = [...this.links.entries()].filter(([, l]) => l.indexing).map(([n]) => n || "this computer");
     const status = [
       waiting.length ? `Searching ${waiting.join(", ")}…` : `${list.length} chat${list.length === 1 ? "" : "s"}`,
+      ...(indexing.length ? [`still indexing ${indexing.join(", ")}`] : []),
       ...(offline.length ? [`no engine on ${offline.join(", ")}`] : []),
+      ...(old.length ? [`engine on ${old.join(", ")} is older, restart it for ranked search`] : []),
     ].join(" · ");
     return v_flex().size_full().min_h(0).bg(t.background).on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(40).flex_none().mx(10).mt(8).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.input).bg(t.surface)
         .child(Input.new(this.search).flex_1().h_full().text_size(13).text_color(t.foreground)))
       .child(div().px(20).pt(8).pb(4).text_size(11.5).text_color(t.dim).child(status))
-      .child(v_flex().id("chat-history-list").flex_1().min_h(0).px(10).pb(10).gap(1).overflow_y_scrollbar()
+      .child(v_flex().id("chat-history-list").flex_1().min_h(0).px(10).pb(10).gap(1).overflow_y_scrollbar().track_scroll(this.scroll)
         .children(list.map((c, i) => this.row(c, i, t))));
   }
 }
