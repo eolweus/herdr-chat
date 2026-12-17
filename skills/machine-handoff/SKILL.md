@@ -15,10 +15,10 @@ and confirm it in one line.
 
 ## Steps
 
-1. **Target.** `--to <machine>` starts a new session in that machine's herdr-chat engine; it shows in the Herdr app's
-   sidebar under this session, and opens as a chat pane when clicked. `--to <machine>/chat:<key>` sends into that
-   live chat session (an earlier handoff is `chat:handoff:<id>`). Only use a specific session when the user named one
-   or you are following up on a handoff.
+1. **Target and name.** `--to <machine>` starts a new session in that machine's herdr-chat engine; it shows in the
+   Herdr app's sidebar under this session, and opens as a chat pane when clicked. Every handoff this chat posts joins
+   this chat's board as a worker: give it a short `--name` (`parser`, `verifier`), or it is named from `--title`.
+   `--to <machine>/chat:<key>` sends into a live chat that isn't on your board; only use it when the user named one.
 
 2. **Where it runs.** `--project ~/path/to/repo` as it exists on the *target* machine; use `~/` paths, homes differ
    between machines. `handoff paths` lists where common repos live on each machine; the receiver maps those itself,
@@ -59,7 +59,7 @@ and confirm it in one line.
 7. **Post:**
 
    ```bash
-   handoff post --to <target> --title "<short title>" [--kind ...] [--may-push] [--project ...] [--worktree ...] [--bundle] [--attach ...] [--self-close] [--space sp…] - <<'EOF'
+   handoff post --to <target> --name <name> --title "<short title>" [--kind ...] [--may-push] [--project ...] [--worktree ...] [--bundle] [--attach ...] [--self-close] [--space sp…] - <<'EOF'
    <brief>
    EOF
    ```
@@ -67,13 +67,17 @@ and confirm it in one line.
    Add `--self-close` (one-off only) when the task is self-contained and you won't need to follow up: the new
    session closes after it replies `done`. Leave it off when you may want to ask follow-ups; see step 9.
 
-8. **Wait for the reply** (one-off only; orchestrated reports arrive in this chat by themselves, and standalone ones
-   as notifications): run `handoff wait <id>` in the background, then report the id in one line and end the turn.
-   When the reply arrives the command exits and you are re-invoked with it; act on it then. Without a waiter the
-   reply is prompted into this chat if it's still open, and otherwise comes as a Herdr notification. `handoff ls`
-   shows open messages.
+8. **The board.** You are `@coordinator` on this chat's board; workers post to it, and a post that names you
+   arrives here as a message starting "Board #N". Don't wait or poll: report the handoff in one line and end the turn.
+   - `handoff post "@parser <message>"` (no `--to`) posts to the board. It wakes only the members named at its
+     start, so name whoever must act next, `@all` for every worker, and nobody for a note. Workers can mention each
+     other directly; you don't have to relay.
+   - Cite earlier posts as `#12` instead of repeating them. `handoff board` shows the members and recent posts,
+     `--since N` what's new, `--seq N` one post in full.
+   - Workers end with `[done]` or `[failed]`, and start a post with `[blocked]` when they need a decision. A
+     `[stall]` post from `@board` means everyone has gone quiet with something unanswered: read the board and act.
+   - When the whole job is finished, post `[done] <summary>` without naming anyone.
 
-9. **Follow-ups and closing** (handoffs posted without `--self-close`): the reply's `from` is the receiving agent's
-   session, so `handoff post --to <that machine/session> ...` continues in the same session. When you need nothing
-   more from it, run `handoff close <handoff id>`. Only sessions a handoff launched get closed, never an existing
-   agent you sent into. Unclosed one-off sessions get closed after 3 days if idle; long-lived ones stay until closed.
+9. **Closing.** When you need nothing more from a worker, run `handoff close @name`, or `handoff close --all` for
+   every worker. Only sessions a handoff launched get closed, never an existing agent you sent into. Unclosed one-off
+   sessions get closed after 3 days if idle; long-lived ones stay until closed. `handoff ls` shows open handoffs.

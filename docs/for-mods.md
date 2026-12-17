@@ -23,6 +23,11 @@ Each handoff has:
 - `id`, `title`, `from`, `cwd`, `kind` (`once`, `orchestrated` or `standalone`).
 - `state`: `open`, `closing` (a close is on its way or waits for the turn to end) or `closed`. The engine alone decides it, so show it as given. Engines from before `state` send only `closed`.
 - `status`: `working`, `blocked` or `idle`; `name`, the chat's own title; `result` (`done`, `failed` or null) and the last `report` (`{status, note, at}`).
+- `job` and `member`: the board it works on and its name there, when the chat that sent it has a board.
+
+## Boards
+
+`GET /api/board?key=<chat key>` on the chat's machine answers `{job: {id, title, coord, finished, closed}, me, members: [{name, machine, key, handoff, status, result, last_post, read}], posts: [{seq, by, at, tag, body, created}], head}`, or 400 with `{error}` for a chat on no board. Add `since=N`, `seq=N` or `limit=N`. `me` is the chat's own name there, `coordinator` for the chat that started it. Mentions arrive in a chat as a user message starting `Board #N from @author on machine to @names [tag]:`.
 
 Writing in a closed handoff's chat opens the handoff again; opening its chat or reconnecting doesn't.
 

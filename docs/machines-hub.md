@@ -16,7 +16,7 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 
 ## Reading
 
-`herdr-ref <kind> <machine>:<target>` reads a chat, terminal or doc and prints text. Nothing it does runs a command on the target.
+`herdr-ref <machine>/<kind>:<target>` reads a chat, terminal or doc and prints text: `mac/chat:<key>`, `munin/term:t7`, `munin/doc:~/notes.md:12`. Copy reference writes the same address, as `Herdr chat "Title" (mac · ~/folder), read with herdr-ref mac/chat:<key>`; the older `herdr-ref chat mac:<key>` forms still work. Nothing it does runs a command on the target.
 
 | Target | How it works |
 |---|---|
@@ -45,6 +45,18 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 - **Where it starts:** in the handoff's project when that path exists here. Otherwise `handoff` looks the repo up in this machine's `~/.config/herdr-chat/projects.yaml`, then searches the home folder for a clone with the same git remote and records it in that file. With no project, or none found, the chat starts in `~/.local/share/herdr-chat/work` and is told to find the checkout itself. A `--worktree` branch gets its own worktree.
 - **Closing:** the sender closes a handoff with `handoff close`, the sidebar or the handoff's bar; each asks the sending machine's engine (`POST /api/handoffs/close`), which posts the signed close. The engine running the handoff alone decides its state, `open`, `closing` or `closed`: a close shows as closing as soon as either engine has it, and the chat closes once its turn ends. A closed handoff's chat leaves the sidebar's handoff list; opening its chat again, from history or a tab left open, reopens it.
 - **Cleanup:** finished messages are deleted after 14 days; open long-lived handoffs stay until closed.
+
+### Boards
+
+Every handoff a chat posts to a machine joins that chat's job as a worker with a name (`--name`, or one made from the title), and the job has a board: a numbered log of posts that the coordinator's engine keeps in `handoffs.db`. The hub stores nothing.
+
+- **Posting:** `handoff post "@parser <text>"` with no `--to`, or a message typed in the chat box that starts with a member's name. A worker's post is signed by its machine and sent to the coordinator's; the coordinator's own are appended in place.
+- **Waking:** only the names at the very start of a post (`@parser @verifier`, `@coordinator`, `@all` for the coordinator alone) wake anyone; a name mid-sentence is text. Each named member gets the post as a prompt, `Board #N from @author on machine to @names [tag]:`. Unnamed posts wait for `handoff board`.
+- **Citing and reading:** posts cite each other as `#12`. `handoff board` shows the members and recent posts, `--since N` what's new, `--seq N` one in full; on a worker's machine it reads through the hub, from machines on that board only.
+- **Tags:** a worker's `[done]` or `[failed]` sets its handoff's result like a `done` reply did, and closes a `--self-close` worker once its turn ends; `[blocked]` also notifies you. The coordinator's `[done]` naming nobody marks the job finished. The job closes when every worker has.
+- **Budget:** workers waking each other spend 8 wakes between coordinator posts; past that a post is numbered but not delivered, and the coordinator is told. Workers post at most 30 times in 10 minutes.
+- **Stalls:** every minute the coordinator's engine checks each open job. When every member, coordinator included, has been idle three minutes, and a member named in a post hasn't posted since or a worker's post named nobody, `@board` posts one `[stall]` naming whoever can move it. Ten minutes later, if nothing changed, it tells the coordinator (or you, when the coordinator is the one waited on). Remote members' states are asked for over the hub, at most every 15 seconds, only while this runs.
+- **Older engines:** a worker on an engine without boards answers with `handoff reply`, which lands on the board as its post, and a mention reaches it as an ordinary follow-up.
 
 ## Chat backends
 
@@ -133,6 +145,7 @@ Mods can't draw lines, so the tab writes them as an SVG into `data/machines/` in
 | WebSocket `/` | The chat pane | Chats: `open`, `prompt`, history, settings |
 | `/api/handoff`, `/api/handoffs`, `/api/handoffs/close`, `/api/pending`, `/api/prompt`, `/api/result`, `/api/answer`, `/api/close`, `/api/adopt`, `/api/related`, `/api/show`, `/api/status`, `/api/agents` | `handoff`, the sidebar, `/move` | Starting, tracking and closing chats. What other mods may use is in [for-mods.md](for-mods.md). |
 | `POST /api/read` `{kind, machine, target, opts}` | `herdr-ref` | Reads a chat through its backend, or forwards the read through the hub |
+| `POST /api/board/post` `{key, text, job?}`, `GET /api/board?key=&since=&seq=&limit=&job=` | `handoff`, the chat box, the Context panel | Posts to the board the chat `key` is on; reads its members and posts, through the hub from a worker's machine. See [Boards](#boards). |
 | `/api/messages/*` | `handoff` | See [Handoffs](#handoffs) |
 | `GET /api/keys`, `POST /api/keys/hardware` | `herdr-members`, through the app | This machine's name and public keys; making its hardware key |
 | `POST /api/members/sign` | `herdr-members`, on the app's computer only | Signs the member list with the app key |
@@ -190,7 +203,8 @@ The app's computer is called "the Mac" below, since the Herdr app runs on macOS.
 | **Handoffs to the Mac** | Always wait for approval in the app, with Approve and Reject. An engine that listens on 127.0.0.1 only is treated as the Mac's (or set `HERDR_CHAT_APPROVE_HANDOFFS=1`). Rejecting answers the sender with `failed`. |
 | **Handoffs between other machines** | Start right away from any member. The chat's opening note names the machine it came from. |
 | **Screening** | On arrival, the receiving engine asks the screening model whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. The check can only hold a handoff, never clear one, and if it can't run, the handoff is held too. |
-| **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count. |
+| **Board posts and mentions** | A post is taken only from a chat on that board, signed by its machine. A mention is taken only from the machine that started the chat it wakes, and carries the author's own signed post, so a coordinator can't put words in a worker's mouth. A mention from another machine is screened like a handoff, and on the Mac waits for approval each time. Only machines with a member on a board may read it. |
+| **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count, and neither do mentions from the coordinator; a worker mentioning another counts one more than its own handoff. |
 | **Approvals** | All go to the app, whichever machine the handoff was for. |
 | **Modes without per-action checks** | Accept edits and Bypass permissions have no per-action checks on any backend. For handoff chats in them on Antigravity and Codex, the engine checks each permission request with the screening model instead. The screen sees the exact command, the sender and the folder, between random markers, and never the handoff's text. Only a plain OK lets the action run, once; anything else asks you, with the reason on the card. Chats in Manual or Plan mode, which ask first, and in auto mode, whose own checks run, aren't screened. What the agent runs without asking (Codex's sandboxed workspace commands, agy's own auto mode) never reaches the engine, so it isn't screened either. |
 | **Handoffs to the Mac and other backends** | Run only on a backend with auto mode's per-action checks (`autoChecks`); a handoff naming another falls back to Claude. All three have them, through Claude's classifier, agy's auto mode and Codex's auto review. |
