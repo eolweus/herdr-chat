@@ -63,17 +63,27 @@ let lastUsage = 0;
 let fetching = false;
 
 // Antigravity's weekly and 5-hour limits, per model group, as used percentages like the Claude cache.
+async function usage(args: string[]): Promise<Msg[] | null> {
+  const p = Bun.spawn([AGY, ...args], { cwd: process.env.HOME, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const timer = setTimeout(() => p.kill(), 60_000);
+  const out = await new Response(p.stdout).text();
+  clearTimeout(timer);
+  try {
+    const groups = JSON.parse(out)?.command?.data?.groups;
+    return Array.isArray(groups) ? groups : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function refreshGemini(force = false) {
   if (!hasAgy() || fetching || (!force && Date.now() - lastUsage < 60_000)) return;
   fetching = true;
   lastUsage = Date.now();
   try {
     await seedAgyModels().catch(() => {});
-    const p = Bun.spawn([AGY, "-p", "/usage", "--output-format", "json"], { cwd: process.env.HOME, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-    const timer = setTimeout(() => p.kill(), 60_000);
-    const out = await new Response(p.stdout).text();
-    clearTimeout(timer);
-    const groups = JSON.parse(out)?.command?.data?.groups;
+    // `agy usage` came in 1.5.3x; older builds answer the same through a /usage prompt.
+    const groups = await usage(["usage", "--json"]) ?? await usage(["-p", "/usage", "--output-format", "json"]);
     if (!Array.isArray(groups)) return;
     write(USAGE, {
       at: Math.floor(Date.now() / 1000),
