@@ -11,8 +11,19 @@ import { boardFor } from "./board.js";
 
 const DOCS = /\.(md|markdown|html?|pdf)$/i;
 
-const PR_FIELDS = "number,title,state,isDraft,additions,deletions,statusCheckRollup";
+const PR_FIELDS = "number,title,state,isDraft,additions,deletions,statusCheckRollup,headRefName,headRefOid";
 const PR_MS = 60000;
+
+// Fetches at most every ten minutes so the counts aren't only as fresh as the last manual fetch.
+const BRANCH_SH = `cd "$1" || exit 1
+f=$(git rev-parse --git-path FETCH_HEAD)
+[ -n "$(find "$f" -mmin -10 2>/dev/null)" ] || GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -oBatchMode=yes" git fetch -q --no-tags origin 2>/dev/null
+b=$(git rev-parse --abbrev-ref HEAD)
+base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); base=\${base#origin/}
+[ -n "$base" ] || for c in main master; do git rev-parse -q --verify "origin/$c" >/dev/null && base=$c && break; done
+behind=0; [ -n "$base" ] && [ "$b" != "$base" ] && behind=$(git rev-list --count HEAD..origin/$base)
+up=$(git rev-parse -q --verify '@{u}' 2>/dev/null); pull=0; [ -n "$up" ] && pull=$(git rev-list --count HEAD..'@{u}')
+printf '%s\n' "$b" "$base" "$behind" "$(git rev-parse HEAD)" "$up" "$pull"`;
 
 function checks(rollup) {
   const states = (rollup ?? []).map((c) => (c.conclusion || c.state || c.status || "").toUpperCase());
@@ -47,6 +58,7 @@ export class Panel {
     this.cx = cx;
     this.terms = new Map();
     this.prs = new Map();
+    this.branches = new Map();
     cx.timer.every(3000, () => this.poll());
     // Also redraws each second while tasks run, for their timers.
     cx.timer.every(TASK_POLL_MS, async (cx) => {
@@ -136,6 +148,23 @@ export class Panel {
       this.prs.set(url, next);
       exec("/bin/zsh", ["-lc", `exec gh pr view "$1" --json ${PR_FIELDS}`, "zsh", url], { timeout: 20000 })
         .then((r) => { if (r.code === 0) next.data = JSON.parse(r.stdout); })
+        .catch(() => {})
+        .finally(() => { next.busy = false; next.at = Date.now(); this.cx.notify(); });
+    }
+    return c?.data ?? null;
+  }
+
+  branch(root, machine) {
+    const key = `${machine ?? ""}:${root}`;
+    const c = this.branches.get(key);
+    if (!c || (!c.busy && Date.now() - c.at > PR_MS)) {
+      const next = { data: c?.data ?? null, at: Date.now(), busy: true };
+      this.branches.set(key, next);
+      exec("sh", ["-c", BRANCH_SH, "sh", root], { ...(machine ? { on: machine } : {}), timeout: 30000 })
+        .then((r) => {
+          const [branch, base, behind, head, up, pull] = r.stdout.split("\n");
+          if (r.code === 0 && branch) next.data = { branch, base, behind: +behind || 0, head, up: up || null, pull: +pull || 0 };
+        })
         .catch(() => {})
         .finally(() => { next.busy = false; next.at = Date.now(); this.cx.notify(); });
     }
@@ -267,6 +296,13 @@ export class Panel {
     const prs = (a.prs ?? []).map((url) => ({ url, repo: url.split("/").slice(3, 5).join("/"), d: this.pr(url) })).filter((p) => p.d)
       .sort((x, y) => (x.d.state !== "OPEN") - (y.d.state !== "OPEN"));
     const repos = (a.repos ?? []).filter((r) => !prs.some((p) => p.repo === r.remote && p.d.state === "OPEN"));
+    const pill = (text, c) => div().flex_none().px(5).h(14).rounded(7).flex().items_center().bg(c + "26").text_color(c).text_size(10).font_semibold().child(text);
+    const on = machineOf(a.machine);
+    const behindPill = (b) => (b?.behind ? pill(`${b.behind} behind ${b.base}`, t.working) : null);
+    // The PR's head is neither what's checked out nor what was last fetched, or it was fetched and not pulled.
+    const newOnPr = (b, d) => Boolean(b && d.headRefOid && b.branch === d.headRefName
+      && (b.pull > 0 || (d.headRefOid !== b.head && d.headRefOid !== b.up)));
+    const withPills = (el, ...ps) => h_flex().gap(6).items_center().flex_wrap().child(el).children(ps.filter(Boolean));
     const lines = (add, del, rest) => h_flex().gap(6).text_size(11.5)
       .when(Boolean(rest), (el) => el.child(div().text_color(t.dim).child(rest)))
       .child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`));
@@ -279,13 +315,16 @@ export class Panel {
     const ended = { MERGED: ["Merged", t.ansi5], CLOSED: ["Closed", t.ansi1] };
     const prRow = (p, i) => {
       const [label, tint] = ended[p.d.state] ?? [null, p.d.isDraft ? t.dim : t.ansi2];
+      const repo = label ? null : (a.repos ?? []).find((r) => r.remote === p.repo);
+      const b = repo ? this.branch(repo.root, on) : null;
+      const mine = b?.branch === p.d.headRefName;
       return change(`pr-${i}`, "git-pull-request", tint, label ? div().text_color(t.muted).child(p.d.title) : p.d.title,
-        lines(p.d.additions, p.d.deletions, label ? `#${p.d.number} · ${label}` : `#${p.d.number}`),
+        withPills(lines(p.d.additions, p.d.deletions, label ? `#${p.d.number} · ${label}` : `#${p.d.number}`),
+          mine ? behindPill(b) : null, newOnPr(b, p.d) ? pill(b.pull > 0 ? `${b.pull} new on PR` : "new commits on PR", t.ansi4) : null),
         label ? null : checkColor[checks(p.d.statusCheckRollup)], () => exec("open", [p.url]));
     };
     const kind = (d) => (d.state === "OPEN" ? (d.isDraft ? "draft" : "open") : d.state.toLowerCase());
     const KINDS = [["open", "Open", t.ansi2], ["draft", "Draft", t.dim], ["merged", "Merged", t.ansi5], ["closed", "Closed", t.ansi1]];
-    const pill = (text, c) => div().flex_none().px(5).h(14).rounded(7).flex().items_center().bg(c + "26").text_color(c).text_size(10).font_semibold().child(text);
     const groups = new Map();
     prs.forEach((p, i) => { if (!groups.has(p.repo)) groups.set(p.repo, []); groups.get(p.repo).push([p, i]); });
     const group = (repo, items, gi) => {
@@ -306,7 +345,7 @@ export class Panel {
     const changes = prs.length || repos.length ? section("changes", "Changes", () => body()
       .children([...groups].map(([repo, items], gi) => group(repo, items, gi)))
       .children(repos.map((r, i) => change(`repo-${i}`, "square-diff", t.dim, r.name,
-        lines(r.add, r.del, `${r.files} ${r.files === 1 ? "file" : "files"}`), null,
+        withPills(lines(r.add, r.del, `${r.files} ${r.files === 1 ? "file" : "files"}`), behindPill(this.branch(r.root, on))), null,
         () => {
           setShared("changes-work:pin", { pane: a.pane ?? null, root: r.root, on: a.machine ?? null });
           run("layout.select", { stack: "panel-body", child: "changes" });
