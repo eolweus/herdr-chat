@@ -74,8 +74,8 @@ group("an ACP agent's updates", () => {
 });
 
 group("capabilities", () => {
-  test("only Claude has auto mode's per-action checks", () => {
-    expect([CAPS.claude!.autoChecks, CAPS.agy!.autoChecks, CAPS.codex!.autoChecks]).toEqual([true, false, false]);
+  test("each agent's auto mode checks each action", () => {
+    expect([CAPS.claude!.autoChecks, CAPS.agy!.autoChecks, CAPS.codex!.autoChecks]).toEqual([true, true, true]);
     expect(agentList().map((a) => a.backend)).toEqual(["claude", "agy", "codex"]);
   });
 

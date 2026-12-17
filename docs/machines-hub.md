@@ -69,7 +69,7 @@ Each backend declares what else it has in `engine/src/caps.ts`. Every chat's sta
 
 | Capability | Claude | Antigravity | Codex |
 |---|---|---|---|
-| `autoChecks`: auto mode's per-action classifier | yes | no | no |
+| `autoChecks`: auto mode's per-action checks | yes | agy's auto mode | Codex's auto review |
 | `elicitation`: MCP servers asking for input | yes | no | no |
 | `rewind`: forks, rewinding a chat and its files | yes | no | no |
 | `compaction` | yes | `/compact` | `/compact` |
@@ -192,8 +192,8 @@ The app's computer is called "the Mac" below, since the Herdr app runs on macOS.
 | **Screening** | On arrival, the receiving engine asks the screening model whether the handoff looks like an attack: exfiltrating secrets, touching credentials, disabling checks, spreading to other machines. A flag holds the handoff for approval in the app. The check can only hold a handoff, never clear one, and if it can't run, the handoff is held too. |
 | **Hop limit** | Every handoff carries a hop count. A chat started by a handoff can post further handoffs up to a depth of 2; past that they wait for approval. Replies don't count. |
 | **Approvals** | All go to the app, whichever machine the handoff was for. |
-| **Backends without per-action checks** | Antigravity and Codex lack auto mode's classifier. For handoff chats on them, the engine checks each permission request with the screening model instead. The screen sees the exact command, the sender and the folder, between random markers, and never the handoff's text. Only a plain OK lets the action run, once; anything else asks you, with the reason on the card. Chats in Manual or Plan mode aren't screened. What the agent runs without asking (Codex's sandboxed workspace commands, agy's own auto mode) never reaches the engine, so it isn't screened either. |
-| **Handoffs to the Mac and other backends** | Always run on Claude, whatever backend the handoff names, so auto mode's checks see every action after you approve it. |
+| **Modes without per-action checks** | Accept edits and Bypass permissions have no per-action checks on any backend. For handoff chats in them on Antigravity and Codex, the engine checks each permission request with the screening model instead. The screen sees the exact command, the sender and the folder, between random markers, and never the handoff's text. Only a plain OK lets the action run, once; anything else asks you, with the reason on the card. Chats in Manual or Plan mode, which ask first, and in auto mode, whose own checks run, aren't screened. What the agent runs without asking (Codex's sandboxed workspace commands, agy's own auto mode) never reaches the engine, so it isn't screened either. |
+| **Handoffs to the Mac and other backends** | Run only on a backend with auto mode's per-action checks (`autoChecks`); a handoff naming another falls back to Claude. All three have them, through Claude's classifier, agy's auto mode and Codex's auto review. |
 
 ### Where a handoff opens
 

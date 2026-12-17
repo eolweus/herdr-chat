@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { AGENTS, agentList } from "./agents";
+import { capsOf } from "./caps";
 import { currentMembers, moveToHardware, publicKeys, setMembers, signMembers } from "./keys";
 import { readDoc, readTerm } from "./serve";
 import * as messages from "./messages";
@@ -148,8 +149,8 @@ export async function api(req: Request, path: string): Promise<Response> {
   if (path === "/api/handoff") {
     const cwd = String(b.cwd || HOME);
     if (!existsSync(cwd)) return json({ error: `${cwd} doesn't exist on this machine` }, 400);
-    // On the Mac a handoff runs on Claude, whose auto mode checks each action; another backend's own auto mode wouldn't ask.
-    const backend = b.backend && !host.onMac ? String(b.backend) : undefined;
+    // On the Mac a handoff runs only on an agent whose auto mode checks each action.
+    const backend = b.backend && (!host.onMac || capsOf(String(b.backend)).autoChecks) ? String(b.backend) : undefined;
     // A backend this machine can't run gives the handoff to its default one.
     const s = open(key, cwd, backend && AGENTS[backend]?.available() ? backend : undefined);
     await s.load();
