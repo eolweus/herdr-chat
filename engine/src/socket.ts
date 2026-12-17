@@ -113,7 +113,7 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
   if (m.type === "fork") {
     try {
       const key = crypto.randomUUID();
-      panes[key] = { session: await s.branch(String(m.id), false), cwd: s.cwd };
+      panes[key] = { session: await s.branch(String(m.id), false), cwd: s.cwd, backend: s.backend === "claude" ? undefined : s.backend };
       savePanes();
       return ws.send(JSON.stringify({ type: "forked", id: m.id, key, cwd: s.cwd }));
     } catch (e: any) {
