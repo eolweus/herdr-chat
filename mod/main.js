@@ -128,11 +128,11 @@ export default class HerdrChat extends View {
     this.scroll = ScrollHandle.new();
     this.quoteScroll = ScrollHandle.new();
     this.makeInput(`Ask ${AGENTS[p.backend ?? "claude"] ?? "Claude"}…`);
-    if (p.draft) this.setDraft(p.draft);
+    if (p.draft) this.restoreDraft(p.draft);
     else cx.spawn(async (cx) => {
       const text = await loadBox(this.key);
-      if (!text || this.input.value()) return;
-      this.setDraft(text);
+      if (!text || this.input.value() || this.quotes.length) return;
+      this.restoreDraft(text);
       tokenizeRefs(this.input);
       cx.notify();
     });
@@ -750,7 +750,7 @@ export default class HerdrChat extends View {
     if (this.gone) return;
     const owner = pane && (shared("herdr-chat:owners")?.[pane] ?? shared("herdr-chat:chats")?.[pane]?.key);
     if (!pane || !panes().some((x) => x.pane === pane) || (owner && owner !== this.key)) return notify({ title: "Couldn't reload this chat", body: "Its pane wasn't found", level: "error" });
-    const draft = this.input.value();
+    const draft = this.draftText();
     run("pane.split", { direction: "right", pane, mod: "herdr-chat", props: { ...props(), key: this.key, machine: this.machine, cwd: this.cwd, draft, reloaded: focus } });
     run("pane.close", { pane });
   }
@@ -994,6 +994,20 @@ export default class HerdrChat extends View {
     return [...starts, ...contains].sort((a, b) => rank(a) - rank(b)).slice(0, 8);
   }
 
+  restoreDraft(text) {
+    const { quotes, body } = splitQuotes(text);
+    this.quotes = quotes.map((q) => ({ text: q.text, input: this.quoteInput(q.comment) }));
+    this.setDraft(body);
+  }
+
+  draftText() {
+    return withQuotes(this.quotesOut(), this.input.value());
+  }
+
+  saveDraft(cx) {
+    saveBox(this.key, this.draftText(), cx);
+  }
+
   setDraft(text) {
     this.lastValue = text;
     this.vimSeen = text;
@@ -1231,6 +1245,7 @@ export default class HerdrChat extends View {
     const draft = this.input.value();
     this.setDraft(draft && body ? `${body}\n\n${draft}` : body || draft);
     tokenizeRefs(this.input);
+    this.saveDraft(cx);
     cx.notify();
   }
 
@@ -1325,7 +1340,7 @@ export default class HerdrChat extends View {
   onChange(cx) {
     tokenizeRefs(this.input);
     const value = this.input.value();
-    saveBox(this.key, value, cx);
+    this.saveDraft(cx);
     if (this.vimOn() && this.vimSeen !== undefined) this.vim.bigEdit(this.vimSeen, value);
     this.vimSeen = value;
     this.pastedPath(cx);
@@ -1447,6 +1462,7 @@ export default class HerdrChat extends View {
     input.on("focus", () => { this.quoteFocused = true; if (this.focusClaim?.input === input) this.focusClaim.got = true; });
     input.on("blur", () => { this.quoteFocused = false; });
     input.on("submit", (_e, cx) => { this.input.focus(); cx.notify(); });
+    input.on("change", (_e, cx) => this.saveDraft(cx));
     return input;
   }
 
@@ -1459,6 +1475,7 @@ export default class HerdrChat extends View {
     this.selection = null;
     this.claimFocus(input, cx);
     this.quoteScroll.scroll_to_bottom();
+    this.saveDraft(cx);
     cx.notify();
   }
 
@@ -1482,6 +1499,7 @@ export default class HerdrChat extends View {
 
   removeQuote(i, cx) {
     this.quotes.splice(i, 1);
+    this.saveDraft(cx);
     cx.notify();
   }
 
