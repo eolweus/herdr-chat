@@ -4,7 +4,7 @@ import { home, machines, panes, props, run, settings, shared, spaces, theme } fr
 import { CodeCache, markdown } from "./markdown.js";
 import { agentMessages } from "./rows.js";
 import { FileLinks } from "./filelinks.js";
-import { elicitationCard, elicitMethods, handoffCard, permissionCard, questionCard, questionMethods } from "./cards.js";
+import { elicitationCard, elicitMethods, handoffCard, heldReason, party, permissionCard, questionCard, questionMethods, toneColor } from "./cards.js";
 import { AGENTS, agentIcon } from "./composer.js";
 import { curlConfig, curlGet, endpoint } from "./engine.js";
 
@@ -14,6 +14,8 @@ const KEEP_MS = 15000;
 
 const tilde = (path, h) => (h && path?.startsWith(h) ? `~${path.slice(h.length)}` : path ?? "");
 const firstLine = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+
+const TAGS = { board: "Board", handoff: "Handoff", permission: "Permission", question: "Question", elicitation: "Form", chat: "Chat", pane: "Chat", terminal: "Terminal" };
 
 const lang = (tool) => (tool === "Bash" ? "bash" : "");
 
@@ -96,9 +98,10 @@ export class Inbox {
       const c = panesInfo[p.pane];
       return { kind: "pane", id: `pane/${p.pane}`, name: firstLine(c?.title) || "Chat", where: [where(p), c?.folder].filter(Boolean).join(" · "), pane: p.pane, backend: c?.backend };
     });
-    const handoffs = [...this.byMachine.values()].flatMap((m) => m.held ?? []).filter((h) => !this.answered.has(`ho:${h.id}`)).map((h) => ({
-      kind: "handoff", id: `ho/${h.machine ?? ""}/${h.id}`, name: firstLine(h.title || h.body) || "Handoff", where: `${h.from} → ${h.to}`, pane: null, handoff: h,
-    }));
+    const handoffs = [...this.byMachine.values()].flatMap((m) => m.held ?? []).filter((h) => !this.answered.has(`ho:${h.id}`)).map((h) => {
+      const from = party(h.from, h.by), to = party(h.to, h.board ? null : h.name);
+      return { kind: "handoff", id: `ho/${h.machine ?? ""}/${h.id}`, name: h.title || `${h.board ? "Board message" : "Handoff"} from ${from.title}`, where: `${from.title} → ${to.title}`, pane: null, handoff: h, reason: heldReason(h.state?.held) };
+    });
     return [...handoffs, ...chats, ...stale, ...terms];
   }
 
@@ -188,26 +191,33 @@ export class Inbox {
     const row = (e) => {
       const on = e.id === cur.id;
       const icon = e.kind !== "terminal" ? agentIcon(e.chat?.backend ?? e.backend ?? "claude", 16, t.muted) : e.program?.icon ? svg(e.program.icon).size(16).text_color(t.muted) : null;
-      return h_flex().id(`need-${e.id}`).px(10).py(8).gap(10).items_center().rounded(8).cursor_pointer()
+      const tag = TAGS[e.kind === "chat" ? e.chat.item?.kind ?? "chat" : e.handoff?.board ? "board" : e.kind] ?? "Waiting";
+      const tone = e.reason ? toneColor(e.reason.tone, t) : t.blocked;
+      return h_flex().id(`need-${e.id}`).px(10).py(9).gap(10).items_start().rounded(8).cursor_pointer()
         .bg(on ? t.selected : t.background).hover((s) => s.bg(on ? t.selected : t.hover))
         .on_click((_e, cx) => { this.picked = e.id; cx.notify(); })
-        .when(Boolean(icon), (el) => el.child(div().flex_none().child(icon)))
-        .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(13.5).text_color(t.foreground).child(e.name))
-          .child(div().truncate().text_size(11.5).text_color(t.muted).child(e.where)))
-        .child(div().size(8).flex_none().rounded(4).bg(t.blocked));
+        .child(div().flex_none().w(3).h(36).rounded(2).bg(on ? tone : tone + "66"))
+        .when(Boolean(icon), (el) => el.child(div().flex_none().mt(2).child(icon)))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(h_flex().gap(6).items_center().min_w(0)
+            .child(div().flex_none().px(5).rounded(4).bg(tone + "26").text_size(10.5).font_semibold().text_color(tone).child(tag))
+            .child(div().flex_1().min_w(0).truncate().text_size(13.5).text_color(t.foreground).child(e.name)))
+          .child(div().truncate().text_size(11.5).text_color(t.muted).child(e.where))
+          .when(Boolean(e.reason), (el) => el.child(div().truncate().text_size(11.5).text_color(tone).child(e.reason.head))));
     };
     const detail = cur.kind === "handoff" ? handoffCard(cur.handoff, t, this) : item
       ? (item.kind === "question" ? questionCard(item, t, this) : item.kind === "elicitation" ? elicitationCard(item, t, this) : permissionCard(item, t, this))
       : div().px(22).text_size(13).text_color(t.muted).child(cur.kind === "terminal" ? "It's waiting in its terminal. Open it to answer." : "Its engine can't show the card here yet. Open the chat to answer.");
     const recent = cur.chat?.recent ?? [];
     if (this.shown !== cur.id) { this.shown = cur.id; this.scroll.scroll_to_item(recent.length ? 2 : 0); }
-    const center = (el) => el.w_full().max_w(880);
+    const center = (el) => el.w_full().min_w(0).max_w(880);
     return h_flex().id("inbox").size_full().min_h(0).min_w(0).overflow_hidden().items_start().bg(t.background).text_color(t.foreground)
       .child(v_flex().id("inbox-list").w(320).flex_none().h_full().p(10).gap(2).border_r_1().border_color(t.border).overflow_y_scrollbar()
-        .child(div().px(4).pb(6).text_size(15).font_semibold().child(`Needs you · ${list.length}`))
+        .child(h_flex().px(4).pb(8).gap(8).items_center()
+          .child(div().text_size(15).font_semibold().child("Needs you"))
+          .child(div().px(7).rounded(9).bg(t.blocked + "26").text_size(12).font_semibold().text_color(t.blocked).child(String(list.length))))
         .children(list.map(row)))
-      .child(v_flex().id("inbox-detail").flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(this.scroll).py(24).gap(12).items_center()
+      .child(v_flex().id("inbox-detail").flex_1().min_w(0).h_full().bg(t.canvas ?? t.background).overflow_y_scrollbar().track_scroll(this.scroll).py(24).gap(12).items_center()
         .child(center(v_flex().px(22).gap(2))
           .child(div().text_size(18).font_semibold().child(cur.name))
           .child(div().text_size(12.5).text_color(t.muted).child(cur.where)))
