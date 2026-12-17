@@ -1,0 +1,9 @@
+{"type":"summary","summary":"ignored","leafUuid":"x"}
+{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"Set up the weekly dependabot config for titan"},"uuid":"u1","sessionId":"s"}
+{"parentUuid":"u1","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret pondering about penguins"},{"type":"text","text":"I'll group the updates into one PR."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat zebra.yml"}}]},"uuid":"a1"}
+{"parentUuid":"a1","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"version: 2 giraffe output"}]},"uuid":"u2"}
+{"parentUuid":"u2","isSidechain":true,"type":"user","message":{"role":"user","content":"sidechain prompt about walruses"},"uuid":"u3"}
+{"parentUuid":"u2","isSidechain":false,"isMeta":true,"type":"user","message":{"role":"user","content":"meta note about otters"},"uuid":"u4"}
+{"parentUuid":"u2","isSidechain":false,"isCompactSummary":true,"type":"user","message":{"role":"user","content":"compact summary about lemurs"},"uuid":"u5"}
+{"parentUuid":"u2","isSidechain":false,"type":"user","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>harness about pelicans</system-reminder>"},{"type":"text","text":"Also cover the npm ecosystem"}]},"uuid":"u6"}
+{"parentUuid":"u6","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done, npm is grouped too."}]},"uuid":"a2"}
