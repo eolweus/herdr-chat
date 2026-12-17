@@ -320,3 +320,23 @@ export function boardRow(item, b, t, view) {
       .when(Boolean(b.tag), (el) => el.child(chip(BOARD_TAG[b.tag] ?? b.tag, sc))))
     .child(markdown(`board-${item.id}`, b.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }));
 }
+
+const MESSAGE = /^Message from (\S+?)(?: \("(.*)"\))?:\n\n([\s\S]*?)(?:\n\nAttached \(([^)]*)\): (\S*))?(?:\n\nTo answer, run `[^`]*` with your message\.)?$/;
+
+export function chatMessage(item) {
+  const m = item.kind === "user" ? item.text?.trim().match(MESSAGE) : null;
+  if (!m) return null;
+  const [machine, ...rest] = m[1].split("/");
+  return { machine, sender: rest.join("/"), title: m[2] ?? null, body: m[3].trim(), files: m[4] ?? null, filesAt: m[5] ?? null };
+}
+
+export function messageRow(item, msg, t, view) {
+  return v_flex().id(`message-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(HANDOFF)
+    .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
+      .child(div().flex_none().font_bold().text_color(HANDOFF).child("✉"))
+      .child(div().flex_none().font_semibold().text_color(HANDOFF).child("Message from"))
+      .child(chip(msg.machine, color(msg.machine, t)))
+      .child(chatLink(`message-from-${item.id}`, msg.machine, msg.sender, msg.title, "›", t, view)))
+    .child(markdown(`message-${item.id}`, msg.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
+    .when(Boolean(msg.files), (el) => el.child(attachments(item, msg, t, view)));
+}
