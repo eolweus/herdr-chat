@@ -5,7 +5,7 @@ import { openFile } from "./filelinks.js";
 import { localName, machineOf } from "./machine.js";
 
 // References as Copy reference writes them: one address form, machine/kind:id, after the older sentences herdr-mods still makes.
-const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)|Herdr (chat|terminal|doc) "((?:[^"\\]|\\.)*)" \(([^)]*)\), read with \S*herdr-ref ([\w.-]+)\/(chat|term|doc):(\S+)/g;
+const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)|Herdr (chat|terminal|doc) "((?:[^"\\]|\\.)*)" \(([^)]*)\), read with \S*herdr-ref ([\w.-]+)\/(chat|term|doc):(\S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\), [\w.-]+\/space:\S+; what's in it:(?:\n- [^\n]*?, read with \S*herdr-ref [\w.-]+\/(?:chat|term):\S+)*/g;
 const OPEN = "⟪", CLOSE = "⟫";
 
 const quoted = (s) => String(s ?? "").replace(/["\\]/g, "\\$&");
@@ -23,7 +23,8 @@ export function chatRef({ title, machine, folder, key }) {
 
 export function findRefs(text) {
   return [...(text ?? "").matchAll(REF)].map((m) => {
-    const [, kind, name, where, cmd, space, place, doc, docAt, docTarget, nKind, nName, nWhere, nMachine, nType, nId] = m;
+    const [, kind, name, where, cmd, oldSpace, oldPlace, doc, docAt, docTarget, nKind, nName, nWhere, nMachine, nType, nId, nSpace, nPlace] = m;
+    const space = oldSpace ?? nSpace, place = oldPlace ?? nPlace;
     if (nKind !== undefined) {
       if (nType === "doc") {
         const [, path, line] = nId.match(/^(.*?)(?::(\d+))?$/);
@@ -36,10 +37,10 @@ export function findRefs(text) {
       return { full: m[0], at: m.index, kind: "doc", name: doc || "untitled", where: docAt, machine: machineOf(machine), path: decodeURIComponent(path), line: line ? Number(line) : null };
     }
     if (space !== undefined) {
-      const chats = [...m[0].matchAll(/^- chat "((?:[^"\\]|\\.)*)" \(([^)]*)\).*herdr-ref chat (\S+)$/gm)];
+      const chats = [...m[0].matchAll(/^- chat "((?:[^"\\]|\\.)*)" \(([^)]*)\).*herdr-ref (?:chat (\S+)|([\w.-]+)\/chat:(\S+))$/gm)];
       if (chats.length === 1) {
-        const [, chat, at, target] = chats[0];
-        const [machine, id] = target.split(":");
+        const [, chat, at, old, nm, nid] = chats[0];
+        const [machine, id] = old ? old.split(":") : [nm, nid];
         return { full: m[0], at: m.index, kind: "chat", name: chat || "untitled", where: at, machine: machineOf(machine), id };
       }
       const [machine] = place.split(" · ");

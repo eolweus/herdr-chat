@@ -126,7 +126,7 @@ def engine_read(target, tail):
 def chat(ref, tail):
     machine, _, key = ref.partition(":")
     if not key:
-        fail("a chat reference looks like <machine>:<key>")
+        fail("a chat address looks like <machine>/chat:<key>")
     if relayed(machine, {"kind": "chat", "target": key, "tail": tail}):
         return
     where = route(machine)
@@ -171,7 +171,7 @@ def legacy_chat(machine, key, tail):
 def term(ref, lines):
     machine, _, t = ref.rpartition("/")
     if not t or not machine:
-        fail("a terminal reference looks like <machine>/t7")
+        fail("a terminal address looks like <machine>/term:t7")
     if relayed(machine, {"kind": "term", "target": t, "lines": lines}):
         return
     where = route(machine)
@@ -185,7 +185,7 @@ def doc(ref, lines):
     if not line.isdigit():
         path, line = rest, ""
     if not path:
-        fail("a doc reference looks like <machine>:/path/to/file[:line]")
+        fail("a doc address looks like <machine>/doc:/path/to/file[:line]")
     path = unquote(path)
     start = max(1, int(line) - 10) if line else 1
     if relayed(machine, {"kind": "doc", "target": path, "start": start, "lines": lines}):
