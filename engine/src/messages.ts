@@ -299,6 +299,26 @@ export async function approve(id: string, yes: boolean, note = "") {
 }
 
 // Handoffs ready for `handoff listen` to launch on this machine.
+const QUIET_MS = 60 * 60_000;
+const firstLine = (s: string, n = 160) => (String(s ?? "").split("\n").map((l) => l.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean) ?? "").slice(0, n);
+
+// The handoffs a chat here started, each with its latest reply: a coordinator's view of its workers.
+export function sentBy(key: string) {
+  const from = `${me()}/chat:${key}`;
+  const all = list({ all: true });
+  return all.filter((e) => e.from === from && !e.re && !e.close && !e.to.includes("/")).map((e) => {
+    const replies = all.filter((r) => r.re === e.id).sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
+    const last = replies.at(-1);
+    const at = last?.created ?? e.created;
+    const open = !ENDED.includes(e.state.status);
+    return {
+      id: e.id, to: machineOf(e.to), title: e.title ?? firstLine(e.body, 80), kind: e.kind ?? "once", created: e.created, status: e.state.status,
+      replies: replies.length, at, quiet: open && Date.now() - Date.parse(at) > QUIET_MS,
+      last: last ? { result: last.result ?? "update", text: firstLine(last.body) } : null,
+    };
+  }).reverse();
+}
+
 export const inbox = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "open");
 export const held = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "held");
 

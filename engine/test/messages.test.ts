@@ -118,6 +118,17 @@ test("a handoff can name the backend that runs it, and nothing else in that fiel
   expect(messages.receive("munin", { msg: await from("munin", { backend: "codex" }) })).toEqual({ ok: true });
 });
 
+test("a coordinator chat sees each handoff it started, with its latest reply, and not follow-ups or replies", async () => {
+  const one = await messages.post({ to: "munin", body: "# Build it\nin detail", from: "chat:boss", kind: "orchestrated" });
+  const two = await messages.post({ to: "laptop", body: "test it", title: "Tests", from: "chat:boss" });
+  await messages.post({ to: "munin/chat:handoff:x", body: "follow-up", from: "chat:boss" });
+  await messages.post({ to: "munin", body: "someone else's", from: "chat:other" });
+  expect(messages.receive("munin", { msg: await from("munin", { re: one.id, result: "update", kind: "orchestrated", to: one.from, body: "Half way\nmore" }) })).toEqual({ ok: true });
+  const sent = messages.sentBy("boss");
+  expect(sent.map((h) => [h.id, h.to, h.title, h.kind, h.replies])).toEqual([[two.id, "laptop", "Tests", "once", 0], [one.id, "munin", "Build it", "orchestrated", 1]]);
+  expect(sent[1]).toMatchObject({ last: { result: "update", text: "Half way" }, quiet: false });
+});
+
 test("a handoff can name its model, as a plain model id", async () => {
   expect((await messages.post({ to: "munin", body: "a", backend: "codex", model: "gpt-6-luna" })).model).toBe("gpt-6-luna");
   expect((await messages.post({ to: "munin", body: "a", model: "sonnet[1m]" })).model).toBe("sonnet[1m]");
