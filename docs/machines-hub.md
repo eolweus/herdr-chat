@@ -16,7 +16,7 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 
 ## Reading
 
-`herdr-ref <machine>/<kind>:<target>` reads a chat, terminal or doc and prints text: `mac/chat:<key>`, `munin/term:t7`, `munin/doc:~/notes.md:12`. Copy reference writes the same address, as `Herdr chat "Title" (mac · ~/folder), read with herdr-ref mac/chat:<key>`; the older `herdr-ref chat mac:<key>` forms still work. Nothing it does runs a command on the target.
+`herdr-ref <machine>/<kind>:<target>` reads a chat, terminal or doc and prints text: `mac/chat:<key>`, `munin/term:t7`, `munin/doc:~/notes.md:12`. Copy reference writes the same address, as `Herdr chat "Title" (mac · ~/folder), read with herdr-ref mac/chat:<key>`, and a space as `Herdr space "Name" (mac · ~/folder), mac/space:sp…; what's in it:` followed by one such line per chat or terminal. References copied in the older sentence form still paste as pills and still read. Nothing it does runs a command on the target.
 
 | Target | How it works |
 |---|---|
@@ -56,6 +56,7 @@ Every handoff a chat posts to a machine joins that chat's job as a worker with a
 - **Tags:** a worker's `[done]` or `[failed]` sets its handoff's result like a `done` reply did, and closes a `--self-close` worker once its turn ends; `[blocked]` also notifies you. The coordinator's `[done]` naming nobody marks the job finished. The job closes when every worker has.
 - **Budget:** workers waking each other spend 8 wakes between coordinator posts; past that a post is numbered but not delivered, and the coordinator is told. Workers post at most 30 times in 10 minutes.
 - **Stalls:** every minute the coordinator's engine checks each open job. When every member, coordinator included, has been idle three minutes, and a member named in a post hasn't posted since or a worker's post named nobody, `@board` posts one `[stall]` naming whoever can move it. Ten minutes later, if nothing changed, it tells the coordinator (or you, when the coordinator is the one waited on). Remote members' states are asked for over the hub, at most every 15 seconds, only while this runs.
+- **Messages:** `handoff send <machine>/chat:<key> "<text>"`, or a copied reference as the address, puts a message straight into any open chat, with no board and nothing to reply to. It arrives as `Message from <machine>/chat:<key> ("<title>"):` with the command to answer. On another machine it's checked like a handoff: signed, refused if the chat isn't open there, screened, and held for approval on the Mac.
 - **Older engines:** a worker on an engine without boards answers with `handoff reply`, which lands on the board as its post, and a mention reaches it as an ordinary follow-up.
 
 ## Chat backends
@@ -101,7 +102,7 @@ A handoff can name its backend and model (`handoff post --backend claude|agy|cod
 
 ### Finding any chat
 
-The engine keeps a session index, `~/.local/state/herdr-chat/sessions.json`: each session id with its backend, folder and pane key. It's filled whenever a chat gets a session, and whenever a backend's `past()` or `grep()` turns one up. A reference names a pane key or a session id, and the index says which backend can read it, so `herdr-ref chat` and the history search work for every model, open or closed. Where the transcript lives (Claude's JSONL, Antigravity's SQLite, Codex's files) stays the backend's business.
+The engine keeps a session index, `~/.local/state/herdr-chat/sessions.json`: each session id with its backend, folder and pane key. It's filled whenever a chat gets a session, and whenever a backend's `past()` or `grep()` turns one up. A reference names a pane key or a session id, and the index says which backend can read it, so `herdr-ref <machine>/chat:<key>` and the history search work for every model, open or closed. Where the transcript lives (Claude's JSONL, Antigravity's SQLite, Codex's files) stays the backend's business.
 
 ## The hub
 

@@ -49,8 +49,8 @@ and confirm it in one line.
    asks for them. `handoff agents` lists what each machine can run. A model the agent doesn't offer there runs on its
    default instead, with a note in the chat.
 
-   If the user gave a space reference (`Herdr space "…" (machine · folder · sp…)`), add `--space <the sp… id>`: the
-   handoff's chat opens as a tab in that space. The space must be on the receiving machine.
+   If the user gave a space reference (`Herdr space "…" (machine · folder), machine/space:sp…`), add
+   `--space <the sp… id>`: the handoff's chat opens as a tab in that space. The space must be on the receiving machine.
 
 6. **The brief.** The receiving agent has none of this conversation. Write it standalone: the goal, what we already
    found or decided, relevant paths and commands, constraints, and what "done" looks like and what the reply should
@@ -78,6 +78,10 @@ and confirm it in one line.
      `[stall]` post from `@board` means everyone has gone quiet with something unanswered: read the board and act.
    - When the whole job is finished, post `[done] <summary>` without naming anyone.
 
-9. **Closing.** When you need nothing more from a worker, run `handoff close @name`, or `handoff close --all` for
+9. **Messages.** To tell another chat something without handing it work, `handoff send <machine/chat:key> "<text>"`
+   puts it straight into that chat; a copied reference works as the address. It needs no board and no reply, and
+   the chat answers the same way if it wants to.
+
+10. **Closing.** When you need nothing more from a worker, run `handoff close @name`, or `handoff close --all` for
    every worker. Only sessions a handoff launched get closed, never an existing agent you sent into. Unclosed one-off
    sessions get closed after 3 days if idle; long-lived ones stay until closed. `handoff ls` shows open handoffs.
