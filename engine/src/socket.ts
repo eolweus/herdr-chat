@@ -41,6 +41,14 @@ async function reopen(d: Data, s: ChatSession, session: string | null, cwd: stri
   for (const c of next.clients) if (c !== d.client) next.sendSnapshot(c);
 }
 
+export function historyReply(m: Record<string, any>) {
+  if (REPLAY) return { type: "history", id: m.id ?? null, ranked: true, total: 0, chats: [] };
+  const f = m.filters ?? {};
+  const filters = { ...(typeof f.repo === "string" && { repo: f.repo }), ...(Array.isArray(f.backend) && { backend: f.backend.map(String) }) };
+  const r = searchChats(String(m.q ?? ""), { filters, ...(Number.isFinite(m.limit) && { limit: Number(m.limit) }) });
+  return { type: "history", id: m.id ?? null, ranked: true, ...r, chats: withHandoffs(r.chats) };
+}
+
 export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
   const d = ws.data;
   if (m.type === "hello") {
@@ -49,7 +57,7 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
       return ws.close(4001, "unauthorized");
     }
     d.authed = true;
-    return ws.send(JSON.stringify({ type: "hello", v: PROTOCOL, replay: REPLAY }));
+    return ws.send(JSON.stringify({ type: "hello", v: PROTOCOL, replay: REPLAY, ranked: true }));
   }
   if (!d.authed) return ws.close(4001, "unauthorized");
   if (m.type === "open") {
@@ -65,7 +73,7 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
     if (!existsSync(s.cwd)) ws.send(JSON.stringify({ type: "error", message: `${s.cwd} doesn't exist on this machine` }));
     return;
   }
-  if (m.type === "history") return ws.send(JSON.stringify({ type: "history", id: m.id ?? null, chats: REPLAY ? [] : withHandoffs(await searchChats(String(m.q ?? ""))) }));
+  if (m.type === "history") return ws.send(JSON.stringify(historyReply(m)));
   const s = d.session;
   if (!s) return;
   if (m.type === "older") return ws.send(JSON.stringify(s.older(String(m.before))));
