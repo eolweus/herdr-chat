@@ -34,6 +34,7 @@ export type Hit = {
   id: string; title: string; alt?: string; when: number; cwd: string; repo?: string; branch: string | null; backend: string;
   snippet?: string; marks?: [number, number][]; field?: string; score: number; partial?: true; similar?: number;
   handoff?: { id: string; from: string; name?: string };
+  why?: { bm25: number; tier: number; phrase: number; recency: number };
 };
 export type Found = { chats: Hit[]; total: number; indexing?: true };
 
@@ -246,7 +247,7 @@ export class HistoryIndex {
     return this.running;
   }
 
-  search(q: string, o: { filters?: Filters; limit?: number; now?: number } = {}): Found {
+  search(q: string, o: { filters?: Filters; limit?: number; now?: number; explain?: boolean } = {}): Found {
     const now = o.now ?? Date.now();
     const { parts, ops } = parseQuery(q);
     const filters: Filters = { ...o.filters };
@@ -278,8 +279,9 @@ export class HistoryIndex {
       const inTitle = ids(`{title} : (${all})`), inFirst = ids(`{first meta} : (${all})`);
       const phrase = pos.length > 1 ? ids(fts({ text: pos.map((p) => p.text).join(" "), neg: false, prefix: pos.at(-1)!.prefix })) : new Set<number>();
       const hits = rows.map((r) => {
-        const tier = inTitle.has(r.rowid) ? TIER.title : inFirst.has(r.rowid) ? TIER.firstOrMeta : TIER.other;
-        const h = this.hit(r, -r.rank * tier * (phrase.has(r.rowid) ? PHRASE : 1) * recency(r.updated, now));
+        const why = { bm25: -r.rank, tier: inTitle.has(r.rowid) ? TIER.title : inFirst.has(r.rowid) ? TIER.firstOrMeta : TIER.other, phrase: phrase.has(r.rowid) ? PHRASE : 1, recency: recency(r.updated, now) };
+        const h = this.hit(r, why.bm25 * why.tier * why.phrase * why.recency);
+        if (o.explain) h.why = why;
         if (partial) h.partial = true;
         return Object.assign(h, { rowid: r.rowid });
       }).sort((a, b) => b.score - a.score);
