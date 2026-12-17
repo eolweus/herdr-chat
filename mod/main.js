@@ -1501,13 +1501,13 @@ export default class HerdrChat extends View {
     const input = this.quoteInput();
     this.quotes.push({ text: text.trim(), input });
     this.selection = null;
-    this.quoteScroll.scroll_to_bottom();
+    this.quoteScroll.scroll_to_item(this.quotes.length - 1);
     this.saveDraft(cx);
     cx.notify();
     this.claimFocus(input, cx);
   }
 
-  // Focused only from timers that also redraw: focusing an undrawn box seems to swallow the frame, and Herdr may still hold the keyboard.
+  // Retried because Herdr may still hold the keyboard when the box first draws.
   claimFocus(input, cx) {
     this.focusClaim = { input, until: Date.now() + 1000 };
     for (const ms of [0, 16, 60, 150, 400, 700]) cx.timer.after(ms, (cx) => { const c = this.claimed(); if (!c) return; c.focus(); cx.notify(); });

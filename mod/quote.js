@@ -52,7 +52,7 @@ export function quoteBlock(q, t, size = 13) {
 }
 
 export function quoteChips(quotes, t, idPrefix, onRemove) {
-  return v_flex().gap(6).px(10).pt(8).children(quotes.map((q, i) => h_flex().gap(8).items_start()
+  return v_flex().gap(6).px(10).pt(8).children(quotes.map((q, i) => h_flex().flex_none().gap(8).items_start()
     .child(v_flex().flex_1().min_w(0).gap(2)
       .child(div().pl(8).border_l_2().border_color(t.accent).text_size(12.5).text_color(t.muted).child(clip(q.text, 240)))
       .when(Boolean(q.input), (el) => el.child(div().pl(10).child(Input.new(q.input).w_full().text_size(13))))
