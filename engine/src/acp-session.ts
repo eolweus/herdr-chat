@@ -7,7 +7,7 @@ import { AGY, agyCache, agyCached, agyDefaultMode, agyModels, claudeModels, refr
 import { codexModels } from "./codex-cache";
 import { capsOf } from "./caps";
 import { screenAction, screened } from "./screen";
-import { ChatSession, type Answer } from "./chat";
+import { ChatSession, type Answer, type Priority } from "./chat";
 import { describe } from "./tools";
 
 type Msg = Record<string, any>;
@@ -88,6 +88,8 @@ export class AcpSession extends ChatSession {
   private wantConfig: Record<string, string> = {};
   private effortId: string;
   private stopped = false;
+  private sent = 0;
+  private started = 0;
   readonly kind: AcpKind;
 
   constructor(key: string, cwd: string, sessionId: string | null, onSession: (s: ChatSession) => void, kind: AcpKind = AGY_KIND) {
@@ -253,13 +255,22 @@ export class AcpSession extends ChatSession {
     if (denied) this.prompt(a.message!, []);
   }
 
-  override prompt(text: string, images: Image[], id?: string) {
+  override prompt(text: string, images: Image[], id?: string, priority?: Priority) {
     const entry = { id: id && !this.n.get(id) ? id : randomUUID(), text, images };
-    if (this.state.busy) {
+    if (!this.state.busy) return void this.run(entry);
+    if (priority === "later" || !this.c) {
       this.queue.push(entry);
       return this.requeue();
     }
-    this.run(entry);
+    this.steer(entry);
+  }
+
+  // agy takes a prompt mid-turn: the running request ends and the new one carries the turn on with both messages.
+  private steer({ id, text, images }: Entry) {
+    this.feed.settle();
+    this.n.upsert({ id, kind: "user", text, images });
+    this.schedule();
+    this.turn(this.c!, this.promptOf(text, images));
   }
 
   private requeue() {
@@ -268,13 +279,13 @@ export class AcpSession extends ChatSession {
     this.schedule();
   }
 
-  // ACP can't take a message mid-turn, so "send now" stops the turn and sends it next.
   override async sendNow(id: string) {
     const at = this.queue.findIndex((w) => w.id === id);
     if (at < 0) return;
-    this.queue.unshift(...this.queue.splice(at, 1));
+    const [entry] = this.queue.splice(at, 1);
     this.requeue();
-    this.cancel();
+    if (this.state.busy && this.c) this.steer(entry!);
+    else this.run(entry!);
   }
 
   override async unqueue(id: string) {
@@ -297,23 +308,38 @@ export class AcpSession extends ChatSession {
     this.schedule();
     const said = this.preamble ? `${this.preamble}\n\n${text}` : text;
     if (this.preamble) { this.preamble = null; this.onSession(this); }
-    const started = Date.now();
+    this.started = Date.now();
     this.stopped = false;
+    let c: AcpClient;
     try {
-      const c = await this.ensure();
+      c = await this.ensure();
       if (this.stopped) throw Object.assign(new Error("stopped"), { stopReason: "cancelled" });
-      if (!this.state.session) { this.n.setState({ session: this.sid }); this.onSession(this); }
-      this.feed.settle();
-      const prompt = [
-        ...images.map((i) => ({ type: "image", mimeType: i.type, data: i.data })),
-        ...(said ? [{ type: "text", text: said }] : []),
-      ];
-      const r = await c.request("session/prompt", { sessionId: this.sid, prompt });
-      this.feed.end(Date.now() - started, r?.stopReason);
     } catch (e: any) {
-      if (e?.stopReason) this.feed.end(Date.now() - started, e.stopReason);
-      else this.feed.end(Date.now() - started, "error", this.failure(e));
+      return this.ended(++this.sent, e?.stopReason, e?.stopReason ? undefined : this.failure(e));
     }
+    if (!this.state.session) { this.n.setState({ session: this.sid }); this.onSession(this); }
+    this.feed.settle();
+    await this.turn(c, this.promptOf(said, images));
+  }
+
+  private promptOf(text: string, images: Image[]) {
+    return [...images.map((i) => ({ type: "image", mimeType: i.type, data: i.data })), ...(text ? [{ type: "text", text }] : [])];
+  }
+
+  // Only the newest prompt's answer ends the turn; one a steer took over returns early.
+  private async turn(c: AcpClient, prompt: Msg[]) {
+    const n = ++this.sent;
+    try {
+      const r = await c.request("session/prompt", { sessionId: this.sid, prompt });
+      this.ended(n, r?.stopReason);
+    } catch (e: any) {
+      this.ended(n, e?.stopReason ?? "error", e?.stopReason ? undefined : this.failure(e));
+    }
+  }
+
+  private ended(n: number, stopReason: string | undefined, error?: string) {
+    if (n !== this.sent) return;
+    this.feed.end(Date.now() - this.started, error ? "error" : stopReason, error);
     this.n.setState({ busy: false, status: null });
     this.recount();
     this.lastUsed = Date.now();
