@@ -25,6 +25,13 @@ type Row = {
   updated: number; turns: number; sig: string | null;
 };
 
+export type Filters = { repo?: string; backend?: string[]; branch?: string };
+export type Hit = {
+  id: string; title: string; alt?: string; when: number; cwd: string; repo?: string; branch: string | null; backend: string;
+  snippet?: string; marks?: [number, number][]; field?: string; score: number; partial?: true; similar?: number;
+};
+export type Found = { chats: Hit[]; total: number; indexing?: true };
+
 const SCHEMA = 1;
 const MAX_MESSAGE = 20_000;
 const MAX_FIRST = 2_000;
@@ -42,6 +49,80 @@ export function claudeSaid(line: string): Said | null {
   const parts: string[] = typeof c === "string" ? [c] : Array.isArray(c) ? c.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text) : [];
   const text = parts.map((t) => t.trim()).filter((t) => t && !t.startsWith("<")).join("\n").slice(0, MAX_MESSAGE);
   return text ? { role: e.type, text } : null;
+}
+
+// Weights per fts column (title, first, user, assistant, meta), and how much more a chat counts by where every term is.
+const WEIGHTS = [10, 5, 3, 1, 4];
+const FIELDS = ["title", "first", "user", "assistant", "meta"];
+const TIER = { title: 4, firstOrMeta: 2, other: 1 };
+const PHRASE = 1.5;
+const RECENCY = { lift: 0.6, halfLifeDays: 14 };
+const CANDIDATES = 300;
+const SNIPPET_TOKENS = 16;
+
+export type Part = { text: string; neg: boolean; prefix: boolean };
+export type Query = { parts: Part[]; ops: { repo?: string; branch?: string; by?: string } };
+
+const BACKENDS: Record<string, string> = { claude: "claude", codex: "codex", agy: "agy", antigravity: "agy", gemini: "agy" };
+
+// Words, "quoted phrases", -excluded words and repo:/in:/branch:/by: operators; the word being typed matches as a prefix.
+export function parseQuery(q: string): Query {
+  const parts: Part[] = [], ops: Query["ops"] = {};
+  const re = /(-?)"([^"]*)"?|(\S+)/g;
+  let m: RegExpExecArray | null, last: Part | null = null;
+  while ((m = re.exec(q))) {
+    const word = m[3];
+    const op = word?.match(/^(repo|in|branch|by):(.+)$/i);
+    if (op) {
+      const k = op[1]!.toLowerCase(), v = op[2]!;
+      if (k === "by") ops.by = BACKENDS[v.toLowerCase()] ?? v.toLowerCase();
+      else if (k === "branch") ops.branch = v;
+      else ops.repo = v;
+      last = null;
+      continue;
+    }
+    const neg = word ? word.length > 1 && word.startsWith("-") : m[1] === "-";
+    const p: Part = { text: word ? (neg ? word.slice(1) : word) : m[2]!.trim(), neg, prefix: false };
+    if (/[\p{L}\p{N}]/u.test(p.text)) parts.push(p);
+    last = word ? p : null;
+  }
+  if (last && !last.neg && !/\s$/.test(q) && last.text.length >= 2) last.prefix = true;
+  return { parts, ops };
+}
+
+const fts = (p: Part) => `"${p.text.replace(/"/g, '""')}"${p.prefix ? "*" : ""}`;
+const recency = (when: number, now: number) => 1 + RECENCY.lift * 0.5 ** (Math.max(0, now - when) / 86_400_000 / RECENCY.halfLifeDays);
+
+// Whether a and b differ by at most one inserted, removed, changed or swapped character.
+function near(a: string, b: string) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length === b.length && a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; }
+    else if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+const has = (t: string, hay: string) => hay.includes(t) || (t.length >= 4 && hay.split(/[^\p{L}\p{N}]+/u).some((w) => near(w, t)));
+
+// FTS5 snippet markers to plain text plus the marked ranges.
+function marked(s: string): { text: string; marks: [number, number][] } {
+  let text = "", open = -1, space = false;
+  const marks: [number, number][] = [];
+  for (const ch of s) {
+    if (ch === "\x01") { if (space && text) text += " "; space = false; open = text.length; continue; }
+    if (ch === "\x02") { if (open >= 0) marks.push([open, text.length]); open = -1; continue; }
+    if (/\s/.test(ch)) { space = true; continue; }
+    if (space && text) text += " ";
+    space = false;
+    text += ch;
+  }
+  return { text, marks };
 }
 
 const cap = (a: string, b: string) => (a.length >= MAX_TEXT ? a : (a ? `${a}\n${b}` : b).slice(0, MAX_TEXT));
@@ -100,6 +181,86 @@ export class HistoryIndex {
       .then(() => { this.indexing = false; })
       .finally(() => { this.running = null; });
     return this.running;
+  }
+
+  search(q: string, o: { filters?: Filters; limit?: number; now?: number } = {}): Found {
+    const now = o.now ?? Date.now();
+    const { parts, ops } = parseQuery(q);
+    const filters: Filters = { ...o.filters };
+    if (ops.repo) filters.repo = ops.repo;
+    if (ops.branch) filters.branch = ops.branch;
+    if (ops.by) filters.backend = [ops.by];
+    const where: string[] = [], args: (string | number)[] = [];
+    if (filters.backend?.length) { where.push(`c.backend IN (${filters.backend.map(() => "?").join(", ")})`); args.push(...filters.backend); }
+    if (filters.repo) { where.push("(lower(coalesce(c.repo, '')) = lower(?) OR instr(lower(c.cwd), lower(?)) > 0)"); args.push(filters.repo, filters.repo); }
+    if (filters.branch) { where.push("instr(lower(coalesce(c.branch, '')), lower(?)) > 0"); args.push(filters.branch); }
+    const pos = parts.filter((p) => !p.neg), neg = parts.filter((p) => p.neg);
+    const limit = Math.max(1, Math.min(o.limit ?? (pos.length ? 50 : 100), CANDIDATES));
+    const done = (hits: Hit[]): Found => ({ chats: hits.slice(0, limit), total: hits.length, ...(this.indexing && { indexing: true as const }) });
+    if (!pos.length) {
+      const rows = this.db.query(`SELECT * FROM chats c ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC`).all(...args) as Row[];
+      return done(rows.map((r) => this.hit(r, 0)));
+    }
+    const not = neg.map((p) => ` NOT ${fts(p)}`).join("");
+    const all = pos.map(fts).join(" AND ");
+    const stages = [{ expr: `(${all})${not}`, partial: false }, ...(pos.length > 1 ? [{ expr: `(${pos.map(fts).join(" OR ")})${not}`, partial: true }] : [])];
+    for (const { expr, partial } of stages) {
+      const rows = this.db.query(`SELECT c.*, bm25(fts, ${WEIGHTS.join(", ")}) AS rank FROM fts JOIN chats c ON c.rowid = fts.rowid
+        WHERE fts MATCH ? ${where.map((w) => `AND ${w}`).join(" ")} ORDER BY rank LIMIT ${CANDIDATES}`).all(expr, ...args) as (Row & { rank: number })[];
+      if (!rows.length) continue;
+      const ids = (e: string) => new Set((this.db.query("SELECT rowid FROM fts WHERE fts MATCH ?").all(e) as { rowid: number }[]).map((r) => r.rowid));
+      const inTitle = ids(`{title} : (${all})`), inFirst = ids(`{first meta} : (${all})`);
+      const phrase = pos.length > 1 ? ids(fts({ text: pos.map((p) => p.text).join(" "), neg: false, prefix: pos.at(-1)!.prefix })) : new Set<number>();
+      const hits = rows.map((r) => {
+        const tier = inTitle.has(r.rowid) ? TIER.title : inFirst.has(r.rowid) ? TIER.firstOrMeta : TIER.other;
+        const h = this.hit(r, -r.rank * tier * (phrase.has(r.rowid) ? PHRASE : 1) * recency(r.updated, now));
+        if (partial) h.partial = true;
+        return Object.assign(h, { rowid: r.rowid });
+      }).sort((a, b) => b.score - a.score);
+      const found = done(hits);
+      this.snippets(found.chats as (Hit & { rowid: number })[], expr);
+      for (const h of found.chats) delete (h as any).rowid;
+      return found;
+    }
+    return done(this.fuzzy(pos.map((p) => p.text.toLowerCase()), where, args, now));
+  }
+
+  // Typos and words cut mid-way, over titles and folders only.
+  private fuzzy(terms: string[], where: string[], args: (string | number)[], now: number): Hit[] {
+    const rows = this.db.query(`SELECT * FROM chats c ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`).all(...args) as Row[];
+    const hits: Hit[] = [];
+    for (const r of rows) {
+      const title = `${r.title} ${r.alt ?? ""}`.toLowerCase(), place = `${r.repo ?? ""} ${base(r.cwd)}`.toLowerCase();
+      if (!terms.every((t) => has(t, `${title} ${place}`))) continue;
+      hits.push(this.hit(r, (terms.every((t) => has(t, title)) ? TIER.title : TIER.firstOrMeta) * recency(r.updated, now)));
+    }
+    return hits.sort((a, b) => b.score - a.score);
+  }
+
+  private snippets(hits: (Hit & { rowid: number })[], expr: string) {
+    if (!hits.length) return;
+    const cols = [1, 2, 3, 4].map((i) => `snippet(fts, ${i}, char(1), char(2), '…', ${SNIPPET_TOKENS}) AS s${i}`).join(", ");
+    const rows = this.db.query(`SELECT rowid, ${cols} FROM fts WHERE fts MATCH ? AND rowid IN (${hits.map((h) => h.rowid).join(", ")})`).all(expr) as Record<string, any>[];
+    const by = new Map(rows.map((r) => [r.rowid as number, r]));
+    for (const h of hits) {
+      const r = by.get(h.rowid);
+      if (!r) continue;
+      let best = 0, n = 0;
+      for (const i of [1, 2, 3, 4]) {
+        const k = (String(r[`s${i}`] ?? "").match(/\x01/g) ?? []).length;
+        if (k > n) { n = k; best = i; }
+      }
+      if (!best) continue;
+      const { text, marks } = marked(String(r[`s${best}`]));
+      Object.assign(h, { snippet: text, marks, field: FIELDS[best] });
+    }
+  }
+
+  private hit(r: Row, score: number): Hit {
+    return {
+      id: r.id, title: r.title || "Untitled", ...(r.alt && { alt: r.alt }), when: r.updated, cwd: r.cwd, ...(r.repo && { repo: r.repo }),
+      branch: r.branch, backend: r.backend, score,
+    };
   }
 
   rows(backend?: string): Row[] {

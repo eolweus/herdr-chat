@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { HistoryIndex, claudeSaid, type Listed, type Source } from "../src/history-index";
+import { HistoryIndex, claudeSaid, parseQuery, type Listed, type Said, type Source } from "../src/history-index";
 
 const FIX = `${import.meta.dir}/fixtures/history`;
 const DAY = 86_400_000;
@@ -132,4 +132,121 @@ test("an unchanged transcript isn't read again", async () => {
   utimesSync(file("a"), past, past);
   await ix.refresh(true);
   expect(calls).toEqual([]);
+});
+
+// Chats whose words are given directly: `said` is the transcript, read whole.
+type Fake = { id: string; title: string; age?: number; cwd?: string; branch?: string; said?: [Said["role"], string][]; backend?: string };
+async function corpus(chats: Fake[], now = Date.now()) {
+  const dir = mkdtempSync(`${tmpdir()}/hc-history-`);
+  for (const c of chats) writeFileSync(`${dir}/${c.id}`, "");
+  const said = new Map(chats.map((c) => [c.id, (c.said ?? []).map(([role, text]) => ({ role, text }))]));
+  const by = (backend: string): Source => {
+    const mine = chats.filter((c) => (c.backend ?? "claude") === backend);
+    return {
+      backend, name: backend === "codex" ? "Codex" : "Claude",
+      list: async () => mine.map((c) => chat(c.id, c.title, { when: now - (c.age ?? 0) * DAY, cwd: c.cwd ?? "/work/misc", branch: c.branch ?? "main" })),
+      files: () => new Map(mine.map((c) => [c.id, `${dir}/${c.id}`])),
+      whole: (p) => said.get(p.slice(dir.length + 1)) ?? [],
+    };
+  };
+  const ix = index([by("claude"), by("codex")]);
+  await ix.refresh();
+  return ix;
+}
+const ids = (ix: HistoryIndex, q: string, o = {}) => ix.search(q, o).chats.map((c) => c.id);
+
+test("parseQuery: phrases, exclusions, operators, and a prefix only on the word being typed", () => {
+  expect(parseQuery('dependabot "one weekly" -waffles repo:titan by:antigravity bran')).toEqual({
+    parts: [
+      { text: "dependabot", neg: false, prefix: false },
+      { text: "one weekly", neg: false, prefix: false },
+      { text: "waffles", neg: true, prefix: false },
+      { text: "bran", neg: false, prefix: true },
+    ],
+    ops: { repo: "titan", by: "agy" },
+  });
+  expect(parseQuery("waf ").parts).toEqual([{ text: "waf", neg: false, prefix: false }]);
+  expect(parseQuery("w").parts).toEqual([{ text: "w", neg: false, prefix: false }]);
+  expect(parseQuery('a" OR NEAR( *').parts.map((p) => p.text)).toEqual(['a"', "OR", "NEAR("]);
+  expect(parseQuery("in:herdr-chat branch:feat/x").ops).toEqual({ repo: "herdr-chat", branch: "feat/x" });
+});
+
+test("what the person types is never FTS syntax", async () => {
+  const ix = await corpus([{ id: "a", title: "A", said: [["user", 'he said "OR" NEAR( the * end and ATL-9283 in main.js #4736']] }]);
+  for (const q of ['"OR"', "NEAR(", "*", "ATL-9283 ", "main.js ", "#4736 ", 'he said "OR ', "AND OR NOT "]) expect(() => ix.search(q)).not.toThrow();
+  expect(ids(ix, "ATL-9283 ")).toEqual(["a"]);
+  expect(ids(ix, "main.js ")).toEqual(["a"]);
+  expect(ids(ix, "#4736 ")).toEqual(["a"]);
+});
+
+test("a title match beats a first-prompt match beats a mention in the body, even when older", async () => {
+  const ix = await corpus([
+    { id: "body", title: "Coordinator", age: 0, said: [["user", "a long chat"], ["assistant", "we also touched geoserver once"]] },
+    { id: "first", title: "Something", age: 5, said: [["user", "geoserver is leaking, look into it"]] },
+    { id: "title", title: "GeoServer breach follow-up", age: 20, said: [["user", "start"]] },
+  ]);
+  expect(ids(ix, "geoserver ")).toEqual(["title", "first", "body"]);
+});
+
+test("words need not be adjacent, but adjacent beats scattered", async () => {
+  const ix = await corpus([
+    { id: "scattered", title: "titan Dependabot: one weekly PR", age: 0 },
+    { id: "adjacent", title: "Dependabot weekly grouping", age: 0 },
+  ]);
+  expect(ids(ix, "dependabot weekly")).toEqual(["adjacent", "scattered"]);
+});
+
+test("among equal matches the newer wins", async () => {
+  const ix = await corpus([{ id: "old", title: "Netlify DNS", age: 60 }, { id: "new", title: "Netlify DNS", age: 1, cwd: "/work/other" }]);
+  expect(ids(ix, "netlify")).toEqual(["new", "old"]);
+});
+
+test("waf doesn't match waffles once typed, searched matches search", async () => {
+  const ix = await corpus([{ id: "w", title: "Breakfast", said: [["user", "waffles and coffee"]] }, { id: "s", title: "S", said: [["user", "I searched everywhere"]] }]);
+  expect(ids(ix, "waf ")).toEqual([]);
+  expect(ids(ix, "waf")).toEqual(["w"]);
+  expect(ids(ix, "search ")).toEqual(["s"]);
+});
+
+test("any word is a fallback only when no chat has all of them, and its rows say so", async () => {
+  const ix = await corpus([{ id: "a", title: "Netlify DNS" }, { id: "b", title: "Rotate secrets" }]);
+  expect(ix.search("netlify rotate ").chats.map((c) => [c.id, c.partial]).sort()).toEqual([["a", true], ["b", true]]);
+  expect(ix.search("netlify dns ").chats.map((c) => [c.id, c.partial])).toEqual([["a", undefined]]);
+});
+
+test("typos and words cut mid-way find titles and folders when nothing else does", async () => {
+  const ix = await corpus([{ id: "a", title: "Dependabot weekly", cwd: "/work/terraform-modules" }, { id: "b", title: "Other" }]);
+  expect(ids(ix, "dependabto ")).toEqual(["a"]);
+  expect(ids(ix, "abot ")).toEqual(["a"]);
+  expect(ids(ix, "form-mod ")).toEqual(["a"]);
+  expect(ids(ix, "zzzz ")).toEqual([]);
+});
+
+test("excluded words and operators narrow the results", async () => {
+  const ix = await corpus([
+    { id: "a", title: "WAF logs", cwd: "/work/titan", branch: "main" },
+    { id: "b", title: "WAF rules", cwd: "/work/terraform-modules", branch: "feat/waf" },
+    { id: "c", title: "WAF codex", backend: "codex", cwd: "/work/titan" },
+  ]);
+  expect(ids(ix, "waf -rules").sort()).toEqual(["a", "c"]);
+  expect(ids(ix, "waf in:terraform")).toEqual(["b"]);
+  expect(ids(ix, "waf branch:feat")).toEqual(["b"]);
+  expect(ids(ix, "waf by:codex")).toEqual(["c"]);
+  expect(ids(ix, "waf", { filters: { backend: ["claude"] } }).sort()).toEqual(["a", "b"]);
+});
+
+test("the snippet comes from the best field, with the matched words marked", async () => {
+  const ix = await corpus([{ id: "a", title: "Plain", said: [["user", "hello"], ["assistant", "The   GuardDuty\nfindings are triaged now"]] }]);
+  const [c] = ix.search("guardduty findings ").chats;
+  expect(c!.field).toBe("assistant");
+  expect(c!.snippet).toBe("The GuardDuty findings are triaged now");
+  expect(c!.marks!.map(([a, b]) => c!.snippet!.slice(a, b))).toEqual(["GuardDuty", "findings"]);
+});
+
+test("an empty query lists the newest first, without scores", async () => {
+  const ix = await corpus([{ id: "old", title: "A", age: 3 }, { id: "new", title: "B", age: 1 }]);
+  const r = ix.search("  ");
+  expect(r.chats.map((c) => [c.id, c.score])).toEqual([["new", 0], ["old", 0]]);
+  expect(r.total).toBe(2);
+  expect(ix.search("", { limit: 1 })).toMatchObject({ total: 2, chats: [{ id: "new" }] });
 });
