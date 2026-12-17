@@ -22,6 +22,13 @@ function checks(rollup) {
   return "passed";
 }
 
+function cacheLine(c) {
+  if (!c) return null;
+  const end = c.at + c.ttl * 1000;
+  if (end <= Date.now()) return "cache expired";
+  return `cache till ${new Date(end).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : String(n));
 
 const PARTS = ["ansi4", "ansi2", "ansi3", "ansi5", "ansi6", "ansi1"];
@@ -213,7 +220,10 @@ export class Panel {
         .child(div().flex_1().text_size(12).text_color(t.dim).child(max && buffer ? `${fmt(Math.max(0, max - buffer - total))} until auto-compact` : ""))
         .child(div().id("compact").px(10).py(4).rounded(7).bg(t.raised).border_1().border_color(t.border).text_size(12)
           .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(compact).child("Compact session"))),
-      { extra: !isOpen("context") && max ? div().text_size(12).text_color(t.dim).child(`${pct}%`) : null });
+      { extra: h_flex().gap(8).text_size(12).text_color(t.dim)
+        .when(Boolean(cacheLine(a.cache)), (el) => el.child(div().id("cache-left").tooltip("The prompt cache makes the next message cheaper and faster; it lasts from Claude's last reply")
+          .child(cacheLine(a.cache))))
+        .when(!isOpen("context") && Boolean(max), (el) => el.child(div().child(`${pct}%`))) });
 
     const open = (cx, path, how) => { this.outMenu = null; openFile(cx, path, a.machine ?? null, { beside: a.pane ?? null, how }); };
     const choice = (id, label, path, how) => div().id(id).px(8).h(22).flex().items_center().rounded(5).border_1().border_color(t.border)

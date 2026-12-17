@@ -105,6 +105,8 @@ export type State = {
   mode: string;
   model: string;
   context: { used: number; max: number };
+  /** When the prompt cache was last written or read, and how long it lives. */
+  cache: { at: number; ttl: number } | null;
   queue: { id: string; text: string; images: number; priority: "now" | "next" | "later" }[];
   session: string | null;
   usage: Usage | null;

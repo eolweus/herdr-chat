@@ -481,3 +481,21 @@ group("unanswered questions", () => {
     expect(s.n.get("q:q1")).toMatchObject({ state: "withdrawn" });
   });
 });
+
+group("prompt cache", () => {
+  const start = (usage: Record<string, unknown>) => ({ type: "stream_event", event: { type: "message_start", message: { id: "m1", usage } } });
+
+  test("a 1-hour cache write starts an hour-long cache, and a later read keeps that TTL", () => {
+    const n = new Normalizer(cwd);
+    n.feed(start({ input_tokens: 5, cache_creation_input_tokens: 900, cache_creation: { ephemeral_1h_input_tokens: 900, ephemeral_5m_input_tokens: 0 } }));
+    expect(n.state.cache).toMatchObject({ ttl: 3600 });
+    n.feed(start({ input_tokens: 5, cache_read_input_tokens: 900 }));
+    expect(n.state.cache).toMatchObject({ ttl: 3600 });
+  });
+
+  test("a read with no known TTL shows nothing", () => {
+    const n = new Normalizer(cwd);
+    n.feed(start({ input_tokens: 5, cache_read_input_tokens: 900 }));
+    expect(n.state.cache).toBeNull();
+  });
+});

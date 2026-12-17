@@ -58,7 +58,7 @@ export const todosOf = (list: unknown): State["todos"] =>
   (Array.isArray(list) ? list : []).map((t: Msg) => ({ content: String(t.content ?? t.title ?? ""), status: String(t.status ?? "pending") }));
 
 export function newState(): State {
-  return { backend: "claude", caps: CAPS.claude!, busy: false, status: null, mode: "default", model: "", context: { used: 0, max: 0 }, queue: [], session: null, usage: null, commands: [], models: [], modes: null, mcp: [], remote: null, title: null, effort: null, worktree: false, ultracode: false, fast: false, outputs: [], related: [], tasks: [], prs: [], repos: [], first: null, memory: null, running: false, cleared: null, todos: [], suggestions: false, suggestion: null, goal: null, turnDiff: null };
+  return { backend: "claude", caps: CAPS.claude!, busy: false, status: null, mode: "default", model: "", context: { used: 0, max: 0 }, cache: null, queue: [], session: null, usage: null, commands: [], models: [], modes: null, mcp: [], remote: null, title: null, effort: null, worktree: false, ultracode: false, fast: false, outputs: [], related: [], tasks: [], prs: [], repos: [], first: null, memory: null, running: false, cleared: null, todos: [], suggestions: false, suggestion: null, goal: null, turnDiff: null };
 }
 
 function textOf(content: unknown): string {
@@ -279,6 +279,9 @@ export class Normalizer {
     if (!usage) return;
     const used = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     if (used) this.setState({ context: { ...this.state.context, used } });
+    const w = usage.cache_creation;
+    const ttl = w?.ephemeral_1h_input_tokens ? 3600 : w?.ephemeral_5m_input_tokens ? 300 : this.state.cache?.ttl;
+    if (ttl && (usage.cache_read_input_tokens || usage.cache_creation_input_tokens)) this.setState({ cache: { at: Date.now(), ttl } });
   }
 
   private stream(ev: Msg) {
