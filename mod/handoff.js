@@ -12,7 +12,7 @@ import { chatSnapshot } from "./chats.js";
 export const HANDOFF = "#a970ff";
 // Matches the sidebar: one-off handoffs purple, orchestrated teal, standalone neutral.
 const KIND_COLORS = { orchestrated: "#22a99a", standalone: "#8c929c" };
-const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
+export const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
 const KIND_NAMES = { orchestrated: "Orchestrated handoff", standalone: "Standalone handoff" };
 
 // install.sh always links handoff here; ssh commands don't get the login PATH.

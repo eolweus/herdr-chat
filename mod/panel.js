@@ -1,6 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, theme } from "herdr";
+import { agents, exec, focused, home, machines, panes, pickFiles, run, setShared, shared, theme } from "herdr";
+import { post } from "./engine.js";
+import { kindColor, openHandoff } from "./handoff.js";
 import { openFile } from "./filelinks.js";
 import { TERMINAL_APPS, terminalFor } from "./terminal.js";
 import { AGENTS, agentIcon, machineColor } from "./composer.js";
@@ -38,6 +40,7 @@ export class Panel {
     this.cx = cx;
     this.terms = new Map();
     this.prs = new Map();
+    this.sentLists = new Map();
     cx.timer.every(3000, () => this.poll());
     // Also redraws each second while tasks run, for their timers.
     cx.timer.every(TASK_POLL_MS, async (cx) => {
@@ -131,6 +134,21 @@ export class Panel {
         .finally(() => { next.busy = false; next.at = Date.now(); this.cx.notify(); });
     }
     return c?.data ?? null;
+  }
+
+  // The handoffs a chat started, from its machine's engine; refreshed while shown, less often over ssh.
+  sent(a) {
+    const key = `${a.machine ?? ""}/${a.key}`;
+    const c = this.sentLists.get(key);
+    if (!c || (!c.busy && Date.now() - c.at > (a.machine ? 60000 : 15000))) {
+      const next = { list: c?.list ?? [], at: Date.now(), busy: true };
+      this.sentLists.set(key, next);
+      post(a.machine ?? null, "/api/handoffs/sent", { key: a.key })
+        .then((r) => { next.list = r.sent ?? []; })
+        .catch(() => {})
+        .finally(() => { next.busy = false; next.at = Date.now(); this.cx.notify(); });
+    }
+    return c?.list ?? [];
   }
 
   render() {
@@ -360,7 +378,38 @@ export class Panel {
       .when(f.del > 0, (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(`-${f.del}`))))),
       { extra: div().text_size(12).text_color(t.dim).child(`+${td.add} -${td.del}`) }) : null;
 
-    return root.child(env).when(Boolean(goal), (el) => el.child(goal)).when(Boolean(turn), (el) => el.child(turn)).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
+    const sent = a.key && !a.terminal ? this.sent(a) : [];
+    const live = shared("handoffs") ?? [];
+    const ago = (iso) => {
+      const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+      return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+    };
+    const stateOf = (h, l) => l?.status === "blocked" ? ["Needs you", t.blocked]
+      : l?.status === "working" ? ["Working…", t.working]
+      : h.status === "done" ? ["✓ Done", kindColor(h)]
+      : h.status === "failed" ? ["✗ Failed", t.ansi1]
+      : h.last?.result === "blocked" ? ["Asks this chat", t.blocked]
+      : h.status === "held" ? ["Held for approval", t.blocked]
+      : !h.replies ? ["No reply yet", t.dim] : ["Idle", t.dim];
+    const running = sent.filter((h) => !["done", "failed", "rejected", "closed", "archived"].includes(h.status)).length;
+    const workers = sent.length ? section("handoffs", "Handoffs", () => body().children(sent.map((h, i) => {
+      const l = live.find((x) => x.id === h.id);
+      const [label, c] = stateOf(h, l);
+      const target = l ?? { key: `handoff:${h.id}`, machine: machines().some((m) => m.name === h.to) ? h.to : null, kind: h.kind };
+      return v_flex().id(`sent-${i}`).gap(2).px(6).py(4).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click(() => openHandoff(target, a.pane ?? null))
+        .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
+          .child(div().flex_none().size(7).rounded(4).bg(kindColor(h)))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(h.title || h.id))
+          .child(div().flex_none().text_size(11).text_color(machineColor(h.to) ?? t.dim).child(h.to))
+          .child(div().flex_none().text_size(11.5).text_color(c).child(label)))
+        .child(h_flex().gap(6).min_w(0).pl(15).text_size(11.5).text_color(t.dim)
+          .child(div().flex_none().child(ago(h.at)))
+          .when(h.quiet && !l?.status?.match(/working|blocked/), (el) => el.child(div().id(`quiet-${i}`).flex_none().text_color(t.blocked).tooltip("No word from it for over an hour").child("· quiet")))
+          .child(div().flex_1().min_w(0).truncate().child(h.last ? `· ${h.last.text}` : "· waiting for its first reply")));
+    })), { extra: div().text_size(12).text_color(t.dim).child(running ? `${running} open of ${sent.length}` : String(sent.length)) }) : null;
+
+    return root.child(env).when(Boolean(workers), (el) => el.child(workers)).when(Boolean(goal), (el) => el.child(goal)).when(Boolean(turn), (el) => el.child(turn)).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
       .when(Boolean(changes), (el) => el.child(changes)).when(Boolean(tasks), (el) => el.child(tasks));
   }
 }
