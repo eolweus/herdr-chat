@@ -351,7 +351,16 @@ export class Panel {
       .child(div().text_size(12).text_color(t.dim).child(`${fmt(g.tokensUsed)} tokens${g.tokenBudget ? ` of ${fmt(g.tokenBudget)}` : ""} · /goal pause, resume or clear`)),
       { extra: div().text_size(12).text_color(g.status === "active" ? t.working : t.dim).child(g.status) }) : null;
 
-    return root.child(env).when(Boolean(goal), (el) => el.child(goal)).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
+    const td = a.turnDiff;
+    const turn = td?.files?.length ? section("turn", "Changed this turn", () => body().children(td.files.map((f, i) => h_flex().id(`turn-${i}`).gap(10).items_center().min_w(0).text_size(12.5).py(2).rounded(6)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(f.path)
+      .on_click((_e, cx) => openFile(cx, f.path, a.machine ?? null, { beside: a.pane ?? null }))
+      .child(div().flex_1().min_w(0).truncate().child(f.path.split("/").pop()))
+      .when(f.add > 0, (el) => el.child(div().text_size(11.5).text_color(t.ansi2).child(`+${f.add}`)))
+      .when(f.del > 0, (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(`-${f.del}`))))),
+      { extra: div().text_size(12).text_color(t.dim).child(`+${td.add} -${td.del}`) }) : null;
+
+    return root.child(env).when(Boolean(goal), (el) => el.child(goal)).when(Boolean(turn), (el) => el.child(turn)).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
       .when(Boolean(changes), (el) => el.child(changes)).when(Boolean(tasks), (el) => el.child(tasks));
   }
 }
