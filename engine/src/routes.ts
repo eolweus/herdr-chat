@@ -177,7 +177,10 @@ export async function api(req: Request, path: string): Promise<Response> {
     await s.load();
     const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
     const space = b.space && messages.SPACE.test(String(b.space)) ? String(b.space) : undefined;
-    const member = b.job && messages.ID.test(String(b.job)) && messages.NAME.test(String(b.name ?? "")) ? { job: String(b.job), name: String(b.name) } : {};
+    // The signed handoff is the authority on its board name and job, whatever the listener passed.
+    const signed = messages.get(String(b.id));
+    const job = signed?.job ?? b.job, name = signed?.name ?? b.name;
+    const member = job && messages.ID.test(String(job)) && messages.NAME.test(String(name ?? "")) ? { job: String(job), name: String(name) } : {};
     s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(b.message ? { message: String(b.message).slice(0, 20000) } : {}), ...(space ? { space } : {}), kind, ...member, result: null, report: null };
     if (panes[key]) for (const k of ["closing", "closed", "reopened"] as const) delete panes[key][k];
     remember(s);

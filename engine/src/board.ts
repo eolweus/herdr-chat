@@ -267,13 +267,23 @@ export function receivePost(from: string, m: Msg) {
   } catch (e: any) { return { error: String(e?.message ?? e) }; }
 }
 
+// A listener from before boards started workers without their name and job; the signed handoff has them.
+function member<T extends { id: string; from: string; job?: string; name?: string; left?: string }>(h: T | null | undefined): T | null {
+  if (!h) return null;
+  if (!h.job || !h.name) {
+    const e = messages.get(h.id);
+    if (e?.job && e.name && e.from === h.from && e.job !== h.left) Object.assign(h, { job: e.job, name: e.name });
+  }
+  return h.job && h.name ? h : null;
+}
+
 // Only the machine that sent a chat's handoff may wake it, and a worker's words come with the worker's own signature.
 export function receiveWake(from: string, m: Msg) {
   if (!shape(m) || m.board !== "wake") return { error: "not a board mention" };
   if (machineOf(m.from) !== from || machineOf(m.to) !== me()) return { error: "sender or receiver doesn't match the hub's" };
   if (!verifyFrom(from, messages.unsigned(m), m.sig)) return refuse(from, m, `signature from ${from} doesn't verify`);
-  const h = panes[keyOf(m.to)]?.handoff;
-  if (!h || !h.job || h.job !== m.job || h.from !== m.from) return refuse(from, m, "a mention for a chat that board didn't start");
+  const h = member(sessions.get(keyOf(m.to))?.handoff ?? panes[keyOf(m.to)]?.handoff);
+  if (!h || h.job !== m.job || h.from !== m.from) return refuse(from, m, "a mention for a chat that board didn't start");
   if (m.orig) {
     const o = m.orig;
     if (!shape(o) || o.board !== "post" || o.job !== m.job || o.body !== m.body || !verifyFrom(machineOf(o.from), messages.unsigned(o), o.sig)) return refuse(from, m, "a mention whose author's post doesn't verify");
@@ -304,7 +314,7 @@ export function roles(key: string): Role[] {
   const out: Role[] = [];
   const own = openJobOf(addrOf(key));
   if (own) out.push({ job: own.id, name: "coordinator", coord: own.coord, addr: own.coord, hops: 0 });
-  const h = sessions.get(key)?.handoff ?? panes[key]?.handoff;
+  const h = member(sessions.get(key)?.handoff ?? panes[key]?.handoff);
   if (h?.job && h.name && !panes[key]?.closed) out.push({ job: h.job, name: h.name, coord: h.from, addr: addrOf(key), hops: messages.get(h.id)?.hops ?? 0, handoff: h.id });
   return out;
 }
@@ -356,7 +366,7 @@ function drop(jobId: string, name: string, why: string) {
 }
 
 function forget(key: string, jobId: string) {
-  for (const h of [sessions.get(key)?.handoff, panes[key]?.handoff]) if (h?.job === jobId) { delete h.job; delete h.name; }
+  for (const h of [sessions.get(key)?.handoff, panes[key]?.handoff]) if (h?.job === jobId) { delete h.job; delete h.name; h.left = jobId; }
   savePanes();
 }
 
@@ -467,7 +477,7 @@ async function boardRead(from: string, p: any) {
 function boardStatus(from: string, p: any) {
   const members: Record<string, string> = {};
   for (const [key, pane] of Object.entries(panes)) {
-    const h = pane.handoff;
+    const h = member(sessions.get(key)?.handoff ?? pane.handoff);
     if (h?.job && h.job === p?.job && h.name && machineOf(h.from) === from) members[h.name] = pane.closed ? "closed" : sessions.get(key)?.activity ?? "idle";
   }
   return { members };

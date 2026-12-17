@@ -261,3 +261,14 @@ test("only the worker's own machine can make it leave", async () => {
   expect(board._test.boardLeave("munin", { job, as: addr })).toEqual({ ok: true });
   expect(board.roster(job).map((m) => m.name)).toEqual(["coordinator"]);
 });
+
+test("a worker started without its board fields gets them from the signed handoff", async () => {
+  const key = `coord-${++n}`;
+  const coord = fake(key);
+  const msg = await board.handoff({ to: "mac", body: "work", title: "old", parent: key, from: `chat:${key}`, name: "old-listener" });
+  const w = fake(`handoff:${msg.id}`, { id: msg.id, title: "old", from: `mac/chat:${key}`, kind: "once" });
+  await board.post(`handoff:${msg.id}`, "@coordinator [done] made it");
+  await tick();
+  expect(coord.prompts[0]).toContain("from @old-listener on mac to @coordinator [done]");
+  expect(w.handoff.name).toBe("old-listener");
+});

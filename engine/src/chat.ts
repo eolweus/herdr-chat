@@ -10,7 +10,7 @@ export type Client = { send(o: unknown): void };
 
 export type HandoffKind = "once" | "orchestrated" | "standalone";
 export type Report = { status: "update" | "blocked" | "done" | "failed"; note: string; at: string };
-export type Handoff = { id: string; title: string | null; from: string; message?: string; space?: string; kind?: HandoffKind; job?: string; name?: string; result?: "done" | "failed" | null; report?: Report | null };
+export type Handoff = { id: string; title: string | null; from: string; message?: string; space?: string; kind?: HandoffKind; job?: string; name?: string; left?: string; result?: "done" | "failed" | null; report?: Report | null };
 
 export type Answer = {
   item: string;
