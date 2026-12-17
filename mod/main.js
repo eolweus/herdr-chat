@@ -7,6 +7,7 @@ import { Buffer } from "buffer";
 import { CodeCache } from "./markdown.js";
 import { docQuote, docRefs, findRef, openCompanion, replyOf } from "./docmark.js";
 import { tokenizeRefs, unflattenRefs } from "./refs.js";
+import { boardPost, insertMention, mentionMatches } from "./mention.js";
 import { loadBox, saveBox } from "./boxdraft.js";
 import { stripTabDocs, tabDocs } from "./tabdocs.js";
 import { chatMenu, noteRightPress, openChatMenu, takeRightPress } from "./chatmenu.js";
@@ -997,16 +998,17 @@ export default class HerdrChat extends View {
     this.submit(cx, later ? "later" : undefined);
   }
 
-  // The "/word" being typed at the cursor, at the start or after a space.
+  // The "/word" or "@name" being typed at the cursor, at the start or after a space.
   slashToken() {
     const at = this.input.selected_range().start;
-    const m = this.input.value().slice(0, at).match(/(?:^| )\/(\S*)$/);
-    return m ? { start: at - m[1].length - 1, end: at, q: m[1] } : null;
+    const m = this.input.value().slice(0, at).match(/(?:^| )([/@])(\S*)$/);
+    return m ? { start: at - m[2].length - 1, end: at, q: m[2], sigil: m[1] } : null;
   }
 
   commandMatches() {
     const tok = this.slashToken();
     if (!tok || tok.start === this.dismissed) return [];
+    if (tok.sigil === "@") return mentionMatches(this, tok.q);
     const q = tok.q.toLowerCase();
     const all = [...(this.state.commands ?? []).filter((c) => c.name !== "mcp" && c.name !== "btw" && c.name !== "model" && c.name !== "clear"), { name: "clear", description: "Start a new conversation in this pane; the old one stays in history", hint: "" }, { name: "model", description: `Switch model, or agent (${Object.values(AGENTS).join(", ")}) before the first message`, hint: "[model]" }, { name: "btw", description: "Ask on the side, in a read-only copy of this chat that doesn't interrupt it or end up in it (Cmd-;)", hint: "[question]" }, { name: "mcp", description: "Manage MCP servers", hint: "" }, { name: "restart-engine", description: "Restart a machine's chat engine, or all of them, copying the code there first if it's remote (stops running turns)", hint: "[machine|all]" }, { name: "since", description: `Turn the "Since you left" catch-up ${this.sinceOn() ? "off" : "on"} in all chats`, hint: "" }, { name: "vim", description: `Turn vim keys in this box ${this.vimOn() ? "off" : "on"}`, hint: "" }, { name: "reload", description: "Reopen this chat in the same pane so it picks up new herdr-chat code, or every chat (all) or every chat on a machine", hint: "[all|machine]" }, { name: "move", description: "Move this chat to another machine: the conversation continues there and this pane closes", hint: "<machine> [folder] [--force]" }];
     const list = all.filter((c) => !OURS[c.name] || this.has(OURS[c.name]) || (this.state.commands ?? []).some((x) => x.name === c.name));
@@ -1040,6 +1042,7 @@ export default class HerdrChat extends View {
 
   complete(cmd, cx) {
     const tok = this.slashToken();
+    if (cmd.mention) return tok && insertMention(this, tok, cmd, cx);
     const v = this.input.value();
     const head = (tok ? v.slice(0, tok.start) : "") + `/${cmd.name} `;
     this.input.set_value(head + (tok ? v.slice(tok.end) : ""));
@@ -1117,6 +1120,8 @@ export default class HerdrChat extends View {
       return this.restartEngine(m === undefined ? this.machine : machineOf(m), cx);
     }
     if (!this.ws || (!text && !this.attachments.length && !this.quotes.length)) return;
+    const post = !this.attachments.length && !this.quotes.length ? boardPost(this, text) : null;
+    if (post) { this.send(post); this.clearInput(); return cx.notify(); }
     const encoding = this.attachments.filter((a) => a.data === null);
     if (encoding.length) return void cx.spawn(async (cx) => { await Promise.all(encoding.map((a) => a.ready)); this.submit(cx, priority); });
     const waiting = this.pending();

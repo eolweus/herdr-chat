@@ -1,0 +1,50 @@
+import { shared } from "herdr";
+import { boardFor } from "./board.js";
+import { chatRef, tokenizeRefs } from "./refs.js";
+import { localName } from "./machine.js";
+
+const LEAD = /^\s*((?:@[\w-]+[\s,]*)+)/;
+
+// Board members first, then any other open chat, which goes in as a reference its agent can read.
+export function mentionMatches(view, q) {
+  q = q.toLowerCase();
+  const b = boardFor(view.key, view.machine, () => view.cx?.notify());
+  const members = (b?.members ?? []).filter((m) => m.name !== b.me && m.status !== "closed").map((m) => ({
+    mention: "member", name: m.name,
+    description: [m.machine, m.status && m.status !== "unknown" ? m.status : null, m.result].filter(Boolean).join(" · "),
+  }));
+  if (b?.me === "coordinator") members.push({ mention: "member", name: "all", description: "every worker on this chat's board" });
+  const seen = new Set();
+  const chats = Object.values(shared("herdr-chat:chats") ?? {}).filter((c) => {
+    const id = `${c?.machine ?? ""}|${c?.key}`;
+    if (!c?.key || c.key === view.key || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  }).map((c) => ({ mention: "chat", name: c.title || "untitled", description: `${c.machine ?? localName()} · ${c.folder ?? ""}`, chat: c }));
+  const hit = (x) => !q || x.name.toLowerCase().includes(q) || x.description.toLowerCase().includes(q);
+  const rank = (x) => (x.name.toLowerCase().startsWith(q) ? 0 : 1);
+  const sorted = (xs) => xs.filter(hit).sort((a, b) => rank(a) - rank(b));
+  return [...sorted(members), ...sorted(chats)].slice(0, 8);
+}
+
+export function insertMention(view, tok, pick, cx) {
+  const v = view.input.value();
+  const text = pick.mention === "member" ? `@${pick.name}` : chatRef(pick.chat);
+  const head = v.slice(0, tok.start) + text + " ";
+  view.input.set_value(head + v.slice(tok.end));
+  view.input.set_selected_range({ start: head.length, end: head.length });
+  if (pick.mention === "chat") tokenizeRefs(view.input);
+  view.commandAt = 0;
+  cx.notify();
+}
+
+// A message that starts by naming board members goes to the board, not to this chat's agent.
+export function boardPost(view, text) {
+  const b = boardFor(view.key, view.machine);
+  const lead = text.match(LEAD);
+  if (!b || !lead) return null;
+  const names = [...lead[1].matchAll(/@([\w-]+)/g)].map((x) => x[1].toLowerCase());
+  const known = new Set(b.members.map((m) => m.name));
+  const ok = names.every((n) => (n === "all" ? b.me === "coordinator" : known.has(n) && n !== b.me));
+  return ok ? { type: "board_post", text } : null;
+}
