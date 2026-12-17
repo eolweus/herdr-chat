@@ -5,14 +5,16 @@
 # ///
 """Hand tasks between machines through the herdr-chat engines.
 
-  handoff post --to <machine>[/agent|workspace] [--project P] [--worktree B [--base REF] [--bundle]]
+  handoff post --to <machine>[/agent|workspace] [--name N] [--project P] [--worktree B [--base REF] [--bundle]]
              [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
              [--space <space id or reference>]
              [--may-push] [--self-close] [BODY|-]
+  handoff post [--job ID] "@name … #12"      a post to this chat's board; it wakes only the @names it starts with
+  handoff board [--since N | --seq N | --all] [--job ID]
   handoff reply <id> --status update|blocked|done|failed [--attach FILE]... [BODY|-]
   handoff show <id>
   handoff wait <id>
-  handoff close <id>
+  handoff close <id> | @name | --all
   handoff ls [--all]
   handoff paths
   handoff listen
@@ -54,7 +56,7 @@ LONG = ("orchestrated", "standalone")
 # Long-lived handoffs report along the way; only done and failed end them.
 FINAL = ("done", "failed")
 MSG_FIELDS = ("id", "from", "to", "title", "project", "worktree", "re", "result", "created", "self_close", "close", "base",
-              "kind", "push", "repo", "hops", "legacy", "backend", "model", "space")
+              "kind", "push", "repo", "hops", "legacy", "backend", "model", "space", "job", "name", "board", "seq")
 
 
 def space_id(value):
@@ -253,7 +255,7 @@ def find_clone(slug, max_depth=5):
 
 
 def post(to, body, title=None, project=None, worktree=None, re_=None, result=None, attach=(), bundle=False, sender=None,
-         self_close=False, close=None, base=None, kind=None, push=False, backend=None, model=None, space=None):
+         self_close=False, close=None, base=None, kind=None, push=False, backend=None, model=None, space=None, name=None):
     chat, term, pane = (os.environ.get(k) for k in ("HERDR_CHAT_KEY", "HC_TERMINAL_ID", "HERDR_PANE_ID"))
     where = sender or (f"chat:{chat}" if chat else f"term:{term}" if term else pane)
     repo = origin_slug(Path(project).expanduser()) if project and Path(project).expanduser().is_dir() else None
@@ -270,7 +272,7 @@ def post(to, body, title=None, project=None, worktree=None, re_=None, result=Non
         r = engine("/api/messages/post", {
             "to": to, "body": body, "from": where, "title": title, "project": project, "worktree": worktree, "re": re_,
             "result": result, "attach": files, "self_close": bool(self_close), "close": close, "base": base, "kind": kind,
-            "push": bool(push), "repo": repo, "parent": chat, "backend": backend, "model": model, "space": space}, timeout=120)
+            "push": bool(push), "repo": repo, "parent": chat, "backend": backend, "model": model, "space": space, "name": name}, timeout=120)
     return Msg(r["msg"])
 
 
@@ -278,10 +280,27 @@ def read_body(arg):
     return sys.stdin.read() if arg in (None, "-") else arg
 
 
+def board_post(body, job=None):
+    key = os.environ.get("HERDR_CHAT_KEY")
+    if not key:
+        sys.exit("handoff: posts go to a chat's board, and this isn't a herdr-chat chat; give --to <machine> to hand work off")
+    try:
+        r = engine("/api/board/post", {"key": key, "text": body, "job": job}, timeout=30)
+    except RuntimeError as e:
+        sys.exit(f"handoff: {e}")
+    to = " ".join(f"@{n}" for n in r.get("at") or []) or "nobody (it wakes no one)"
+    num = f"#{r['seq']}" if r.get("seq") else "post (sending, the board's machine is unreachable)"
+    print(f"board {num} -> {to}")
+    if r.get("undelivered"):
+        print(f"not delivered to {' '.join('@' + n for n in r['undelivered'])}: workers have woken each other too often; the coordinator was told")
+
+
 def cmd_post(a):
     body = read_body(a.body)
     if not body.strip():
         sys.exit("empty body")
+    if not a.to:
+        return board_post(body, a.job)
     if a.self_close and a.kind != "once":
         sys.exit("--self-close is for one-off handoffs")
     if a.may_push and not a.worktree:
@@ -292,10 +311,12 @@ def cmd_post(a):
         # A follow-up carries its handoff's kind, so the reply to it is addressed the same way.
         kind = up.fm.get("kind") or "once"
     msg = post(a.to, body, title=a.title, project=a.project, worktree=a.worktree, attach=a.attach, bundle=a.bundle,
-               self_close=a.self_close, base=a.base, kind=kind, push=a.may_push, backend=a.backend, model=a.model, space=space_id(a.space))
+               self_close=a.self_close, base=a.base, kind=kind, push=a.may_push, backend=a.backend, model=a.model, space=space_id(a.space),
+               name=a.name)
     refused(msg)
     note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
-    print(f"posted {msg.fm['id']} -> {a.to}{note}")
+    member = f" as @{msg.fm['name']} (board #{msg.fm['seq']})" if msg.fm.get("name") and msg.fm.get("seq") else ""
+    print(f"posted {msg.fm['id']} -> {a.to}{member}{note}")
     if (to := a.to.split("/", 1)[0]) != me():
         print(f"if {to} is the machine running the Herdr app, the handoff waits for approval there")
 
@@ -308,6 +329,10 @@ def refused(msg):
 def cmd_reply(a):
     orig = find(a.id)
     body = read_body(a.body)
+    if (orig.fm.get("name") and not a.attach and not orig.fm.get("re")
+            and os.environ.get("HERDR_CHAT_KEY") == f"handoff:{orig.fm['id']}"):
+        tag = "" if a.status == "update" else f" [{a.status}]"
+        return board_post(f"@coordinator{tag} {body}")
     if orig.fm.get("re"):
         # A reply can't be replied to; the chat that sent it takes a follow-up in its handoff's kind instead.
         up = find_msg(orig.fm["re"])
@@ -336,12 +361,58 @@ def cmd_reply(a):
         print("this session closes once your turn ends")
 
 
-def cmd_close(a):
+def board_view(**q):
+    key = os.environ.get("HERDR_CHAT_KEY")
+    if not key:
+        sys.exit("handoff: this isn't a herdr-chat chat, so it has no board")
+    qs = "&".join(f"{k}={urllib.request.quote(str(v))}" for k, v in {"key": key, **q}.items() if v is not None)
     try:
-        r = engine("/api/handoffs/close", {"id": a.id})
+        return engine(f"/api/board?{qs}", timeout=40)
     except RuntimeError as e:
         sys.exit(f"handoff: {e}")
-    print(f"close {r['id']} -> {r['to']}: the session for {a.id} closes once its turn ends")
+
+
+def cmd_close(a):
+    ids = [a.id] if a.id and not a.id.startswith("@") else []
+    if a.all or (a.id or "").startswith("@"):
+        b = board_view()
+        workers = [m for m in b["members"] if m["name"] != "coordinator" and m.get("handoff") and m.get("status") != "closed"]
+        if a.id:
+            hit = [m for m in workers if m["name"] == a.id[1:]]
+            if not hit:
+                sys.exit(f"handoff: no open @{a.id[1:]} on this board; it has {', '.join('@' + m['name'] for m in workers) or 'no open workers'}")
+            workers = hit
+        ids = [m["handoff"] for m in workers]
+    if not ids:
+        sys.exit("handoff: close <id>, close @name, or close --all")
+    for i in ids:
+        try:
+            r = engine("/api/handoffs/close", {"id": i})
+        except RuntimeError as e:
+            print(f"handoff: {i}: {e}", file=sys.stderr)
+            continue
+        print(f"close {r['id']} -> {r['to']}: the session for {i} closes once its turn ends")
+
+
+def cmd_board(a):
+    b = board_view(job=a.job, since=a.since, seq=a.seq, limit=500 if a.all else None)
+    if a.since is None and a.seq is None:
+        title = f" {b['job']['title']}" if b["job"].get("title") else ""
+        state = " (finished)" if b["job"].get("finished") else " (closed)" if b["job"].get("closed") else ""
+        print(f"board {b['job']['id']}{title}{state}; you are @{b['me']}")
+        for m in b["members"]:
+            extra = f", {m['result']}" if m.get("result") else ""
+            print(f"  @{m['name']:<14} {m['machine']:<10} {m.get('status') or '?'}{extra}")
+        print()
+    cut = None if a.seq or a.all else 600
+    for p in b["posts"]:
+        to = " ".join("@" + n for n in p["at"]) or "nobody"
+        body = p["body"] if cut is None or len(p["body"]) <= cut else p["body"][:cut] + f"… (handoff board --seq {p['seq']})"
+        print(f"#{p['seq']} @{p['by']} -> {to}{' [' + p['tag'] + ']' if p.get('tag') else ''}  {p['created'][11:16]}\n{body}\n")
+    if not b["posts"]:
+        print("no posts" + (f" after #{a.since}" if a.since is not None else ""))
+    if b["posts"]:
+        print(f"(read up to #{b['head']}; run handoff board --since {b['head']} for what's new)")
 
 
 def cmd_paths(a):
@@ -395,7 +466,10 @@ def find_reply(msg_id):
 
 
 def cmd_wait(a):
-    find(a.id)
+    m = find(a.id)
+    if m.fm.get("name") and os.environ.get("HERDR_CHAT_KEY") and str(m.fm.get("from", "")).endswith(f"/chat:{os.environ['HERDR_CHAT_KEY']}"):
+        print(f"@{m.fm['name']} is on this chat's board: its posts to @coordinator arrive here by themselves, so there's nothing to wait for.")
+        return
     WAITING.mkdir(parents=True, exist_ok=True)
     marker = WAITING / a.id
     marker.write_text(str(os.getpid()))
@@ -416,8 +490,11 @@ def cmd_wait(a):
 def cmd_ls(a):
     for e in engine("/api/messages/list" + ("?all=1" if a.all else ""))["msgs"]:
         m = Msg(e)
+        if m.fm.get("board"):
+            continue
         flag = "✓" if m.signed else "✗"
         kind = f"[{m.fm['kind']}] " if m.fm.get("kind") and not m.fm.get("re") else ""
+        kind += f"@{m.fm['name']} " if m.fm.get("name") else ""
         held = f"  (held: {m.fm['held']})" if m.fm.get("status") == "held" else ""
         err = f"  ({m.fm['error']})" if m.fm.get("error") and m.fm.get("status") in ("sent", "fetching") else ""
         # Closing stamps the handoff closed but leaves the status its listener last set.
@@ -462,10 +539,37 @@ def notify(title, body=""):
     run("herdr", "notification", "show", title, "--body", body[:300], "--sound", "request", check=False)
 
 
+def board_brief(m):
+    post = f"`{HANDOFF_CMD} post \"@coordinator …\"`"
+    lines = [f"You are @{m.fm['name']} on the board of the chat that handed you this. Post to it with {post}: a post wakes only "
+             "the members named at its start, so name whoever must act, and nobody for a note. Cite earlier posts as #12 instead "
+             f"of repeating them. `{HANDOFF_CMD} board` shows the members and recent posts, `--since N` what's new, `--seq N` one "
+             "post in full. Mentions from the board arrive here as messages starting \"Board #N\"."]
+    kind = kind_of(m)
+    if kind == "orchestrated":
+        lines.append("This is a long-lived task the coordinator steers. Post to @coordinator whenever something they should know "
+                     "changes, not only at the end: a part finished, a PR opened, updated or merged, CI or a review needing action. "
+                     "Start the post with [blocked] when you need a decision, then wait; with [done] or [failed] when the whole task "
+                     "is finished. Don't report routine progress. Stay available after [done]: the coordinator closes this session.")
+    elif kind == "standalone":
+        lines.append("This is a long-lived task you own; the coordinator only started it. Ask the person in this chat, not the "
+                     "coordinator, when you need a decision. Post milestones to @coordinator (they don't answer) and "
+                     "`@coordinator [done] <summary>` when it is finished. The person closes this session.")
+    else:
+        lines.append("When finished, post `@coordinator [done] <summary>`, or [failed] saying why.")
+        lines.append("This session closes automatically after [done], so make that post your last action." if m.fm.get("self_close")
+                     else "After [done], stay available: the coordinator may follow up here and closes this session when finished.")
+    lines.append(f"Posts carry no files. To send files, run `{HANDOFF_CMD} reply {m.fm['id']} --status <update|blocked|done|failed> "
+                 "--attach FILE \"<summary>\"`; it lands on the board as your post.")
+    return lines
+
+
 def preamble(m):
     lines = [f"Handoff {m.fm['id']} from {m.fm['from']}."]
     if m.fm.get("files"):
         lines.append(f"Files ({', '.join(m.fm['files'])}): {files_ref(m) or 'not here yet'}")
+    if m.fm.get("name") and m.fm.get("job"):
+        return finish_preamble(m, lines + board_brief(m))
     reply = f"`{HANDOFF_CMD} reply {m.fm['id']} --status <status> \"<summary>\"`"
     files = "Attach result files with --attach FILE (repeat it for each)."
     kind = kind_of(m)
@@ -489,6 +593,10 @@ def preamble(m):
             lines.append("This session closes automatically after a `done` reply, so make that reply your last action.")
         else:
             lines.append("After replying, stay available: the sender may follow up here and closes this session when finished.")
+    return finish_preamble(m, lines)
+
+
+def finish_preamble(m, lines):
     if m.fm.get("local_project"):
         lines.append(f"The project {m.fm['project']} is at {m.fm['local_project']} on this machine.")
     if m.fm.get("project_missing"):
@@ -637,6 +745,7 @@ def launch_chat(m, signed):
     cwd = engine_cwd(m, local_project(m))
     engine("/api/handoff", {"key": key, "cwd": cwd, "id": str(m.fm["id"]), "title": m.fm.get("title"), "from": str(m.fm["from"]),
                             "message": m.body.strip(), "kind": m.fm.get("kind") or "once", "backend": m.fm.get("backend"), "model": m.fm.get("model"), "space": m.fm.get("space"),
+                            "job": m.fm.get("job"), "name": m.fm.get("name"),
                             "mode": "auto" if signed else "default", "text": kickoff(m, signed)})
     m.set(pane=f"chat:{key}", terminal=None)
     return f"chat:{key}"
@@ -807,7 +916,9 @@ def main():
     p = argparse.ArgumentParser(prog="handoff", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("post")
-    s.add_argument("--to", required=True)
+    s.add_argument("--to", help="a machine to hand work to; without it, the post goes to this chat's board")
+    s.add_argument("--name", help="the worker's name on the board (default: from --title)")
+    s.add_argument("--job", help="which board, when this chat is on two")
     s.add_argument("--title")
     s.add_argument("--project")
     s.add_argument("--worktree")
@@ -837,8 +948,15 @@ def main():
     s.add_argument("id")
     s.set_defaults(fn=cmd_wait)
     s = sub.add_parser("close")
-    s.add_argument("id")
+    s.add_argument("id", nargs="?", help="a handoff id, or @name on this chat's board")
+    s.add_argument("--all", action="store_true", help="every open worker on this chat's board")
     s.set_defaults(fn=cmd_close)
+    s = sub.add_parser("board", help="this chat's board: its members and posts")
+    s.add_argument("--since", type=int)
+    s.add_argument("--seq", type=int)
+    s.add_argument("--all", action="store_true")
+    s.add_argument("--job")
+    s.set_defaults(fn=cmd_board)
     s = sub.add_parser("ls")
     s.add_argument("--all", action="store_true")
     s.set_defaults(fn=cmd_ls)
