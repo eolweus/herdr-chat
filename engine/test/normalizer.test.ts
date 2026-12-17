@@ -430,3 +430,22 @@ test("TodoWrite sets the chat's todos, but a subagent's doesn't", () => {
   n.feed({ type: "assistant", parent_tool_use_id: "a1", message: { id: "m2", content: [{ type: "tool_use", id: "t2", name: "TodoWrite", input: { todos: [] } }] } });
   expect(n.state.todos).toEqual([{ content: "Plan", status: "completed" }, { content: "Build", status: "pending" }]);
 });
+
+group("usage-limit waits", () => {
+  test("a retry waiting on the usage limit says which limit and when it resets, once per reset", () => {
+    const n = new Normalizer(cwd);
+    const at = Math.floor(Date.now() / 1000) + 3600;
+    const retry = (attempt: number) => ({ type: "system", subtype: "api_retry", attempt, max_retries: 10, retry_delay_ms: 1000, error_status: 429, usage_limit: { rate_limit_type: "five_hour", resets_at: at } });
+    n.feed(retry(1));
+    n.feed(retry(2));
+    const notices = n.items.filter((i) => i.kind === "notice");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ level: "warning", text: expect.stringMatching(/^Waiting for your 5-hour usage limit, resets \d\d:\d\d$/) });
+  });
+
+  test("a plain retry keeps the generic notice", () => {
+    const n = new Normalizer(cwd);
+    n.feed({ type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, retry_delay_ms: 1000, error_status: 529 });
+    expect(n.items.at(-1)).toMatchObject({ kind: "notice", text: "API error, retrying (attempt 2)" });
+  });
+});

@@ -9,6 +9,16 @@ function hookDetail(msg: Msg) {
   return line ? `: ${line}` : "";
 }
 
+const LIMITS: Record<string, string> = { five_hour: "5-hour", seven_day: "weekly", seven_day_opus: "weekly Opus", seven_day_sonnet: "weekly Sonnet", overage: "extra usage" };
+
+export function usageWait(u: { rate_limit_type?: string; resets_at: number }, now = Date.now()) {
+  const at = new Date(u.resets_at * 1000);
+  const hm = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const when = at.getTime() - now > 20 * 3600_000 ? `${at.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}` : hm;
+  const limit = LIMITS[u.rate_limit_type ?? ""];
+  return `Waiting for your ${limit ? `${limit} ` : ""}usage limit, resets ${when}`;
+}
+
 // Why Claude refused to start, in words that say what to do. The CLI's own message follows.
 const STARTUP: Record<string, string> = {
   resume_target_not_found: "Couldn't find this conversation to resume, so your next message starts a new one",
@@ -179,6 +189,7 @@ export class Normalizer {
         if (msg.hook_event !== "SessionStart" || msg.outcome === "success") return;
         return this.notice("warning", `Your SessionStart hook "${msg.hook_name}" ${msg.outcome === "cancelled" ? "timed out" : "failed"}, so what it sets up may be missing${hookDetail(msg)}`);
       case "api_retry":
+        if (msg.usage_limit?.resets_at) return this.upsert({ id: `usage-wait:${msg.usage_limit.resets_at}`, kind: "notice", level: "warning", text: usageWait(msg.usage_limit) });
         return this.notice("warning", `API error, retrying (attempt ${msg.attempt ?? "?"})`);
       case "task_started":
         if (msg.task_type !== "mcp_task" || !msg.tool_use_id) return;
