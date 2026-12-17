@@ -1,5 +1,5 @@
 // Records raw `agy acp` traffic for a list of prompts: bun test/record-acp.ts <out.jsonl> <cwd> [mode] < prompts.txt
-// Prompts are separated by lines of "---". Permissions are allowed; questions get their first option.
+// Prompts are separated by lines of "---"; one starting "@steer <seconds>" goes in that long after the one before, mid-turn. Permissions are allowed.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { AcpClient } from "../src/acp";
 
@@ -28,11 +28,17 @@ c.onRequest = async (method, params) => {
 await c.initialize();
 const { sessionId } = await c.request("session/new", { cwd, mcpServers: [] });
 await c.request("session/set_mode", { sessionId, modeId: mode });
-for (const text of prompts) {
+let running: Promise<void> = Promise.resolve();
+for (const raw of prompts) {
+  const steer = raw.match(/^@steer (\d+)\s+([\s\S]*)$/);
+  const text = steer ? steer[2]! : raw;
+  if (steer) await Bun.sleep(Number(steer[1]) * 1000);
+  else await running;
   console.log(`> ${text.split("\n")[0]}`);
-  const r = await c.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
-  console.log(`  -> ${r.stopReason}`);
+  const turn = c.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }, 300_000).then((r) => console.log(`  -> ${r.stopReason}`));
+  running = steer ? Promise.all([running, turn]).then(() => {}) : turn;
 }
+await running;
 console.log(`session ${sessionId}`);
 c.kill();
 process.exit(0);

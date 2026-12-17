@@ -25,8 +25,8 @@ group("agy tools", () => {
 
   test("map to the Claude tools the pane draws", () => {
     expect(tools.map((t) => [t.name, t.status, t.verb, t.meta])).toEqual([
-      ["Bash", "ok", "Ran", "List files and search return"],
-      ["Read", "ok", "Read", "README.md"],
+      ["Bash", "ok", "Ran", "List files and search for return"],
+      ["Bash", "ok", "Ran", "Check all files and matches"],
       ["Read", "ok", "Read", "src/calc.py"],
       ["Write", "ok", "Wrote", "src/mul.py"],
       ["Edit", "ok", "Edited", "src/calc.py"],
@@ -88,7 +88,16 @@ test("agy's question is a card in place of the text it writes out, answered with
   expect(n.items.some((i) => i.kind === "tool")).toBe(false);
   expect(n.items.some((i) => i.kind === "text" && i.text.includes("Which colour"))).toBe(false);
   const q = n.items.find((i) => i.kind === "question");
-  expect(q).toMatchObject({ state: "pending", questions: [{ question: "Which colour do you prefer?", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] }] });
+  expect(q).toMatchObject({ state: "pending", questions: [{ question: "Which of these two colours do you prefer?", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] }] });
+});
+
+test("a message sent mid-turn carries the turn on: the command finishes and the reply follows both", () => {
+  const n = play("acp-agy-steer.jsonl");
+  const tools = n.items.filter((i) => i.kind === "tool");
+  expect(tools.map((t) => t.kind === "tool" && [t.name, t.status])).toEqual([["Bash", "ok"]]);
+  const said = n.items.filter((i) => i.kind === "text").map((i) => i.kind === "text" && i.text).join("");
+  expect(said).toContain("first-done");
+  expect(said).toContain("BANANA");
 });
 
 test("a PR agy makes with gh is found like Claude's", () => {
