@@ -94,13 +94,22 @@ function openChat(target, h, near) {
   run("tab.new", { mod: "herdr-chat", props: { key: target.key, machine: target.machine }, ...(space ? { space } : {}) });
 }
 
+const allQuoted = (s, flag) => [...s.matchAll(new RegExp(`${flag}\\s+(?:"([^"]*)"|'([^']*)'|(\\S+))`, "g"))].map((m) => m.slice(1).find((x) => x !== undefined));
+
+// One command can post several times; each post gets its own card, with its own --title when the command gives one per post.
 export function handoffCard(item, t, view) {
-  const posted = (item.result ?? "").match(/posted (\S+) -> (\S+)/);
+  const posts = [...(item.result ?? "").matchAll(/posted (\S+) -> (\S+)/g)];
+  if (posts.length < 2) return postCard(item, posts[0] ?? null, 0, t, view);
+  const titles = allQuoted(item.detail ?? "", "--title");
+  return v_flex().w_full().children(posts.map((p, k) => postCard(item, p, k, t, view, titles.length === posts.length ? titles[k] : null)));
+}
+
+function postCard(item, posted, k, t, view, ownTitle) {
   const id = posted?.[1] ?? null;
   const to = posted?.[2] ?? quoted(item.detail ?? "", "--to") ?? "?";
   const target = postTarget(id, to);
   const h = target.followUp ? live().find((x) => x.key === target.key) ?? null : id ? live().find((x) => x.id === id) ?? null : null;
-  const title = quoted(item.detail ?? "", "--title") ?? (target.followUp ? null : h?.title) ?? "Handoff";
+  const title = (ownTitle === undefined ? quoted(item.detail ?? "", "--title") : ownTitle) ?? (target.followUp ? null : h?.title) ?? "Handoff";
   const chat = (target.followUp ? chatTitle(target.key) : null) ?? h?.name ?? h?.title ?? (target.followUp ? target.key : null);
   const machine = h?.label ?? target.name;
   const pending = item.status === "running" || item.status === "waiting";
@@ -108,7 +117,7 @@ export function handoffCard(item, t, view) {
   const c = kindColor(h ?? { kind: quoted(item.detail ?? "", "--kind") });
   const canOpen = !pending && !failed && Boolean(target.key);
   return h_flex().w_full().px(22).py(5).child(
-    h_flex().id(`handoff-${item.id}`).w_full().gap(8).items_center().px(12).py(8).rounded(10)
+    h_flex().id(`handoff-${item.id}-${k}`).w_full().gap(8).items_center().px(12).py(8).rounded(10)
       .border_1().border_color(c + "66").bg(c + "12")
       .when(canOpen, (el) => el.cursor_pointer().hover((s) => s.bg(c + "24")).on_click(() => openChat(target, h, view.pane)))
       .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
@@ -118,7 +127,7 @@ export function handoffCard(item, t, view) {
         .child(div().truncate().text_size(13).text_color(t.foreground).child(title))
         .when(Boolean(chat) && chat !== title, (el) => el.child(div().truncate().text_size(11.5).text_color(t.dim).child(`in the chat “${chat}”`))))
       .when(!pending && !failed && (Boolean(h) || !target.key || target.key.startsWith("handoff:")), (el) => el.child(state(h, t)))
-      .when(Boolean(h), (el) => el.child(doneButton(`handoff-done-${item.id}`, h, t)))
+      .when(Boolean(h), (el) => el.child(doneButton(`handoff-done-${item.id}-${k}`, h, t)))
       .when(canOpen, (el) => el.child(div().flex_none().text_size(12).text_color(t.accent).child(h || !target.key.startsWith("handoff:") ? "Open chat ›" : "Reopen chat ›"))));
 }
 
