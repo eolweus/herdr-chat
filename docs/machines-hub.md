@@ -48,29 +48,29 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 
 ## Chat backends
 
-herdr-chat is model-agnostic. Claude runs through the Agent SDK, Antigravity through ACP (`agy acp`), and ChatGPT through Codex's ACP adapter (`codex-acp`). Antigravity and Codex share the ACP plumbing (`acp.ts`, `acp-feed.ts`, `acp-session.ts`); what differs between them is one `AcpKind` each. Everything in this doc talks to the engine, never to a backend, so a new backend gets all of it by meeting one contract.
+herdr-chat is model-agnostic. Claude runs through the Agent SDK, Antigravity through ACP (`agy acp`), and ChatGPT through Codex's own app-server protocol (`codex app-server`, in `engine/src/codex/`). All three sessions share `ChatSession` (`chat.ts`); ACP and Codex share the JSON-RPC client (`rpc.ts`). Everything in this doc talks to the engine, never to a backend, so a new backend gets all of it by meeting one contract.
 
 ### The contract
 
 | Every backend must | Claude | Antigravity | ChatGPT (Codex) |
 |---|---|---|---|
-| Start and resume a chat with a folder and environment | Agent SDK | ACP | ACP: an installed `codex-acp`, else `bun x @agentclientprotocol/codex-acp@2.15.0`, pinned (or `HERDR_CHAT_CODEX_ACP`). It signs in after `initialize` (the `codex login` ChatGPT account, else an API key from the environment), then `session/new`, `session/load` the first time, `session/resume` after |
-| Stream the chat as the engine's items | yes | yes | yes; its tool calls come as argv (`bash -lc …`) and its output as a JSON string, both mapped like agy's |
-| `read(session)`: a past chat as items, without keeping anything running | transcript files, no CLI | `session/load`, then exit | `session/load`, then exit |
-| `past(folder)` and `grep(text)`: list and search its chats | yes | yes | `past`: `session/list`, filtered by folder. `grep`: the engine searches Codex's rollout files (`~/.codex/sessions`), since `session/list` has no text search |
-| Route every tool permission request through the engine | `canUseTool` | `request_permission` | `request_permission` |
+| Start and resume a chat with a folder and environment | Agent SDK | ACP | `codex app-server` from the installed `codex` (or `HERDR_CHAT_CODEX`), using its `codex login` account or an API key. `thread/start`, `thread/resume`, then `turn/start` per message and `turn/steer` mid-turn |
+| Stream the chat as the engine's items | yes | yes | yes; commands (unwrapped from `zsh -lc`), file changes with their diffs, MCP and web calls, plan-mode questions, the plan as todos |
+| `read(session)`: a past chat as items, without keeping anything running | transcript files, no CLI | `session/load`, then exit | `thread/read`, then exit |
+| `past(folder)` and `grep(text)`: list and search its chats | yes | yes | `past`: `thread/list` by folder, without spawned agents. `grep`: the engine searches Codex's rollout files (`~/.codex/sessions`), since `thread/list` has no text search |
+| Route every tool permission request through the engine | `canUseTool` | `request_permission` | command, file-change and permission approvals, `requestUserInput`, MCP elicitation |
 | Take an opening note (moved machines, started by a handoff from X) | yes | yes | yes |
 
-Codex's approval presets show as the nearest Claude Code modes: Read Only as Manual, Default (workspace edits and sandboxed commands) as Accept edits, Full Access as Bypass permissions. A handoff that asks for auto mode gets Default. Its models and reasoning levels come from `codex-acp`. Codex offers the model in `~/.codex/config.toml` even when the account can't use it; a ChatGPT login can't use `gpt-5.3-codex`, and a turn on it ends with Codex's error, so pick another model in the pane or the config. When Codex isn't signed in, a turn ends with "Run `codex login` on <machine>".
+Codex's settings show as Claude Code modes: Manual is read-only and asks, Accept edits writes the workspace, Auto adds Codex's auto review, Plan is its plan collaboration mode, Bypass permissions is full access that never asks. Its models, reasoning levels and skills come from the app-server. `/review`, `/goal` and `/compact` run Codex's own review, goal and compaction. When Codex isn't signed in, a turn ends with "Run `codex login` on <machine>".
 
 ### Capabilities
 
-Each backend declares what else it has in `engine/src/caps.ts`. Every chat's state carries its backend's set as `caps`, and `GET /api/agents` lists each backend with its name, whether this machine can run it (Claude: its binary is installed; Codex: `codex-acp` or a login; Antigravity: `agy`), and its set. The pane shows a feature only when the chat's backend has it.
+Each backend declares what else it has in `engine/src/caps.ts`. Every chat's state carries its backend's set as `caps`, and `GET /api/agents` lists each backend with its name, whether this machine can run it (Claude: its binary is installed; Codex: `codex` and a login; Antigravity: `agy`), and its set. The pane shows a feature only when the chat's backend has it.
 
 | Capability | Claude | Antigravity | Codex |
 |---|---|---|---|
 | `autoChecks`: auto mode's per-action checks | yes | agy's auto mode | Codex's auto review |
-| `elicitation`: MCP servers asking for input | yes | no | no |
+| `elicitation`: MCP servers asking for input | yes | no | yes |
 | `rewind`: forks, rewinding a chat and its files | yes | no | no |
 | `compaction` | yes | `/compact` | `/compact` |
 | `side`: `/btw` side chats | yes | no | no |
@@ -78,7 +78,7 @@ Each backend declares what else it has in `engine/src/caps.ts`. Every chat's sta
 | `thinking`: thinking levels | yes | `thought_level` | `reasoning_effort` |
 | `limits`: plan usage limits | yes | `agy -p /usage` | no |
 | `webSearch` | yes | yes (browser agent) | yes (Codex's web search) |
-| `mcp`: managing MCP servers from the pane | yes | no | no |
+| `mcp`: managing MCP servers from the pane | yes | no | yes |
 | `remote`: Remote Control | yes | per machine | no |
 | `move`: `/move` to another machine | yes | no | no |
 | `worktree`: start in a new worktree | yes | no | no |
