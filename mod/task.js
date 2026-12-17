@@ -137,8 +137,9 @@ export function taskBody(feed, t, { size = 13.5 } = {}) {
   else if (d.kind === "log") {
     const out = clean(d.output).replace(/\n+$/, "");
     content = v_flex().gap(8)
+      .when(Boolean(d.command), (el) => el.child(commandBox(d.command, t)))
       .when(Boolean(d.truncated), (el) => el.child(div().text_size(11).text_color(t.dim).child(`Last 8 KB of ${kb(d.total)}`)))
-      .child(out ? div().font_family(settings().font_family).text_size(12).text_color(t.foreground).child(out) : note("No output yet"));
+      .child(out ? div().font_family(settings().font_family).text_size(12).text_color(t.foreground).child(out) : note(/(^|[\s;&|])1?>>?\s*[^\s&]/.test(d.command ?? "") ? "No output yet. The command writes its output to a file." : "No output yet"));
   } else if (d.kind === "agent") {
     content = v_flex().gap(10).children(d.items.map((i, n) => {
       if (i.kind === "user") return div().px(12).py(8).rounded(10).bg(t.surface).border_1().border_color(t.border).text_size(12.5).text_color(t.muted)
@@ -150,9 +151,15 @@ export function taskBody(feed, t, { size = 13.5 } = {}) {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(i.meta ?? ""));
     }))
       .when(!d.items.length, (el) => el.child(note("The agent hasn't written anything yet")));
-  } else content = note(feed.running() ? "This kind of task has no output to show; it's still running." : "Nothing to show for this task.");
+  } else if (d.command) content = v_flex().gap(8).child(commandBox(d.command, t)).child(note(feed.running() ? "Its output isn't available here; it's still running." : "Nothing more to show for this task."));
+  else content = note(feed.running() ? "This kind of task has no output to show; it's still running." : "Nothing to show for this task.");
   return v_flex().id(`task-body-${feed.ref.id}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(feed.scroll).px(14).py(12)
     .child(content).child(div().h(1).flex_none());
+}
+
+function commandBox(command, t) {
+  return div().px(12).py(8).rounded(10).bg(t.surface).border_1().border_color(t.border)
+    .font_family(settings().font_family).text_size(12).text_color(t.muted).child(`$ ${command.slice(0, 3000)}`);
 }
 
 // In the chat's own space, beside the chat's tab.
