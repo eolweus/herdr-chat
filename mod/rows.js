@@ -5,7 +5,7 @@ import { quoteBlock, splitQuotes } from "./quote.js";
 import { refPills, userText } from "./refs.js";
 import { stripTabDocs } from "./tabdocs.js";
 import { referencesRow } from "./docmark.js";
-import { handoffReport, kickoff, kickoffRow, reportRow } from "./handoff.js";
+import { boardRow, boardWake, handoffReport, kickoff, kickoffRow, reportRow } from "./handoff.js";
 
 const DIFF_TOOLS = ["Edit", "MultiEdit", "Write"];
 const QUIET_TOOLS = ["Edit", "MultiEdit", "Write", "Read", "NotebookEdit", "TodoWrite"];
@@ -124,6 +124,8 @@ export function userRow(item, t, view) {
   if (k) return row().items_end().pt(10).pb(2).child(kickoffRow(item, k, t, view));
   const r = handoffReport(item);
   if (r) return row().items_end().pt(10).pb(2).child(reportRow(item, r, t, view));
+  const b = boardWake(item);
+  if (b) return row().items_end().pt(10).pb(2).child(boardRow(item, b, t, view));
   const c = view.confirm?.id === item.id ? view.confirm : null;
   const { quotes, body: full } = splitQuotes(item.text);
   const body = stripTabDocs(full);

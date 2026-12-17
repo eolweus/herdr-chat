@@ -298,3 +298,25 @@ function attachments(item, r, t, view) {
     }))
     .when(!dir, (el) => el.child("· not fetched yet"));
 }
+
+const BOARD = /^Board #(\d+) from @([\w-]+) on (\S+?)(?: to ((?:@[\w-]+ ?)+))?(?: \[(\w+)\])?:\n\n([\s\S]*)$/;
+const BOARD_TAG = { done: "✓ Done", failed: "✗ Failed", blocked: "Needs you", stall: "Stalled" };
+
+export function boardWake(item) {
+  const m = item.kind === "user" ? item.text?.trim().match(BOARD) : null;
+  return m ? { seq: Number(m[1]), by: m[2], machine: m[3], to: (m[4] ?? "").trim(), tag: m[5] ?? null, body: m[6].trim() } : null;
+}
+
+export function boardRow(item, b, t, view) {
+  const c = b.by === "board" ? t.blocked : KIND_COLORS.orchestrated;
+  const sc = { blocked: t.blocked, stall: t.blocked, failed: t.ansi1, done: c }[b.tag] ?? t.muted;
+  return v_flex().id(`board-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(c)
+    .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
+      .child(div().flex_none().font_bold().text_color(c).child(`#${b.seq}`))
+      .child(div().flex_none().font_semibold().text_color(c).child(b.by === "board" ? "The board" : `@${b.by}`))
+      .when(b.by !== "board", (el) => el.child(chip(b.machine, color(b.machine, t))))
+      .when(Boolean(b.to), (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(`→ ${b.to}`)))
+      .child(div().flex_1())
+      .when(Boolean(b.tag), (el) => el.child(chip(BOARD_TAG[b.tag] ?? b.tag, sc))))
+    .child(markdown(`board-${item.id}`, b.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }));
+}
