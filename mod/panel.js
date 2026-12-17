@@ -4,8 +4,10 @@ import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, 
 import { openFile } from "./filelinks.js";
 import { TERMINAL_APPS, terminalFor } from "./terminal.js";
 import { AGENTS, agentIcon, machineColor } from "./composer.js";
-import { details } from "./chats.js";
+import { chatSnapshot, details } from "./chats.js";
+import { machineOf } from "./machine.js";
 import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
+import { boardFor } from "./board.js";
 
 const DOCS = /\.(md|markdown|html?|pdf)$/i;
 
@@ -351,6 +353,30 @@ export class Panel {
       .child(div().text_size(12).text_color(t.dim).child(`${fmt(g.tokensUsed)} tokens${g.tokenBudget ? ` of ${fmt(g.tokenBudget)}` : ""} · /goal pause, resume or clear`)),
       { extra: div().text_size(12).text_color(g.status === "active" ? t.working : t.dim).child(g.status) }) : null;
 
+    const bd = a.key && !a.terminal ? boardFor(a.key, a.machine ?? null, () => this.cx?.notify()) : null;
+    const dotColor = (st) => ({ working: t.working, blocked: t.blocked, idle: t.done, closed: t.dim }[st] ?? t.dim);
+    const goTo = (m) => {
+      const { chats, ps } = chatSnapshot();
+      const p = ps.find((x) => x.mod === "herdr-chat" && chats[x.pane]?.key === m.key && (chats[x.pane]?.machine ?? null) === machineOf(m.machine));
+      if (p) run("pane.focus", { pane: p.pane });
+    };
+    const short = (body) => body.replace(/^\s*(?:@[\w-]+[\s,]*)+/, "").replace(/^\s*\[\w+\]\s*/, "").replace(/\s+/g, " ").slice(0, 220);
+    const boardSec = bd ? section("board", "Board", () => body()
+      .child(h_flex().flex_wrap().gap(6).children(bd.members.filter((m) => m.name !== bd.me).map((m, i) => h_flex().id(`member-${i}`).gap(5).items_center().px(7).h(20).rounded(10)
+        .border_1().border_color(t.border).text_size(11.5).cursor_pointer().hover((s) => s.bg(t.hover))
+        .tooltip(`${m.machine} · ${m.status}${m.result ? ` · ${m.result}` : ""}`).on_click(() => goTo(m))
+        .child(div().size(7).rounded(4).bg(dotColor(m.status)))
+        .child(div().text_color(m.status === "closed" ? t.dim : t.foreground).child(`@${m.name}`)))))
+      .children(bd.posts.slice(-8).map((p) => v_flex().id(`post-${p.seq}`).gap(2).min_w(0).text_size(12)
+        .child(h_flex().gap(6).items_center().min_w(0)
+          .child(div().flex_none().font_semibold().text_color(t.accent).child(`#${p.seq}`))
+          .child(div().min_w(0).truncate().text_color(t.muted).child(`@${p.by}${p.at.length ? ` → ${p.at.map((n) => `@${n}`).join(" ")}` : ""}`))
+          .child(div().flex_1())
+          .when(Boolean(p.tag), (el) => el.child(div().flex_none().text_size(11).text_color(p.tag === "done" ? t.done : p.tag === "failed" ? t.ansi1 : t.blocked).child(p.tag)))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(since(Date.parse(p.created)))))
+        .child(div().text_color(t.foreground).child(short(p.body) || " ")))),
+      { extra: div().text_size(12).text_color(t.dim).child(bd.job.finished ? "finished" : bd.job.closed ? "closed" : `you are @${bd.me}`) }) : null;
+
     const td = a.turnDiff;
     const turn = td?.files?.length ? section("turn", "Changed this turn", () => body().children(td.files.map((f, i) => h_flex().id(`turn-${i}`).gap(10).items_center().min_w(0).text_size(12.5).py(2).rounded(6)
       .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(f.path)
@@ -360,7 +386,7 @@ export class Panel {
       .when(f.del > 0, (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(`-${f.del}`))))),
       { extra: div().text_size(12).text_color(t.dim).child(`+${td.add} -${td.del}`) }) : null;
 
-    return root.child(env).when(Boolean(goal), (el) => el.child(goal)).when(Boolean(turn), (el) => el.child(turn)).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
+    return root.child(env).when(Boolean(boardSec), (el) => el.child(boardSec)).when(Boolean(goal), (el) => el.child(goal)).when(Boolean(turn), (el) => el.child(turn)).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
       .when(Boolean(changes), (el) => el.child(changes)).when(Boolean(tasks), (el) => el.child(tasks));
   }
 }
