@@ -11,6 +11,7 @@
              [--may-push] [--self-close] [BODY|-]
   handoff post [--job ID] "@name … #12"      a post to this chat's board; it wakes only the @names it starts with
   handoff board [--since N | --seq N | --all] [--job ID]
+  handoff send <machine/chat:key | a copied reference> [--attach FILE]... [BODY|-]   a message straight into that chat
   handoff reply <id> --status update|blocked|done|failed [--attach FILE]... [BODY|-]
   handoff show <id>
   handoff wait <id>
@@ -254,8 +255,17 @@ def find_clone(slug, max_depth=5):
     return min(found, key=len) if found else None
 
 
+def chat_addr(value):
+    v = str(value or "").strip()
+    m = (re.search(r"herdr-ref ([\w.-]+)/chat:(\S+)", v) or re.search(r"herdr-ref chat ([\w.-]+):(\S+)", v)
+         or re.fullmatch(r"([\w.-]+)/chat:(\S+)", v))
+    if not m:
+        sys.exit("handoff: send takes a chat's address, like munin/chat:<key>, or its copied reference")
+    return f"{m.group(1)}/chat:{m.group(2)}"
+
+
 def post(to, body, title=None, project=None, worktree=None, re_=None, result=None, attach=(), bundle=False, sender=None,
-         self_close=False, close=None, base=None, kind=None, push=False, backend=None, model=None, space=None, name=None):
+         self_close=False, close=None, base=None, kind=None, push=False, backend=None, model=None, space=None, name=None, dm=False):
     chat, term, pane = (os.environ.get(k) for k in ("HERDR_CHAT_KEY", "HC_TERMINAL_ID", "HERDR_PANE_ID"))
     where = sender or (f"chat:{chat}" if chat else f"term:{term}" if term else pane)
     repo = origin_slug(Path(project).expanduser()) if project and Path(project).expanduser().is_dir() else None
@@ -272,7 +282,7 @@ def post(to, body, title=None, project=None, worktree=None, re_=None, result=Non
         r = engine("/api/messages/post", {
             "to": to, "body": body, "from": where, "title": title, "project": project, "worktree": worktree, "re": re_,
             "result": result, "attach": files, "self_close": bool(self_close), "close": close, "base": base, "kind": kind,
-            "push": bool(push), "repo": repo, "parent": chat, "backend": backend, "model": model, "space": space, "name": name}, timeout=120)
+            "push": bool(push), "repo": repo, "parent": chat, "backend": backend, "model": model, "space": space, "name": name, "dm": dm}, timeout=120)
     return Msg(r["msg"])
 
 
@@ -319,6 +329,19 @@ def cmd_post(a):
     print(f"posted {msg.fm['id']} -> {a.to}{member}{note}")
     if (to := a.to.split("/", 1)[0]) != me():
         print(f"if {to} is the machine running the Herdr app, the handoff waits for approval there")
+
+
+def cmd_send(a):
+    to = chat_addr(a.to)
+    body = read_body(a.body)
+    if not body.strip():
+        sys.exit("empty body")
+    msg = post(to, body, attach=a.attach, dm=True)
+    refused(msg)
+    note = f" ({msg.fm['error']})" if msg.fm.get("error") else ""
+    print(f"sent {msg.fm['id']} -> {to}{note}")
+    if (m := to.split("/", 1)[0]) != me():
+        print(f"if {m} is the machine running the Herdr app, it waits for approval there")
 
 
 def refused(msg):
@@ -621,7 +644,7 @@ def attached(m):
 def report(m):
     title = m.fm.get("title") or m.fm["re"]
     return (f"Report from handoff {m.fm['re']} ({title.removeprefix('re: ')}), status {m.fm.get('result')}, sent by {m.fm['from']}:\n\n"
-            f"{m.body.strip()}{attached(m)}\n\nTo answer or give it more work, run `{HANDOFF_CMD} post --to {m.fm['from']} - <<'EOF'` "
+            f"{m.body.strip()}{attached(m)}\n\nTo answer or give it more work, run `{HANDOFF_CMD} send {m.fm['from']} - <<'EOF'` "
             f"with your message. When you need nothing more from it, run `{HANDOFF_CMD} close {m.fm['re']}`.")
 
 
@@ -935,6 +958,11 @@ def main():
     s.add_argument("--space", help="a space's id, or its whole reference (Copy reference on the space): the chat opens as a tab there")
     s.add_argument("body", nargs="?")
     s.set_defaults(fn=cmd_post)
+    s = sub.add_parser("send", help="a message straight into another chat, with no board and nothing to reply to")
+    s.add_argument("to", help="the chat's address (munin/chat:<key>) or its copied reference")
+    s.add_argument("--attach", action="append", default=[])
+    s.add_argument("body", nargs="?")
+    s.set_defaults(fn=cmd_send)
     s = sub.add_parser("reply")
     s.add_argument("id")
     s.add_argument("--status", choices=["update", "blocked", "done", "failed"], required=True)
