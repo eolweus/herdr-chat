@@ -665,7 +665,7 @@ export default class HerdrChat extends View {
       const rel = imageRel(m.item, m.i, m.mime);
       await fs.writeFile(`${appHome()}/${rel}`, Buffer.from(m.data, "base64")).then(() => this.images.set(`${m.item}:${m.i}`, rel), () => {});
     } else if (m.type === "sessions") this.recent = m.sessions;
-    else if (m.type === "rewind_check" && this.confirm?.id === m.id) this.confirm.files = m.files;
+    else if (m.type === "rewind_check" && this.confirm?.id === m.id) Object.assign(this.confirm, { files: m.files, skipped: m.skipped ?? 0 });
     else if (m.type === "summary") this.since.answer(m.id, m.text, m.error);
     else if (m.type === "forked" && this.forking?.id === m.id) {
       const draft = this.forking.text;

@@ -98,7 +98,7 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
   }
   if (m.type === "rewind_check") {
     const r = await s.restoreFiles(String(m.id), true).catch(() => null);
-    return ws.send(JSON.stringify({ type: "rewind_check", id: m.id, files: r?.canRewind ? (r.filesChanged ?? []) : null }));
+    return ws.send(JSON.stringify({ type: "rewind_check", id: m.id, files: r?.canRewind ? (r.filesChanged ?? []) : null, skipped: r?.skippedForFailedBackup ?? 0 }));
   }
   if (m.type === "rewind") {
     if (s.state.busy) return ws.send(JSON.stringify({ type: "error", message: "Stop the current turn first" }));

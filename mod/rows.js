@@ -82,6 +82,8 @@ function rewindConfirm(c, t, view) {
         .child(div().child(c.restore ? "☑" : "☐"))
         .child(div().child(`Also put back ${files.length === 1 ? "1 changed file" : `${files.length} changed files`}`))
         .tooltip(files.join("\n")))
+    .when(Boolean(files && c.skipped), (el) => el.child(div().text_color(t.dim)
+      .child(`${c.skipped === 1 ? "1 file stays" : `${c.skipped} files stay`} as ${c.skipped === 1 ? "it is" : "they are"}: ${c.skipped === 1 ? "its" : "their"} backup failed.`)))
     .child(h_flex().gap(8).justify_end()
       .child(btn("rewind-cancel", "Cancel", false, (_e, cx) => { view.confirm = null; cx.notify(); }))
       .child(btn("rewind-go", "Rewind", true, (_e, cx) => view.rewind(cx))));
