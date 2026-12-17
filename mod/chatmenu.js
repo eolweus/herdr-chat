@@ -2,14 +2,11 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { notify, shared } from "herdr";
 import { htmlUrl } from "./html.js";
-import { localName } from "./machine.js";
+import { chatRef } from "./refs.js";
 
-// The same line the sidebar's Copy reference makes (herdr-mods space-sections), for this chat.
-function chatRef(view) {
-  const m = view.machine ?? localName();
+function viewRef(view) {
   const info = view.pane ? shared("herdr-chat:chats")?.[view.pane] : null;
-  const title = (view.state.title ?? info?.title ?? "untitled").replace(/["\\]/g, "\\$&");
-  return `Herdr chat "${title}" (${m} · ${info?.folder || view.cwd || "?"}). Read it with: herdr-ref chat ${m}:${view.key}`;
+  return chatRef({ title: view.state.title ?? info?.title, machine: view.machine, folder: info?.folder || view.cwd, key: view.key });
 }
 
 // TextView opens links on any button's release, so a right press is noted here and the link click that follows becomes a link menu.
@@ -69,7 +66,7 @@ export function chatMenu(view, t) {
       .on_click((_e, cx) => {
         cx.stop_propagation();
         view.chatMenu = null;
-        cx.write_to_clipboard(chatRef(view));
+        cx.write_to_clipboard(viewRef(view));
         notify({ title: "Reference copied", body: view.state.title ?? "This chat", level: "success" });
         cx.notify();
       })

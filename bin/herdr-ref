@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Read a Herdr chat, terminal or doc from a reference copied out of Herdr.
 
-  herdr-ref chat <machine>:<key> [--tail N | --all]   the chat's transcript (last 80 messages by default)
-  herdr-ref term <machine>/<terminal> [--lines N]     the terminal's screen and history (2000 lines by default)
-  herdr-ref doc <machine>:<path>[:<line>] [--lines N | --all]   the file, numbered, from a little above <line> (400 lines by default)
+  herdr-ref <machine>/chat:<key> [--tail N | --all]   the chat's transcript (last 80 messages by default)
+  herdr-ref <machine>/term:<terminal> [--lines N]     the terminal's screen and history (2000 lines by default)
+  herdr-ref <machine>/doc:<path>[:<line>] [--lines N | --all]   the file, numbered, from a little above <line> (400 lines by default)
+
+The older forms `chat <machine>:<key>`, `term <machine>/<terminal>` and `doc <machine>:<path>` still work.
 
 <machine> is a Herdr machine name, as the member list and the Herdr app call it.
 """
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -199,6 +202,12 @@ def doc(ref, lines):
     if total.strip().isdigit() and lines and start + lines - 1 < int(total):
         print(f"(lines {start + lines}-{total} left out; --all or --lines N shows more)")
 
+
+# One address form, machine/kind:id, as Copy reference writes it.
+ADDR = re.compile(r"^([\w.-]{1,64})/(chat|term|doc):(.+)$")
+if len(sys.argv) > 1 and (hit := ADDR.match(sys.argv[1])):
+    m, kind, rest = hit.groups()
+    sys.argv[1:2] = [kind, f"{m}/{rest}" if kind == "term" else f"{m}:{rest}"]
 
 a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 a.add_argument("kind", choices=["chat", "term", "doc"])

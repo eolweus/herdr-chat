@@ -4,20 +4,33 @@ import { focused, panes, run, shared, spaces } from "herdr";
 import { openFile } from "./filelinks.js";
 import { localName, machineOf } from "./machine.js";
 
-// What "Copy reference" in the sidebar menu (herdr-mods' space-sections) puts on the clipboard.
-const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)/g;
+// References as Copy reference writes them: one address form, machine/kind:id, after the older sentences herdr-mods still makes.
+const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)|Herdr (chat|terminal|doc) "((?:[^"\\]|\\.)*)" \(([^)]*)\), read with \S*herdr-ref ([\w.-]+)\/(chat|term|doc):(\S+)/g;
 const OPEN = "⟪", CLOSE = "⟫";
 
-// Same format as files-work's Copy reference (herdr-mods files-work/tab.js).
+const quoted = (s) => String(s ?? "").replace(/["\\]/g, "\\$&");
+
 export function docRef(path, machine, line) {
-  const m = machine ?? localName(), name = path.split("/").pop().replace(/["\\]/g, "\\$&");
+  const m = machine ?? localName(), name = quoted(path.split("/").pop());
   const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
-  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: herdr-ref doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
+  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}), read with herdr-ref ${m}/doc:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
+}
+
+export function chatRef({ title, machine, folder, key }) {
+  const m = machine ?? localName();
+  return `Herdr chat "${quoted(title || "untitled")}" (${m} · ${folder || "?"}), read with herdr-ref ${m}/chat:${key}`;
 }
 
 export function findRefs(text) {
   return [...(text ?? "").matchAll(REF)].map((m) => {
-    const [, kind, name, where, cmd, space, place, doc, docAt, docTarget] = m;
+    const [, kind, name, where, cmd, space, place, doc, docAt, docTarget, nKind, nName, nWhere, nMachine, nType, nId] = m;
+    if (nKind !== undefined) {
+      if (nType === "doc") {
+        const [, path, line] = nId.match(/^(.*?)(?::(\d+))?$/);
+        return { full: m[0], at: m.index, kind: "doc", name: nName || "untitled", where: nWhere, machine: machineOf(nMachine), path: decodeURIComponent(path), line: line ? Number(line) : null };
+      }
+      return { full: m[0], at: m.index, kind: nType === "term" ? "terminal" : "chat", name: nName || "untitled", where: nWhere, cmd: `herdr-ref ${nMachine}/${nType}:${nId}`, machine: machineOf(nMachine), id: nId };
+    }
     if (doc !== undefined) {
       const [, machine, path, line] = docTarget.match(/^([^:]+):(.*?)(?::(\d+))?$/);
       return { full: m[0], at: m.index, kind: "doc", name: doc || "untitled", where: docAt, machine: machineOf(machine), path: decodeURIComponent(path), line: line ? Number(line) : null };
