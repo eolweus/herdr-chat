@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { appHome, checking, exec, focused, machines, panes, readTextFile, run, shared, theme } from "herdr";
+import { appHome, checking, exec, focused, machines, panes, readTextFile, run, shared, theme, writeTextFile } from "herdr";
 import { WebSocket } from "websocket";
 
 const PORT = 7777;
@@ -8,6 +8,7 @@ const PROTOCOL = 3;
 const ICONS = { claude: { svg: "icons/claude.svg" }, agy: { image: "icons/antigravity.svg" }, codex: { svg: "mods/herdr-chat/icons/bot.svg" } };
 const AGENTS = { claude: "Claude", agy: "Antigravity", codex: "Codex" };
 const DAY = 86_400_000;
+const FILTERS = () => `${appHome()}/data/chat-history/filters.json`;
 
 const icon = (backend, size, color) => {
   const i = ICONS[backend] ?? ICONS.claude;
@@ -59,8 +60,11 @@ async function endpoint(machine) {
 }
 
 export default class ChatHistory extends View {
-  init(_props, cx) {
+  init(props, cx) {
     this.links = new Map();
+    this.only = new Set();
+    this.agents = new Set();
+    this.saved = null;
     this.results = new Map();
     this.query = "";
     this.asked = 0;
@@ -75,7 +79,10 @@ export default class ChatHistory extends View {
     this.search.on("submit", (e, cx) => this.open(this.list()[this.at], cx, e?.shift));
     this.search.focus();
     cx.timer.after(150, () => this.search.focus());
+    cx.bind_keys([{ keystroke: "tab", action: "chat-history-machine", context: "ChatHistory > Input" }]);
     if (checking()) return;
+    if (props?.machine !== undefined) this.only = new Set([props.machine === "local" ? "" : props.machine ?? ""]);
+    this.loadFilters(props?.machine === undefined, cx);
     cx.timer.every(5000, (cx) => { this.sync(cx); cx.notify(); });
     this.sync(cx);
   }
@@ -125,9 +132,67 @@ export default class ChatHistory extends View {
     });
   }
 
+  loadFilters(apply, cx) {
+    cx.spawn(async (cx) => {
+      this.saved = await readTextFile(FILTERS()).catch(() => null);
+      if (!apply || !this.saved) return;
+      try {
+        const f = JSON.parse(this.saved);
+        this.only = new Set(f.machines ?? []);
+        this.agents = new Set(f.agents ?? []);
+      } catch {}
+      this.ask();
+      cx.notify();
+    });
+  }
+
+  saveFilters(cx) {
+    const text = JSON.stringify({ machines: [...this.only], agents: [...this.agents] }) + "\n";
+    if (text === this.saved || checking()) return;
+    cx.spawn(async () => {
+      try {
+        await exec("mkdir", ["-p", FILTERS().replace(/\/[^/]+$/, "")]);
+        await writeTextFile(FILTERS(), text, this.saved);
+        this.saved = text;
+      } catch {
+        this.saved = await readTextFile(FILTERS()).catch(() => null);
+      }
+    });
+  }
+
+  // Click picks or drops a machine, shift-click keeps only it; none picked means all of them.
+  toggleMachine(name, alone, cx) {
+    if (alone) this.only = new Set([name]);
+    else if (this.only.has(name)) this.only.delete(name);
+    else this.only.add(name);
+    this.saveFilters(cx);
+    this.ask();
+    cx.notify();
+  }
+
+  toggleAgent(backend, alone, cx) {
+    if (alone) this.agents = new Set([backend]);
+    else if (this.agents.has(backend)) this.agents.delete(backend);
+    else this.agents.add(backend);
+    this.at = 0;
+    this.saveFilters(cx);
+    cx.notify();
+  }
+
+  // Tab steps through all machines, then each one alone, then all again.
+  cycle(cx) {
+    const names = [...this.links.keys()];
+    const i = this.only.size === 1 ? names.indexOf([...this.only][0]) : -1;
+    this.only = i + 1 < names.length ? new Set([names[i + 1]]) : new Set();
+    this.saveFilters(cx);
+    this.ask();
+    cx.notify();
+  }
+
   askOne(name) {
     const link = this.links.get(name);
     if (!link?.ws) return;
+    if (this.only.size && !this.only.has(name)) { link.state = "ready"; return; }
     link.id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     link.state = "searching";
     link.ws.write(JSON.stringify({ type: "history", id: link.id, q: this.query })).catch(() => {});
@@ -140,7 +205,8 @@ export default class ChatHistory extends View {
 
   // Every machine's results in one ranked list; a chat moved between machines shows once, where it was last used.
   list() {
-    const all = [...this.results.values()].flat();
+    const all = [...this.results.entries()].filter(([n]) => !this.only.size || this.only.has(n)).flatMap(([, l]) => l)
+      .filter((c) => !this.agents.size || this.agents.has(c.backend));
     const q = this.query.trim();
     const local = [...this.links.values()].some((l) => l.ws && l.ranked === false);
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -217,6 +283,31 @@ export default class ChatHistory extends View {
           .when(Boolean(c.branch) && c.branch !== "HEAD", (el) => el.child(div().flex_none().child(c.branch)))));
   }
 
+  chips(t) {
+    const chip = (id, on, dim, el) => h_flex().id(id).flex_none().gap(5).items_center().px(8).py(2).rounded(10).border_1().cursor_pointer().text_size(11.5)
+      .border_color(on ? t.foreground : t.input).text_color(dim ? t.dim : on ? t.foreground : t.muted).when(on, (e) => e.bg(t.hover)).hover((s) => s.bg(t.hover)).child(el);
+    const counts = new Map();
+    const backends = new Map();
+    for (const [n, l] of this.results) {
+      if (this.only.size && !this.only.has(n)) continue;
+      for (const c of l) backends.set(c.backend, (backends.get(c.backend) ?? 0) + 1);
+      counts.set(n, l.filter((c) => !this.agents.size || this.agents.has(c.backend)).length);
+    }
+    for (const b of this.agents) if (!backends.has(b)) backends.set(b, 0);
+    const machinesRow = [...this.links.entries()].map(([n, l]) => {
+      const color = machineColor(n || null), off = l.state === "offline", on = this.only.has(n);
+      return chip(`m-${n}`, on, off || (this.only.size > 0 && !on), h_flex().gap(5).items_center()
+        .when(Boolean(color), (e) => e.child(div().w(7).h(7).rounded(4).bg(color)))
+        .child(n || "This computer")
+        .child(div().text_color(t.dim).child(off ? "no engine" : this.only.size && !on ? "" : String(counts.get(n) ?? "…"))))
+        .on_click((e, cx) => this.toggleMachine(n, e.modifiers?.shift, cx));
+    });
+    const agentsRow = backends.size > 1 || this.agents.size ? [...backends.entries()].map(([b, k]) => chip(`a-${b}`, this.agents.has(b), false,
+      h_flex().gap(4).items_center().child(icon(b, 11, t.dim)).child(AGENTS[b] ?? b).child(div().text_color(t.dim).child(String(k)))).on_click((e, cx) => this.toggleAgent(b, e.modifiers?.shift, cx))) : [];
+    return h_flex().flex_wrap().gap(6).px(14).pt(8).items_center().children(machinesRow)
+      .when(agentsRow.length > 0, (e) => e.child(div().w(1).h(14).bg(t.input)).children(agentsRow));
+  }
+
   render(cx) {
     const t = theme();
     const list = this.list();
@@ -230,9 +321,10 @@ export default class ChatHistory extends View {
       ...(offline.length ? [`no engine on ${offline.join(", ")}`] : []),
       ...(old.length ? [`engine on ${old.join(", ")} is older, restart it for ranked search`] : []),
     ].join(" · ");
-    return v_flex().size_full().min_h(0).bg(t.background).on_key_down((e, cx) => this.key(e, cx))
+    return v_flex().size_full().min_h(0).bg(t.background).key_context("ChatHistory").on_action("chat-history-machine", (_e, cx) => this.cycle(cx)).on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(40).flex_none().mx(10).mt(8).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.input).bg(t.surface)
         .child(Input.new(this.search).flex_1().h_full().text_size(13).text_color(t.foreground)))
+      .child(this.chips(t))
       .child(div().px(20).pt(8).pb(4).text_size(11.5).text_color(t.dim).child(status))
       .child(v_flex().id("chat-history-list").flex_1().min_h(0).px(10).pb(10).gap(1).overflow_y_scrollbar().track_scroll(this.scroll)
         .children(list.map((c, i) => this.row(c, i, t))));
