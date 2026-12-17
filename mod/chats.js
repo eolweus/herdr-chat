@@ -1,4 +1,5 @@
 import { panes, setShared, shared, spaces } from "herdr";
+import { isLocal, localName } from "./machine.js";
 
 export function setChat(map, id, value) {
   const key = `herdr-chat:${map}`;
@@ -24,11 +25,31 @@ export function chatSnapshot() {
   return snap;
 }
 
+// Every published chat as people know it: the handoff's title or the tab's name, and its board name. live: its pane is open.
+export function knownChats() {
+  const { chats, ps } = chatSnapshot();
+  const tabs = new Map(spaces().flatMap((s) => s.tabs ?? []).map((t) => [t.id, t]));
+  const tabOf = new Map(ps.map((p) => [p.pane, tabs.get(p.tab)]));
+  return Object.entries(chats).filter(([, c]) => c?.key).map(([pane, c]) => {
+    const tab = tabOf.get(pane);
+    return { pane, chat: c, live: tabOf.has(pane), tab: tab?.name ?? null, title: c.handoffTitle || (tab?.named ? tab.name : null) || c.title || null, name: c.boardName ?? null };
+  });
+}
+
+// "mac/chat:<key>" or a key and machine, to the chat it names.
+export function chatInfo(key, machine) {
+  const m = machine === undefined ? /^(?:([^/]+)\/)?chat:(.+)$/.exec(key ?? "") : null;
+  if (m) [, machine, key] = m;
+  const same = (x) => (isLocal(x) ? isLocal(machine) : x === machine);
+  const all = knownChats().filter((x) => x.chat.key === key && same(x.chat.machine ?? null));
+  return all.find((x) => x.live) ?? all[0] ?? null;
+}
+
 const SWEEP_MS = 5 * 60 * 1000;
 let sweptAt = Date.now() - SWEEP_MS + 60000;
 
 // owners/homes outlive close() so a reload keeps its pane; entries for panes and tabs that are gone are dropped here.
-const KEPT = ["key", "pane", "machine", "backend", "session", "folder", "branch", "model", "mode", "context", "related", "title", "handoffTitle", "tasks"];
+const KEPT = ["key", "pane", "machine", "backend", "session", "folder", "branch", "model", "mode", "context", "related", "title", "handoffTitle", "boardName", "tasks"];
 let slimmed = false;
 
 // Chats that never run (an unopened tab) keep entries in the old, heavy shape, which outlives restarts.

@@ -1,5 +1,4 @@
-import { spaces } from "herdr";
-import { chatSnapshot } from "./chats.js";
+import { chatInfo, knownChats } from "./chats.js";
 import { boardFor } from "./board.js";
 import { chatRef, tokenizeRefs } from "./refs.js";
 import { localName } from "./machine.js";
@@ -10,25 +9,22 @@ const LEAD = /^\s*((?:@[\w-]+[\s,]*)+)/;
 export function mentionMatches(view, q) {
   q = q.toLowerCase();
   const b = boardFor(view.key, view.machine, () => view.cx?.notify());
-  const members = (b?.members ?? []).filter((m) => m.name !== b.me && m.status !== "closed").map((m) => ({
-    mention: "member", name: m.name,
-    description: [m.machine, m.status && m.status !== "unknown" ? m.status : null, m.result].filter(Boolean).join(" · "),
-  }));
+  const members = (b?.members ?? []).filter((m) => m.name !== b.me && m.status !== "closed").map((m) => {
+    const title = chatInfo(m.key, m.machine ?? null)?.title;
+    return { mention: "member", name: m.name, raw: title, description: [title, m.machine, m.status && m.status !== "unknown" ? m.status : null, m.result].filter(Boolean).join(" · ") };
+  });
   if (b?.me === "coordinator") members.push({ mention: "member", name: "all", description: "every worker on this chat's board" });
-  // Only chats with a live pane; the tab's name is what people see, so it's searched and shown too.
-  const { chats: all, ps } = chatSnapshot();
-  const tabs = new Map(spaces().flatMap((s) => s.tabs ?? []).map((t) => [t.id, t]));
-  const tabOf = new Map(ps.map((p) => [p.pane, tabs.get(p.tab)]));
+  // Only chats with an open pane, by the name people see, with the board name it answers to beside it.
   const seen = new Set();
-  const chats = Object.entries(all).filter(([pane, c]) => {
-    const id = `${c?.machine ?? ""}|${c?.key}`;
-    if (!c?.key || c.key === view.key || !tabOf.has(pane) || seen.has(id)) return false;
+  const chats = knownChats().filter((x) => {
+    const id = `${x.chat.machine ?? ""}|${x.chat.key}`;
+    if (!x.live || x.chat.key === view.key || seen.has(id)) return false;
     seen.add(id);
     return true;
-  }).map(([pane, c]) => {
-    const tab = tabOf.get(pane);
-    const title = c.handoffTitle || (tab?.named ? tab.name : null) || c.title || "untitled";
-    return { mention: "chat", name: title, raw: [c.title, tab?.name].join(" "), description: `${c.machine ?? localName()} · ${c.folder ?? ""}`, chat: { ...c, title } };
+  }).map((x) => {
+    const title = x.title || "untitled";
+    return { mention: "chat", name: title, raw: [x.chat.title, x.tab, x.name && `@${x.name}`].filter(Boolean).join(" "),
+      description: [x.name && `@${x.name}`, x.chat.machine ?? localName(), x.chat.folder].filter(Boolean).join(" · "), chat: { ...x.chat, title } };
   });
   // Words split on - or _ (the token has no spaces) each have to appear somewhere: the name, the raw title, where it runs, or its key.
   const words = q.split(/[\s_-]+/).filter(Boolean);
