@@ -19,7 +19,7 @@ import { findChat, open, panes, readChat, sessions } from "./src/panes";
 import { handle, viewers, type Data } from "./src/socket";
 import { api, json } from "./src/routes";
 import { startClosing } from "./src/handoffs";
-import { startBoard } from "./src/board";
+import { startBoard, wire } from "./src/board";
 
 if (!process.env.HERDR_MACHINE) process.env.HERDR_MACHINE = configuredName() ?? undefined;
 
@@ -37,7 +37,7 @@ process.on("SIGTERM", () => {
 
 const agyOpen = () => [...sessions.values()].some((s) => s.backend === "agy" && s.clients.size > 0);
 
-if (REPLAY) { ReplaySession.fixture = process.argv[process.argv.indexOf("--replay") + 1]!; relatedStore.off = true; }
+if (REPLAY) { ReplaySession.fixture = process.argv[process.argv.indexOf("--replay") + 1]!; relatedStore.off = true; wire(); }
 else {
   if (process.env.HERDR_CHAT_HARDWARE_KEYS === "1") {
     try { const k = await moveToHardware(); console.log(`keys: ${k.kind} machine key ready; herdr-members sync on the Mac publishes it`); }
