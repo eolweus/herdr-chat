@@ -158,6 +158,18 @@ export function agySaid(path: string): Said[] {
   return out;
 }
 
+// Forks and repeated runs of the same thing in the same folder show as one row, the best one, with how many it stands for.
+function dedupe(hits: Hit[]): Hit[] {
+  const kept = new Map<string, Hit>();
+  for (const h of hits) {
+    const k = JSON.stringify([h.title.replace(/ \(fork\)$/, ""), h.cwd, h.backend]);
+    const was = kept.get(k);
+    if (was) was.similar = (was.similar ?? 0) + 1;
+    else kept.set(k, h);
+  }
+  return [...kept.values()];
+}
+
 const cap = (a: string, b: string) => (a.length >= MAX_TEXT ? a : (a ? `${a}\n${b}` : b).slice(0, MAX_TEXT));
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() ?? "";
 
@@ -229,7 +241,10 @@ export class HistoryIndex {
     if (filters.branch) { where.push("instr(lower(coalesce(c.branch, '')), lower(?)) > 0"); args.push(filters.branch); }
     const pos = parts.filter((p) => !p.neg), neg = parts.filter((p) => p.neg);
     const limit = Math.max(1, Math.min(o.limit ?? (pos.length ? 50 : 100), CANDIDATES));
-    const done = (hits: Hit[]): Found => ({ chats: hits.slice(0, limit), total: hits.length, ...(this.indexing && { indexing: true as const }) });
+    const done = (all: Hit[]): Found => {
+      const hits = dedupe(all);
+      return { chats: hits.slice(0, limit), total: hits.length, ...(this.indexing && { indexing: true as const }) };
+    };
     if (!pos.length) {
       const rows = this.db.query(`SELECT * FROM chats c ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC`).all(...args) as Row[];
       return done(rows.map((r) => this.hit(r, 0)));

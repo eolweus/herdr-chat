@@ -269,3 +269,16 @@ test("an empty query lists the newest first, without scores", async () => {
   expect(r.total).toBe(2);
   expect(ix.search("", { limit: 1 })).toMatchObject({ total: 2, chats: [{ id: "new" }] });
 });
+
+test("forks and repeats in the same folder collapse into the best one, with a count", async () => {
+  const ix = await corpus([
+    { id: "a", title: "main herdr config", age: 2, said: [["user", "history search is bad"]] },
+    { id: "b", title: "main herdr config (fork)", age: 1, said: [["user", "history search ranking"]] },
+    { id: "c", title: "main herdr config (fork)", age: 0, said: [["user", "unrelated"]] },
+    { id: "d", title: "main herdr config", cwd: "/work/elsewhere", said: [["user", "history search"]] },
+  ]);
+  const r = ix.search("history search ");
+  expect(r.total).toBe(2);
+  expect(r.chats.map((c) => [c.cwd, c.similar]).sort()).toEqual([["/work/elsewhere", undefined], ["/work/misc", 1]]);
+  expect(ix.search("").chats.map((c) => [c.id, c.similar])).toEqual([["c", 2], ["d", undefined]]);
+});
