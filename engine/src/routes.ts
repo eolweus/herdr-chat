@@ -113,8 +113,8 @@ export async function api(req: Request, path: string): Promise<Response> {
       if (path === "/api/messages/post") {
         const i = b as messages.PostInput;
         if (i.dm && i.parent && !i.title) i.title = sessions.get(i.parent)?.state.title ?? panes[i.parent]?.title ?? undefined;
-        // A chat handing work to a machine puts the worker on its board.
-        const joins = i.parent && (sessions.has(i.parent) || panes[i.parent]) && !i.re && !i.close && !i.dm && !String(i.to ?? "").includes("/");
+        // A chat handing work to a machine puts the worker on its board, unless it's the person's own standalone work.
+        const joins = i.parent && (sessions.has(i.parent) || panes[i.parent]) && !i.re && !i.close && !i.dm && i.kind !== "standalone" && !String(i.to ?? "").includes("/");
         return json({ msg: joins ? await board.handoff(i) : await messages.post(i) });
       }
       if (path === "/api/messages/set") return json({ state: messages.listenerSet(String(b.id), b.state ?? {}) });
@@ -134,6 +134,10 @@ export async function api(req: Request, path: string): Promise<Response> {
       : req.kind === "term" ? readTerm(req.target, req.lines || 2000)
       : { error: `unknown kind ${req.kind}` };
     return json(r, "error" in r && r.error ? 404 : 200);
+  }
+  if (path === "/api/board/remove") {
+    try { return json(await board.remove(String(b.key ?? ""), { job: b.job ? String(b.job) : undefined, name: b.name ? String(b.name) : undefined })); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/board/post") {
     try { return json(await board.post(String(b.key ?? ""), String(b.text ?? ""), { job: b.job ? String(b.job) : undefined })); }
