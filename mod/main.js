@@ -296,7 +296,7 @@ export default class HerdrChat extends View {
     const s = this.state;
     const data = {
       key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), cwd: this.cwd, branch: this.branch ?? null,
-      model: s.model, mode: s.mode, context: s.context, related: this.related(), title: s.title ?? null,
+      model: s.model, mode: s.mode, context: s.context, related: this.related(), title: s.title ?? null, handoffTitle: this.handoff?.title ?? null,
       tasks: (s.tasks ?? []).map((k) => ({ id: k.id, type: k.type, description: k.description, started: k.started ?? null })), todos: s.todos ?? [], goal: s.goal ?? null, turnDiff: s.turnDiff ?? null,
     };
     details.set(this.key, { usage: s.usage ?? null, outputs: this.outputs(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null });

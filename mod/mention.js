@@ -20,9 +20,13 @@ export function mentionMatches(view, q) {
     if (!c?.key || c.key === view.key || seen.has(id)) return false;
     seen.add(id);
     return true;
-  }).map((c) => ({ mention: "chat", name: c.title || "untitled", description: `${c.machine ?? localName()} · ${c.folder ?? ""}`, chat: c }));
-  const hit = (x) => !q || x.name.toLowerCase().includes(q) || x.description.toLowerCase().includes(q);
-  const rank = (x) => (x.name.toLowerCase().startsWith(q) ? 0 : 1);
+  }).map((c) => ({ mention: "chat", name: c.handoffTitle || c.title || "untitled", raw: c.title, description: `${c.machine ?? localName()} · ${c.folder ?? ""}`, chat: { ...c, title: c.handoffTitle || c.title } }));
+  // Words split on - or _ (the token has no spaces) each have to appear somewhere: the name, the raw title, where it runs, or its key.
+  const words = q.split(/[\s_-]+/).filter(Boolean);
+  const hay = (x) => [x.name, x.raw, x.chat?.key, x.description].filter(Boolean).join(" ").toLowerCase();
+  const hit = (x) => words.every((w) => hay(x).includes(w));
+  const name = (x) => x.name.toLowerCase();
+  const rank = (x) => (name(x).startsWith(q) ? 0 : words.every((w) => name(x).includes(w)) ? 1 : 2);
   const sorted = (xs) => xs.filter(hit).sort((a, b) => rank(a) - rank(b));
   return [...sorted(members), ...sorted(chats)].slice(0, 8);
 }
