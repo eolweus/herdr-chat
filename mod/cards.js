@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { codeBlock, diffBlock, markdown } from "./markdown.js";
 import { AGENTS } from "./composer.js";
+import { chatInfo } from "./chats.js";
 
 function button(id, label, t, kind, fn) {
   const primary = kind === "primary";
@@ -258,13 +259,19 @@ export const elicitMethods = {
 export function handoffCard(h, t, view) {
   const row = (label, value) => value ? h_flex().gap(8).min_w(0).text_size(12.5)
     .child(div().flex_none().w(72).text_color(t.dim).child(label))
-    .child(div().flex_1().min_w(0).text_color(t.foreground).child(String(value))) : null;
+    .child(div().flex_1().min_w(0).text_color(t.foreground).child(typeof value === "object" ? value : String(value))) : null;
+  // An address alone ("mac/chat:handoff:…") says nothing to a person: lead with the chat's title and board name.
+  const who = (addr, name) => {
+    const info = chatInfo(addr);
+    const label = [info?.title, (name ?? info?.name) && `@${name ?? info?.name}`].filter(Boolean).join(" · ");
+    return addr && v_flex().min_w(0).child(div().child(label || addr)).when(Boolean(label), (el) => el.child(div().text_size(11).text_color(t.dim).child(addr)));
+  };
   const files = (h.files ?? []).map((f) => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`).join(", ");
   return v_flex().w_full().px(22).py(6).child(card(t, true)
     .child(div().text_size(13.5).font_semibold().child("Start this handoff?"))
     .child(div().text_size(12.5).text_color(t.blocked).child(`Held: ${h.state?.held ?? "waiting for approval"}`))
     .child(v_flex().gap(3).children([
-      row("From", h.from), row("To", h.to), row("Project", h.project), row("Branch", h.worktree), row("Kind", h.kind ?? "once"),
+      row("From", who(h.from, h.by)), row("To", who(h.to, h.board ? null : h.name)), row("Title", h.title), row("Project", h.project), row("Branch", h.worktree), row("Kind", h.kind ?? "once"),
       row("Agent", h.backend ? AGENTS[h.backend] ?? h.backend : null), row("Model", h.model), row("Base", h.base), row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null),
       row("Closes", h.self_close ? "itself after replying done" : null), row("Files", files || null),
     ].filter(Boolean)))

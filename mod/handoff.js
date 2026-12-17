@@ -185,6 +185,7 @@ export function handoffStrip(view, t) {
     .child(div().w(3).h(16).rounded(2).bg(c))
     .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
     .child(div().flex_none().font_semibold().text_color(c).child(KIND_NAMES[kind] ?? "Handoff"))
+    .when(Boolean(meta.name), (el) => el.child(div().flex_none().text_color(t.foreground).child(`@${meta.name}`)))
     .child(div().flex_none().text_color(t.dim).child("from"))
     .child(chip(h?.fromLabel ?? from, h ? color(h.fromMachine, t) : t.dim))
     .when(Boolean(sender), (el) => el.child(div().id("handoff-sender").min_w(0).truncate().text_color(t.muted)

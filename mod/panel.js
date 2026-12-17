@@ -4,7 +4,7 @@ import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, 
 import { openFile } from "./filelinks.js";
 import { TERMINAL_APPS, terminalFor } from "./terminal.js";
 import { AGENTS, agentIcon, machineColor } from "./composer.js";
-import { chatSnapshot, details } from "./chats.js";
+import { chatInfo, chatSnapshot, details } from "./chats.js";
 import { machineOf } from "./machine.js";
 import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
 import { boardFor, leaveBoard } from "./board.js";
@@ -413,7 +413,7 @@ export class Panel {
     const boardSec = bd ? section("board", "Board", () => body()
       .child(h_flex().flex_wrap().gap(6).children(bd.members.filter((m) => m.name !== bd.me).map((m, i) => h_flex().id(`member-${i}`).gap(5).items_center().px(7).h(20).rounded(10)
         .border_1().border_color(t.border).text_size(11.5).cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(`${m.machine} · ${m.status}${m.result ? ` · ${m.result}` : ""}`).on_click(() => goTo(m))
+        .tooltip([chatInfo(m.key, m.machine ?? null)?.title, m.machine, m.status, m.result].filter(Boolean).join(" · ")).on_click(() => goTo(m))
         .child(div().size(7).rounded(4).bg(dotColor(m.status)))
         .child(div().text_color(m.status === "closed" ? t.dim : t.foreground).child(`@${m.name}`))
         .when(bd.me === "coordinator" && m.name !== "coordinator", (el) => el.child(div().id(`member-x-${i}`).ml(1).text_color(t.dim).hover((s) => s.text_color(t.foreground))
