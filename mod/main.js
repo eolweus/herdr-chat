@@ -271,7 +271,7 @@ export default class HerdrChat extends View {
     if (!this.key || !this.pane || !this.ownsPane()) return;
     const s = this.state;
     const data = {
-      key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), branch: this.branch ?? null,
+      key: this.key, pane: this.pane, machine: this.machine, backend: s.backend ?? "claude", session: this.state.session ?? null, folder: tilde(this.cwd, this.home), cwd: this.cwd, branch: this.branch ?? null,
       model: s.model, mode: s.mode, context: s.context, related: this.related(), title: s.title ?? null,
       tasks: (s.tasks ?? []).map((k) => ({ id: k.id, type: k.type, description: k.description, started: k.started ?? null })), todos: s.todos ?? [],
     };
