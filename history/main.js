@@ -66,6 +66,7 @@ export default class ChatHistory extends View {
     this.agents = new Set();
     this.saved = null;
     this.repo = null;
+    this.automated = false;
     this.results = new Map();
     this.query = "";
     this.asked = 0;
@@ -180,6 +181,13 @@ export default class ChatHistory extends View {
     cx.notify();
   }
 
+  // Unattended runs (friction triage, digests, routines) are left out unless this is on.
+  toggleAutomated(cx) {
+    this.automated = !this.automated;
+    this.ask();
+    cx.notify();
+  }
+
   // Cmd-click on a row's folder narrows every machine to that repo before each picks its best.
   pickRepo(repo, cx) {
     this.repo = repo;
@@ -203,7 +211,8 @@ export default class ChatHistory extends View {
     if (this.only.size && !this.only.has(name)) { link.state = "ready"; return; }
     link.id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     link.state = "searching";
-    link.ws.write(JSON.stringify({ type: "history", id: link.id, q: this.query, ...(this.repo && { filters: { repo: this.repo } }) })).catch(() => {});
+    const filters = { ...(this.repo && { repo: this.repo }), ...(this.automated && { automated: true }) };
+    link.ws.write(JSON.stringify({ type: "history", id: link.id, q: this.query, ...(Object.keys(filters).length && { filters }) })).catch(() => {});
   }
 
   ask() {
@@ -288,6 +297,7 @@ export default class ChatHistory extends View {
           .when(Boolean(c.handoff), (el) => el.child(h_flex().flex_none().gap(4).items_center()
             .when(Boolean(machineColor(sender)), (el) => el.child(div().w(6).h(6).rounded(3).bg(machineColor(sender))))
             .child(`handoff from ${sender || "?"}${c.handoff.name ? ` · @${c.handoff.name}` : ""}`)))
+          .when(Boolean(c.auto), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.hover).child(c.auto)))
           .when(Boolean(c.partial), (el) => el.child(div().flex_none().child("some words")))
           .when(Boolean(c.branch) && c.branch !== "HEAD", (el) => el.child(div().flex_none().child(c.branch)))));
   }
@@ -315,7 +325,9 @@ export default class ChatHistory extends View {
       h_flex().gap(4).items_center().child(icon(b, 11, t.dim)).child(AGENTS[b] ?? b).child(div().text_color(t.dim).child(String(k)))).on_click((e, cx) => this.toggleAgent(b, e.modifiers?.shift, cx))) : [];
     const repoChip = this.repo ? [chip("repo", true, false, h_flex().gap(5).items_center().child(`repo ${this.repo}`).child(div().text_color(t.dim).child("✕")))
       .on_click((_e, cx) => this.pickRepo(null, cx))] : [];
-    return h_flex().flex_wrap().gap(6).px(14).pt(8).items_center().children(machinesRow).children(repoChip)
+    const autoChip = chip("automated", Boolean(this.automated), false, h_flex().gap(5).items_center().child("Automated runs"))
+      .tooltip("Friction triage, digests and other unattended runs; hidden unless this is on").on_click((_e, cx) => this.toggleAutomated(cx));
+    return h_flex().flex_wrap().gap(6).px(14).pt(8).items_center().children(machinesRow).children(repoChip).child(autoChip)
       .when(agentsRow.length > 0, (e) => e.child(div().w(1).h(14).bg(t.input)).children(agentsRow));
   }
 
