@@ -66,10 +66,15 @@ async function nearby(tab) {
 }
 
 // HTML opens in a terminal browser beside the chat, or with how "browser" in the Mac's default browser; another machine's folder is served first.
+// What a browser on the Mac opens for the page: another machine's folder is served and reached first.
+export async function htmlUrl(path, machine) {
+  const dir = path.slice(0, path.lastIndexOf("/")) || "/";
+  return machine ? (await reach(machine, await serve(machine, dir))) + encodeURI(path.slice(dir.length)) : `file://${encodeURI(path)}`;
+}
+
 export async function openHtml(path, machine, beside, tab, how = "terminal") {
   try {
-    const dir = path.slice(0, path.lastIndexOf("/")) || "/";
-    const url = machine ? (await reach(machine, await serve(machine, dir))) + encodeURI(path.slice(dir.length)) : `file://${encodeURI(path)}`;
+    const url = await htmlUrl(path, machine);
     if (how === "browser") return void (await exec("open", [url]));
     // A Mac terminal can't have a pane in another machine's space, so the browser opens in the Mac space the sidebar lists under it.
     const space = tab && spaces().find((s) => (s.tabs ?? []).some((x) => x.id === tab));

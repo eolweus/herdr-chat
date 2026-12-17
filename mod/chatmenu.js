@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { notify, shared } from "herdr";
+import { htmlUrl } from "./html.js";
 import { localName } from "./machine.js";
 
 // The same line the sidebar's Copy reference makes (herdr-mods space-sections), for this chat.
@@ -29,6 +30,19 @@ export function openChatMenu(view, e, cx) {
   cx.notify();
 }
 
+// A file link copies as something a browser opens: a page as the URL "Default browser" uses, other files as their path.
+async function browserLink(view, href) {
+  const target = view.links.target(href, view.cwd);
+  if (!target) return href;
+  if (!/\.html?$/i.test(target.path)) return target.path;
+  try {
+    return await htmlUrl(target.path, view.machine);
+  } catch (e) {
+    notify({ title: "Couldn't serve the page", body: String(e?.message ?? e), level: "error" });
+    return target.path;
+  }
+}
+
 function item(id, label, t, fn) {
   return div().id(id).px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
     .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); cx.notify(); }).child(label);
@@ -43,8 +57,11 @@ export function chatMenu(view, t) {
     .when(Boolean(m.link), (el) => el
       .child(item("chat-menu-copy-link", "Copy link", t, (cx) => {
         view.chatMenu = null;
-        cx.write_to_clipboard(m.link);
-        notify({ title: "Link copied", body: m.link, level: "success" });
+        cx.spawn(async (cx) => {
+          const link = await browserLink(view, m.link);
+          cx.write_to_clipboard(link);
+          notify({ title: "Link copied", body: link, level: "success" });
+        });
       }))
       .child(item("chat-menu-open-link", "Open link", t, (cx) => { view.chatMenu = null; view.openLink(m.link, cx); })))
     .when(!m.link, (el) => el.child(div().id("chat-menu-ref").px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
