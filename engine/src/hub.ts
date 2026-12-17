@@ -14,7 +14,9 @@ const WINDOW_MS = 5 * 60_000;
 
 export type Envelope = { v: 1; id: string; from: string; to: string; ts: number; kind: string; eph: string; iv: string; ct: string; sig: string };
 type Config = { url?: string | null; serve?: boolean };
-type Presence = { machine: string; connected: boolean; lastSeen: number | null; agents: Offer[] | null };
+type Presence = { machine: string; connected: boolean; lastSeen: number | null; agents: Offer[] | null; repos: Repos | null };
+// Where each repo, by owner/repo, is checked out on a machine; also advice, so not signed.
+export type Repos = Record<string, string>;
 // What a machine says it can run; advice for picking a handoff's agent and model, so it isn't signed.
 export type Offer = { backend: string; name: string; available: boolean; models: string[] };
 export type HubData = { hub: true; nonce: string; machine: string | null };
@@ -93,6 +95,9 @@ const conns = new Map<string, ServerWebSocket<HubData>>();
 const offers = new Map<string, Offer[]>();
 let ownOffer: () => Offer[] = () => [];
 export const offerAgents = (f: () => Offer[]) => void (ownOffer = f);
+const repoOffers = new Map<string, Repos>();
+let ownRepos: () => Repos = () => ({});
+export const offerRepos = (f: () => Repos) => void (ownRepos = f);
 
 const str = (x: unknown, n: number) => String(x ?? "").slice(0, n);
 function offerOf(x: unknown): Offer[] | null {
@@ -101,6 +106,10 @@ function offerOf(x: unknown): Offer[] | null {
     backend: str(a?.backend, 20), name: str(a?.name, 40), available: Boolean(a?.available),
     models: (Array.isArray(a?.models) ? a.models : []).slice(0, 40).map((m: unknown) => str(m, 80)),
   }));
+}
+function reposOf(x: unknown): Repos | null {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+  return Object.fromEntries(Object.entries(x).slice(0, 500).filter(([, v]) => typeof v === "string").map(([k, v]) => [str(k, 200), str(v, 300)]));
 }
 const lastSeen = new Map<string, number>();
 
@@ -210,6 +219,7 @@ function presence(): Presence[] {
     connected: m.machine === me() || (conns.has(m.machine) && Date.now() - (lastSeen.get(m.machine) ?? 0) < LATE_MS),
     lastSeen: m.machine === me() ? Date.now() : lastSeen.get(m.machine) ?? null,
     agents: m.machine === me() ? ownOffer() : offers.get(m.machine) ?? null,
+    repos: m.machine === me() ? ownRepos() : repoOffers.get(m.machine) ?? null,
   }));
 }
 
@@ -250,14 +260,18 @@ export function hubMessage(ws: ServerWebSocket<HubData>, raw: string) {
     lastSeen.set(m.machine, Date.now());
     const offer = offerOf(m.agents);
     if (offer) offers.set(m.machine, offer);
+    const repos = reposOf(m.repos);
+    if (repos) repoOffers.set(m.machine, repos);
     console.log(`hub: ${m.machine} joined`);
     ws.send(JSON.stringify({ type: "joined", hub: me(), list: currentMembers() }));
     return broadcast();
   }
   lastSeen.set(ws.data.machine, Date.now());
   if (m.type === "beat") {
-    const offer = offerOf(m.agents);
-    if (offer) { offers.set(ws.data.machine, offer); broadcast(); }
+    const offer = offerOf(m.agents), repos = reposOf(m.repos);
+    if (offer) offers.set(ws.data.machine, offer);
+    if (repos) repoOffers.set(ws.data.machine, repos);
+    if (offer || repos) broadcast();
     return ws.send(JSON.stringify({ type: "presence", members: presence(), ...watch() }));
   }
   if (m.type !== "send") return;
@@ -323,6 +337,7 @@ class HubClient {
   }
 
   private lastOffer = "";
+  private lastRepos = "";
   private offered() {
     const o = ownOffer();
     this.lastOffer = JSON.stringify(o);
@@ -330,6 +345,14 @@ class HubClient {
   }
   private offerChanged() {
     return JSON.stringify(ownOffer()) !== this.lastOffer;
+  }
+  private reposOffered() {
+    const r = ownRepos();
+    this.lastRepos = JSON.stringify(r);
+    return r;
+  }
+  private reposChanged() {
+    return JSON.stringify(ownRepos()) !== this.lastRepos;
   }
 
   private set(state: HubClient["state"], error: string | null = null) {
@@ -346,12 +369,12 @@ class HubClient {
     ws.onmessage = (ev) => {
       const m = JSON.parse(String(ev.data));
       if (m.type === "challenge") this.hub = String(m.hub ?? "") || null;
-      if (m.type === "challenge") void signAs({ t: "join", nonce: m.nonce, hub: m.hub }).then((sig) => ws.send(JSON.stringify({ type: "join", machine: me(), sig, agents: this.offered() })), (err) => { console.warn(`hub: couldn't sign the join: ${err}`); ws.close(1000); });
+      if (m.type === "challenge") void signAs({ t: "join", nonce: m.nonce, hub: m.hub }).then((sig) => ws.send(JSON.stringify({ type: "join", machine: me(), sig, agents: this.offered(), repos: this.reposOffered() })), (err) => { console.warn(`hub: couldn't sign the join: ${err}`); ws.close(1000); });
       else if (m.type === "joined") {
         this.set("connected");
         if (m.list && m.list.seq > (currentMembers()?.seq ?? 0)) queueMicrotask(() => adopt(m.list));
         this.delay = 1000;
-        this.beat = setInterval(() => ws.send(JSON.stringify({ type: "beat", ...(this.offerChanged() && { agents: this.offered() }) })), BEAT_MS);
+        this.beat = setInterval(() => ws.send(JSON.stringify({ type: "beat", ...(this.offerChanged() && { agents: this.offered() }), ...(this.reposChanged() && { repos: this.reposOffered() }) })), BEAT_MS);
       } else if (m.type === "presence") {
         this.members = m.members;
         this.watch = { activity: m.activity ?? {}, warnings: m.warnings ?? [], paused: m.paused ?? [] };

@@ -10,6 +10,7 @@ import type { ChatSession } from "./chat";
 import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
 import { open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
+import { allRepos } from "./repos";
 import * as handoffs from "./handoffs";
 import * as board from "./board";
 
@@ -45,6 +46,7 @@ export async function api(req: Request, path: string): Promise<Response> {
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
   if (req.method === "GET" && path === "/api/hub") return json(hubStatus());
   if (req.method === "GET" && path === "/api/agents") return json({ agents: agentList() });
+  if (req.method === "GET" && path === "/api/repos") return json({ machines: allRepos() });
   const url = new URL(req.url);
   if (req.method === "GET" && path === "/api/messages/list") return json({ msgs: url.searchParams.get("re") ? messages.list({ re: url.searchParams.get("re")!, all: true }) : messages.list({ all: url.searchParams.get("all") === "1" }) });
   if (req.method === "GET" && path === "/api/messages/inbox") return json({ msgs: messages.inbox() });
