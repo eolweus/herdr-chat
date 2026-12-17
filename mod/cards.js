@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Input, InputState } from "gpui-base";
+import { v_flex, h_flex, Input, InputState, Scrollbar } from "gpui-base";
 import { codeBlock, diffBlock, markdown } from "./markdown.js";
 import { AGENTS } from "./composer.js";
 import { chatInfo } from "./chats.js";
@@ -255,30 +255,76 @@ export const elicitMethods = {
   },
 };
 
+// Why the engine held it, in words a person takes in at a glance. tone: flag (the screen objected), warn (it couldn't check), info (a rule).
+export function heldReason(held) {
+  const s = String(held ?? "");
+  const tidy = (x) => x.trim().replace(/^<|>$/g, "").replace(/^./, (c) => c.toUpperCase());
+  const f = s.match(/^flagged: ([\s\S]*)$/);
+  if (f && /^the screen couldn't run/.test(f[1])) return { tone: "warn", head: "The safety check couldn't run", why: `${tidy(f[1])}. Read it yourself before approving.` };
+  if (f && /too long to screen|can't be screened/.test(f[1])) return { tone: "warn", head: "Too big for the safety check", why: `${tidy(f[1])}. Read it yourself before approving.` };
+  if (f) return { tone: "flag", head: "The safety check flagged it", why: tidy(f[1]) };
+  if (/wait for your approval$/.test(s)) return { tone: "info", head: "You approve everything that arrives here", why: "This machine holds every incoming handoff and board message for you. It hasn't been through the safety check." };
+  const deep = s.match(/^it's (\d+) handoffs deep; past (\d+)/);
+  if (deep) return { tone: "info", head: "A long chain of handoffs", why: `It's ${deep[1]} handoffs away from the person who started it. Past ${deep[2]}, you decide.` };
+  return { tone: "info", head: "Waiting for you", why: s ? tidy(s) : "It's held until you approve it." };
+}
+
+// A chat address as people know it: its title, board name and machine.
+export function party(addr, name) {
+  const info = chatInfo(addr);
+  const n = name ?? info?.name ?? null;
+  const machine = String(addr ?? "").includes("/") ? addr.split("/")[0] : null;
+  return { title: info?.title ?? (n ? `@${n}` : machine ?? addr ?? "?"), sub: [info?.title && n && `@${n}`, machine].filter(Boolean).join(" · "), addr };
+}
+
+export const toneColor = (tone, t) => (tone === "flag" ? t.blocked : tone === "warn" ? t.working : t.accent);
+
 // A handoff held on its way in: everything it would start with, so the decision is made on the full text.
 export function handoffCard(h, t, view) {
-  const row = (label, value) => value ? h_flex().gap(8).min_w(0).text_size(12.5)
-    .child(div().flex_none().w(72).text_color(t.dim).child(label))
-    .child(div().flex_1().min_w(0).text_color(t.foreground).child(typeof value === "object" ? value : String(value))) : null;
-  // An address alone ("mac/chat:handoff:…") says nothing to a person: lead with the chat's title and board name.
-  const who = (addr, name) => {
-    const info = chatInfo(addr);
-    const label = [info?.title, (name ?? info?.name) && `@${name ?? info?.name}`].filter(Boolean).join(" · ");
-    return addr && v_flex().min_w(0).child(div().child(label || addr)).when(Boolean(label), (el) => el.child(div().text_size(11).text_color(t.dim).child(addr)));
-  };
+  const r = heldReason(h.state?.held);
+  const tone = toneColor(r.tone, t);
+  const board = Boolean(h.board);
+  const from = party(h.from, h.by), to = party(h.to, board ? null : h.name);
+  const side = (id, label, p) => v_flex().id(id).flex_1().min_w(0).gap(1).px(12).py(9).rounded(8).bg(t.raised).tooltip(p.addr ?? "")
+    .child(div().text_size(11).text_color(t.dim).child(label))
+    .child(div().truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(p.title))
+    .when(Boolean(p.sub), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(p.sub)));
   const files = (h.files ?? []).map((f) => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`).join(", ");
-  return v_flex().w_full().px(22).py(6).child(card(t, true)
-    .child(div().text_size(13.5).font_semibold().child("Start this handoff?"))
-    .child(div().text_size(12.5).text_color(t.blocked).child(`Held: ${h.state?.held ?? "waiting for approval"}`))
-    .child(v_flex().gap(3).children([
-      row("From", who(h.from, h.by)), row("To", who(h.to, h.board ? null : h.name)), row("Title", h.title), row("Project", h.project), row("Branch", h.worktree), row("Kind", h.kind ?? "once"),
-      row("Agent", h.backend ? AGENTS[h.backend] ?? h.backend : null), row("Model", h.model), row("Base", h.base), row("Depth", h.hops ? `${h.hops} handoffs deep` : null), row("May push", h.push ? "yes, its branch" : null),
-      row("Closes", h.self_close ? "itself after replying done" : null), row("Files", files || null),
-    ].filter(Boolean)))
-    .child(div().text_size(11.5).text_color(t.dim).child(`The exact text the chat will get, ${h.body?.length ?? 0} characters:`))
-    .child(div().id(`handoff-body-${h.id}`).max_h(520).overflow_y_scrollbar().p(10).rounded(8).bg(t.background)
-      .text_size(12.5).font_family(view.mono).child(h.body || "(empty)"))
-    .child(h_flex().gap(8)
-      .child(button(`approve-${h.id}`, "Approve and start", t, "primary", (_e, cx) => view.decide(h, true, cx)))
-      .child(button(`reject-${h.id}`, "Reject", t, "danger", (_e, cx) => view.decide(h, false, cx)))));
+  const facts = [
+    ["Kind", board ? "board message" : h.kind ?? "once"], ["Project", h.project], ["Branch", h.worktree], ["Base", h.base],
+    ["Agent", h.backend ? AGENTS[h.backend] ?? h.backend : null], ["Model", h.model], ["Depth", h.hops ? `${h.hops} handoff${h.hops === 1 ? "" : "s"} deep` : null],
+    ["May push", h.push ? "yes, its branch" : null], ["Closes", h.self_close ? "itself when done" : null], ["Files", files || null],
+  ].filter(([, v]) => v);
+  const body = h.body ?? "";
+  const bodyId = `handoff-body-${h.id}`;
+  const copyId = `handoff-copy-${h.id}`;
+  return v_flex().w_full().min_w(0).px(22).py(6).child(card(t, true).min_w(0).gap(14).p(18)
+    .child(div().text_size(16).font_semibold().child(board ? "Let this board message through?" : "Start this handoff?"))
+    .child(h_flex().gap(12).items_start().px(14).py(12).rounded(10).bg(tone + "1a").border_1().border_color(tone + "59")
+      .child(div().flex_none().mt(1).size(20).rounded(10).bg(tone).flex().items_center().justify_center().text_size(12).font_bold().text_color(t.background).child(r.tone === "info" ? "i" : "!"))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(div().text_size(13.5).font_semibold().text_color(tone).child(r.head))
+        .child(div().text_size(13).text_color(t.foreground).child(r.why))))
+    .child(h_flex().gap(8).items_center().min_w(0)
+      .child(side(`handoff-from-${h.id}`, "From", from))
+      .child(div().flex_none().text_size(16).text_color(t.dim).child("→"))
+      .child(side(`handoff-to-${h.id}`, "To", to)))
+    .when(Boolean(h.title), (el) => el.child(v_flex().gap(2).child(div().text_size(11).text_color(t.dim).child("Title")).child(div().text_size(13.5).child(h.title))))
+    .child(h_flex().flex_wrap().gap(6).children(facts.map(([k, v]) => h_flex().gap(5).px(8).py(3).rounded(6).border_1().border_color(t.border).text_size(12)
+      .child(div().text_color(t.dim).child(k)).child(div().text_color(t.foreground).child(String(v))))))
+    .child(v_flex().min_w(0).rounded(8).border_1().border_color(t.border).overflow_hidden()
+      .child(h_flex().px(12).py(7).gap(8).items_center().bg(t.raised).border_b_1().border_color(t.border).text_size(12)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`The exact text the chat will get · ${body.length} characters, ${body.split("\n").length} lines`))
+        .child(div().id(copyId).flex_none().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => view.copyText(copyId, body, cx)).child(view.copied === copyId ? "Copied" : "Copy")))
+      // With max_h, overflow_y_scrollbar measures its content as its own height and never scrolls.
+      .child(div().relative().min_w(0)
+        .child(div().id(bodyId).max_h(460).min_w(0).overflow_y_scroll().px(14).py(12).bg(t.background)
+          .text_size(12.5).font_family(view.mono).child(body || "(empty)"))
+        .child(Scrollbar.vertical(bodyId).absolute().inset_0())))
+    .child(h_flex().gap(8).items_center()
+      .child(button(`approve-${h.id}`, board ? "Let it through" : "Approve and start", t, "primary", (_e, cx) => view.decide(h, true, cx)))
+      .child(button(`reject-${h.id}`, "Reject", t, "danger", (_e, cx) => view.decide(h, false, cx)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim)
+        .child(board ? `Delivers it to ${to.title}.` : `Starts a chat on ${String(h.to ?? "").split("/")[0] || "this machine"} with this text.`))));
 }
