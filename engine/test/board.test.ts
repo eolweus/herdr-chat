@@ -272,3 +272,21 @@ test("a worker started without its board fields gets them from the signed handof
   expect(coord.prompts[0]).toContain("from @old-listener on mac to @coordinator [done]");
   expect(w.handoff.name).toBe("old-listener");
 });
+
+test("a message from a worker to the chat that handed it work passes like a reply", async () => {
+  const key = `coord-${++n}`;
+  const coord = fake(key);
+  const msg = await board.handoff({ to: "munin", body: "work", title: "far", parent: key, from: `chat:${key}`, name: "far" });
+  messages._test.setApproveAll(true);
+  verdict = "looks risky";
+  const m = await signed({ from: `munin/chat:handoff:${msg.id}`, to: `mac/chat:${key}`, body: "gate A ready", dm: true });
+  expect(messages.receive("munin", { msg: m })).toEqual({ ok: true });
+  await tick();
+  expect(coord.prompts[0]).toContain("gate A ready");
+  const stranger = await signed({ from: "munin/chat:handoff:someone-else", to: `mac/chat:${key}`, body: "hi", dm: true });
+  messages.receive("munin", { msg: stranger });
+  await tick();
+  expect(messages.get(stranger.id)!.state.status).toBe("held");
+  messages._test.setApproveAll(false);
+  verdict = null;
+});

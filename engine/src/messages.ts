@@ -266,6 +266,13 @@ export function serveFile(from: string, p: { id: string; hash: string; offset: n
   } finally { closeSync(fd); }
 }
 
+// A message from a chat this one handed work to is that worker answering, so it passes like a reply.
+function answersHandoff(e: Entry) {
+  const id = e.from.match(/\/chat:handoff:([\w-]+)$/)?.[1];
+  const o = id ? get(id) : null;
+  return Boolean(o && !o.re && !o.close && !o.dm && o.from === e.to && machineOf(o.to) === machineOf(e.from));
+}
+
 const settling = new Set<string>();
 // After arrival: fetch attachments, then decide whether a handoff starts or waits for you.
 async function settle(id: string) {
@@ -284,6 +291,7 @@ async function settle(id: string) {
     // A reply to a board member lands on its board, so the listener never sees it.
     if (e.re && hooks.reply?.(e)) { setState(id, { status: "done" }); return; }
     if (e.re || e.close) { setState(id, { status: "open" }); return; }
+    if (e.dm && answersHandoff(e)) { setState(id, { screened: stamp() }); hooks.dm?.(get(id)!); return; }
     const why = approveAll ? `handoffs to ${me()} wait for your approval` : e.hops > MAX_HOPS ? `it's ${e.hops} handoffs deep; past ${MAX_HOPS} they wait for you` : null;
     if (why) { hold(e, why); return; }
     setState(id, { status: "screening" });
