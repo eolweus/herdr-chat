@@ -41,11 +41,24 @@ async function reopen(d: Data, s: ChatSession, session: string | null, cwd: stri
   for (const c of next.clients) if (c !== d.client) next.sendSnapshot(c);
 }
 
+// A chat key, alone or in a reference like "munin:handoff:<id>", names its pane's session.
+function keyedSessions(q: string) {
+  const word = q.trim();
+  if (!word || /\s/.test(word)) return [];
+  const parts = word.split(":");
+  for (let i = 0; i < parts.length; i++) {
+    const s = panes[parts.slice(i).join(":")]?.session;
+    if (s) return [s];
+  }
+  return [];
+}
+
 export function historyReply(m: Record<string, any>) {
   if (REPLAY) return { type: "history", id: m.id ?? null, ranked: true, total: 0, chats: [] };
   const f = m.filters ?? {};
-  const filters = { ...(typeof f.repo === "string" && { repo: f.repo }), ...(Array.isArray(f.backend) && { backend: f.backend.map(String) }) };
-  const r = searchChats(String(m.q ?? ""), { filters, ...(Number.isFinite(m.limit) && { limit: Number(m.limit) }) });
+  const filters = { ...(typeof f.repo === "string" && { repo: f.repo }), ...(Array.isArray(f.backend) && { backend: f.backend.map(String) }), ...(f.automated === true && { automated: true }) };
+  const q = String(m.q ?? "");
+  const r = searchChats(q, { filters, ids: keyedSessions(q), ...(Number.isFinite(m.limit) && { limit: Number(m.limit) }) });
   return { type: "history", id: m.id ?? null, ranked: true, ...r, chats: withKeys(r.chats) };
 }
 

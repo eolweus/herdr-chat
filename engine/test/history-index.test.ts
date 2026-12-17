@@ -303,3 +303,35 @@ test("a worktree's chats belong to its main checkout's repo, and the repo filter
   expect(ids(ix, "waf repo:other")).toEqual(["c"]);
   expect(ix.search("waf", { filters: { repo: "titan" } }).chats[0]!.repo).toBe("titan");
 });
+
+test("hides unattended runs unless asked for, and labels them", async () => {
+  const { src, file } = claudeDir([chat("real", "Dependabot weekly"), chat("triage", "Friction"), chat("digest", "Digest")]);
+  writeFileSync(file("real"), say("user", "Set up the weekly dependabot config"));
+  writeFileSync(file("triage"), say("user", "# Triaging Claude Code friction into Linear\n\nBash — dependabot weekly pr-body"));
+  writeFileSync(file("digest"), say("user", "# Digest — 2026-12-17\n\ndependabot weekly"));
+  const ix = index([src]);
+  await ix.refresh();
+  expect(ix.search("dependabot weekly").chats.map((c) => c.id)).toEqual(["real"]);
+  expect(ix.search("").chats.map((c) => c.id)).toEqual(["real"]);
+  const all = ix.search("dependabot weekly", { filters: { automated: true } }).chats;
+  expect(Object.fromEntries(all.map((c) => [c.id, c.auto ?? null]))).toEqual({ real: null, triage: "Friction triage", digest: "Digest" });
+  expect(ix.search("is:auto dependabot").chats.length).toBe(3);
+});
+
+test("a session id, its prefix, a handoff id or a key holding one finds that chat first, automated or not", async () => {
+  const { src, file } = claudeDir([chat("604f6b59-1f54-441e-8245-9782b8db8164", "Weekly PR"), chat("09d7288a-c445-4b32-9704-bc5c78f28291", "Friction"), chat("other", "604f6b59 mentioned")]);
+  writeFileSync(file("604f6b59-1f54-441e-8245-9782b8db8164"), say("user", "Handoff 20261215T160316-3cb0 from munin/chat:x (signed). Run it"));
+  writeFileSync(file("09d7288a-c445-4b32-9704-bc5c78f28291"), say("user", "# Triaging Claude Code friction into Linear"));
+  writeFileSync(file("other"), say("user", "see 604f6b59"));
+  const ix = new HistoryIndex(":memory:", [src], () => (session) => session.startsWith("604f6b59") ? { id: "20261215T160316-3cb0", title: "titan Dependabot: one weekly PR", from: "munin/chat:x" } : null);
+  open.push(ix);
+  await ix.refresh();
+  const first = (q: string, o = {}) => ix.search(q, o).chats[0]?.id;
+  expect(first("604f6b59-1f54-441e-8245-9782b8db8164")).toBe("604f6b59-1f54-441e-8245-9782b8db8164");
+  expect(first("604F6B59")).toBe("604f6b59-1f54-441e-8245-9782b8db8164");
+  expect(first("20261215t160316-3cb0")).toBe("604f6b59-1f54-441e-8245-9782b8db8164");
+  expect(first("munin:handoff:20261215T160316-3cb0")).toBe("604f6b59-1f54-441e-8245-9782b8db8164");
+  expect(first("09d7288a")).toBe("09d7288a-c445-4b32-9704-bc5c78f28291");
+  expect(first("mwxo8i2t-vizdr9pg", { ids: ["other"] })).toBe("other");
+  expect(ix.search("604f6b59").chats.map((c) => c.id)).toContain("other");
+});

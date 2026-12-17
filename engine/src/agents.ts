@@ -175,7 +175,7 @@ export const useHandoffs = (h: Handoffs) => { handoffs = h; if (index) index.han
 export const useHistoryIndex = (ix: HistoryIndex) => { index = ix; };
 
 // Every chat on this machine, ranked against q, from the index; what changed since the last search is read in the background.
-export function searchChats(q: string, o: { filters?: Filters; limit?: number } = {}): Found {
+export function searchChats(q: string, o: { filters?: Filters; limit?: number; ids?: string[] } = {}): Found {
   const ix = historyIndex();
   ix.refresh();
   return ix.search(q, o);

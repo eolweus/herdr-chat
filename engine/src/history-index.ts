@@ -29,10 +29,22 @@ type Row = {
   updated: number; turns: number; handoff: string | null; from_addr: string | null; hname: string | null; sig: string | null;
 };
 
-export type Filters = { repo?: string; backend?: string[]; branch?: string };
+export type Filters = { repo?: string; backend?: string[]; branch?: string; automated?: boolean };
+
+// Unattended runs, known by the fixed prompt they start with; hidden unless asked for.
+const AUTOMATED: [kind: string, prefix: string][] = [
+  ["Friction triage", "# Triaging Claude Code friction into Linear"],
+  ["Digest", "# Digest — "],
+  ["Tool radar", "Run the /tool-radar routine"],
+];
+export const automated = (first: string | null) => (first && AUTOMATED.find(([, p]) => first.startsWith(p))?.[0]) || null;
+const AUTO_SQL = `(${AUTOMATED.map(() => "substr(coalesce(c.first_prompt, ''), 1, ?) = ?").join(" OR ")})`;
+const AUTO_ARGS = AUTOMATED.flatMap(([, p]) => [p.length, p]);
+// A session id or its first 6+ characters, a handoff id, or either after a "handoff:"/"board:" key prefix.
+const ID = /^(?:[\w-]+:)*([0-9a-f]{6,}(?:-[0-9a-f-]*)?|\d{8}T\d{6}-[0-9a-z]{4})$/i;
 export type Hit = {
   id: string; title: string; alt?: string; when: number; cwd: string; repo?: string; branch: string | null; backend: string;
-  snippet?: string; marks?: [number, number][]; field?: string; score: number; partial?: true; similar?: number;
+  snippet?: string; marks?: [number, number][]; field?: string; score: number; partial?: true; similar?: number; auto?: string; byId?: true;
   handoff?: { id: string; from: string; name?: string };
   why?: { bm25: number; tier: number; phrase: number; recency: number };
 };
@@ -67,7 +79,7 @@ const CANDIDATES = 300;
 const SNIPPET_TOKENS = 16;
 
 export type Part = { text: string; neg: boolean; prefix: boolean };
-export type Query = { parts: Part[]; ops: { repo?: string; branch?: string; by?: string } };
+export type Query = { parts: Part[]; ops: { repo?: string; branch?: string; by?: string; auto?: boolean } };
 
 const BACKENDS: Record<string, string> = { claude: "claude", codex: "codex", agy: "agy", antigravity: "agy", gemini: "agy" };
 
@@ -78,6 +90,7 @@ export function parseQuery(q: string): Query {
   let m: RegExpExecArray | null, last: Part | null = null;
   while ((m = re.exec(q))) {
     const word = m[3];
+    if (/^is:(auto|automated)$/i.test(word ?? "")) { ops.auto = true; last = null; continue; }
     const op = word?.match(/^(repo|in|branch|by):(.+)$/i);
     if (op) {
       const k = op[1]!.toLowerCase(), v = op[2]!;
@@ -247,21 +260,24 @@ export class HistoryIndex {
     return this.running;
   }
 
-  search(q: string, o: { filters?: Filters; limit?: number; now?: number; explain?: boolean } = {}): Found {
+  search(q: string, o: { filters?: Filters; limit?: number; now?: number; explain?: boolean; ids?: string[] } = {}): Found {
     const now = o.now ?? Date.now();
     const { parts, ops } = parseQuery(q);
     const filters: Filters = { ...o.filters };
     if (ops.repo) filters.repo = ops.repo;
     if (ops.branch) filters.branch = ops.branch;
     if (ops.by) filters.backend = [ops.by];
+    if (ops.auto) filters.automated = true;
+    const byId = this.byId(q, o.ids ?? []);
     const where: string[] = [], args: (string | number)[] = [];
+    if (!filters.automated) { where.push(`NOT ${AUTO_SQL}`); args.push(...AUTO_ARGS); }
     if (filters.backend?.length) { where.push(`c.backend IN (${filters.backend.map(() => "?").join(", ")})`); args.push(...filters.backend); }
     if (filters.repo) { where.push("(lower(coalesce(c.repo, '')) = lower(?) OR instr(lower(c.cwd), lower(?)) > 0)"); args.push(filters.repo, filters.repo); }
     if (filters.branch) { where.push("instr(lower(coalesce(c.branch, '')), lower(?)) > 0"); args.push(filters.branch); }
     const pos = parts.filter((p) => !p.neg), neg = parts.filter((p) => p.neg);
     const limit = Math.max(1, Math.min(o.limit ?? (pos.length ? 50 : 100), CANDIDATES));
     const done = (all: Hit[]): Found => {
-      const hits = dedupe(all);
+      const hits = dedupe([...byId, ...all.filter((h) => !byId.some((b) => b.id === h.id && b.backend === h.backend))]);
       return { chats: hits.slice(0, limit), total: hits.length, ...(this.indexing && { indexing: true as const }) };
     };
     if (!pos.length) {
@@ -293,6 +309,17 @@ export class HistoryIndex {
     return done(this.fuzzy(pos.map((p) => p.text.toLowerCase()), where, args, now));
   }
 
+  // Chats named by id come first, automated or not: a pasted id means that chat.
+  private byId(q: string, extra: string[]): Hit[] {
+    const id = q.trim().match(ID)?.[1];
+    if (!id && !extra.length) return [];
+    const ors: string[] = [], args: string[] = [];
+    if (id) { ors.push("lower(c.id) LIKE ? OR lower(c.handoff) LIKE ?"); args.push(`${id.toLowerCase()}%`, `${id.toLowerCase()}%`); }
+    for (const x of extra) { ors.push("c.id = ?"); args.push(x); }
+    const rows = this.db.query(`SELECT * FROM chats c WHERE ${ors.join(" OR ")} ORDER BY updated DESC LIMIT 20`).all(...args) as Row[];
+    return rows.map((r) => Object.assign(this.hit(r, Number.MAX_SAFE_INTEGER), { byId: true as const }));
+  }
+
   // Typos and words cut mid-way, over titles and folders only.
   private fuzzy(terms: string[], where: string[], args: (string | number)[], now: number): Hit[] {
     const rows = this.db.query(`SELECT * FROM chats c ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`).all(...args) as Row[];
@@ -305,7 +332,8 @@ export class HistoryIndex {
     return hits.sort((a, b) => b.score - a.score);
   }
 
-  private snippets(hits: (Hit & { rowid: number })[], expr: string) {
+  private snippets(all: (Hit & { rowid: number })[], expr: string) {
+    const hits = all.filter((h) => h.rowid !== undefined);
     if (!hits.length) return;
     const cols = [1, 2, 3, 4].map((i) => `snippet(fts, ${i}, char(1), char(2), '…', ${SNIPPET_TOKENS}) AS s${i}`).join(", ");
     const rows = this.db.query(`SELECT rowid, ${cols} FROM fts WHERE fts MATCH ? AND rowid IN (${hits.map((h) => h.rowid).join(", ")})`).all(expr) as Record<string, any>[];
@@ -327,7 +355,7 @@ export class HistoryIndex {
   private hit(r: Row, score: number): Hit {
     return {
       id: r.id, title: r.title || "Untitled", ...(r.alt && { alt: r.alt }), when: r.updated, cwd: r.cwd, ...(r.repo && { repo: r.repo }),
-      branch: r.branch, backend: r.backend, score, ...(r.handoff && { handoff: { id: r.handoff, from: r.from_addr ?? "", ...(r.hname && { name: r.hname }) } }),
+      branch: r.branch, backend: r.backend, score, ...(automated(r.first_prompt) && { auto: automated(r.first_prompt)! }), ...(r.handoff && { handoff: { id: r.handoff, from: r.from_addr ?? "", ...(r.hname && { name: r.hname }) } }),
     };
   }
 
