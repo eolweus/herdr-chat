@@ -33,7 +33,7 @@ export const CAPS: Record<string, Caps> = {
     limits: true, webSearch: true, mcp: true, remote: true, move: true, worktree: true, stopTool: true, ultracode: true,
   },
   agy: { ...ACP, limits: true, remote: true },
-  codex: ACP,
+  codex: { ...ACP, elicitation: true, mcp: true },
 };
 
 export const capsOf = (backend: string | undefined): Caps => CAPS[backend ?? "claude"] ?? CAPS.claude!;

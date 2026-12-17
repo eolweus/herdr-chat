@@ -4,7 +4,7 @@ import type { Client } from "./src/session";
 import { ReplaySession } from "./src/replay";
 import { moveToHardware, publicKeys } from "./src/keys";
 import { serveRead, setClosedByDefault } from "./src/serve";
-import { allowScreening } from "./src/acp-session";
+import { allowScreening } from "./src/screen";
 import * as messages from "./src/messages";
 import { hubClose, hubData, hubMessage, hubOpen, on as onHub, startHub, type HubData } from "./src/hub";
 import { refreshLimits } from "./src/limits";

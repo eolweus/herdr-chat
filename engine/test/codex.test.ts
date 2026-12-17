@@ -17,12 +17,16 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 
 const { Normalizer } = await import("../src/normalizer");
 const { AcpFeed, asClaudeTool, commandOf, modelsOf } = await import("../src/acp-feed");
-const { CodexSession, CODEX_KIND, allowScreening } = await import("../src/acp-session");
-const { screenAction } = await import("../src/screen");
+const { AcpSession } = await import("../src/acp-session");
+const { CodexSession } = await import("../src/codex/session");
+const { screenAction, allowScreening } = await import("../src/screen");
 const { CAPS } = await import("../src/caps");
 const { agentList } = await import("../src/agents");
 
 const settle = () => new Promise((r) => setTimeout(r, 5));
+
+// Codex's approval presets as an ACP agent offers modes.
+const PRESETS = { default: "read-only", acceptEdits: "auto", bypassPermissions: "full-access" };
 
 // What codex-acp 0.16 sent replaying a real session (trimmed).
 const CODEX_OPTIONS = [
@@ -31,7 +35,7 @@ const CODEX_OPTIONS = [
   { id: "reasoning_effort", name: "Reasoning Effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }] },
 ];
 
-group("codex-acp's updates", () => {
+group("an ACP agent's updates", () => {
   test("argv becomes the command it runs", () => {
     expect(commandOf({ command: ["bash", "-lc", "cat .ai/AI.md"] })).toBe("cat .ai/AI.md");
     expect(commandOf({ command: ["git", "commit", "-m", "it's done"] })).toBe(`git commit -m 'it'"'"'s done'`);
@@ -47,7 +51,7 @@ group("codex-acp's updates", () => {
 
   test("output sent as a JSON string, with its exit code", () => {
     const n = new Normalizer("/p");
-    const feed = new AcpFeed(n, "t", () => [], "codex", CODEX_KIND.modes);
+    const feed = new AcpFeed(n, "t", () => [], "codex", PRESETS);
     const call = { toolCallId: "c2", title: "npm test", kind: "execute", rawInput: { command: ["bash", "-lc", "npm test"] } };
     feed.feed({ sessionUpdate: "tool_call", ...call, status: "in_progress" });
     feed.feed({ sessionUpdate: "tool_call_update", toolCallId: "c2", status: "completed", rawOutput: JSON.stringify({ output: "1 failing\n", metadata: { exit_code: 1, duration_seconds: 0.4 } }) });
@@ -56,7 +60,7 @@ group("codex-acp's updates", () => {
 
   test("models are tagged codex and reasoning effort is its thinking level", () => {
     const n = new Normalizer("/p");
-    new AcpFeed(n, "t", () => [], "codex", CODEX_KIND.modes).config(CODEX_OPTIONS);
+    new AcpFeed(n, "t", () => [], "codex", PRESETS).config(CODEX_OPTIONS);
     expect(n.state.models.map((m) => [m.value, m.backend, m.efforts.join()])).toEqual([["gpt-5.5", "codex", "low,medium,high"], ["gpt-5.3-codex", "codex", "low,medium,high"]]);
     expect(n.state.effort).toBe("medium");
     expect(modelsOf(CODEX_OPTIONS).effortId).toBe("reasoning_effort");
@@ -64,7 +68,7 @@ group("codex-acp's updates", () => {
 
   test("approval presets show as the nearest Claude Code modes", () => {
     const n = new Normalizer("/p");
-    new AcpFeed(n, "t", () => [], "codex", CODEX_KIND.modes).feed({ sessionUpdate: "current_mode_update", currentModeId: "full-access" });
+    new AcpFeed(n, "t", () => [], "codex", PRESETS).feed({ sessionUpdate: "current_mode_update", currentModeId: "full-access" });
     expect(n.state.mode).toBe("bypassPermissions");
   });
 });
@@ -78,15 +82,15 @@ group("capabilities", () => {
   test("a Codex chat carries its backend's capabilities and refuses what it lacks", async () => {
     const s = new CodexSession("k", "/tmp", null, () => {});
     expect(s.backend).toBe("codex");
-    expect(s.state).toMatchObject({ backend: "codex", caps: { rewind: false, side: false, remote: false } });
+    expect(s.state).toMatchObject({ backend: "codex", caps: { rewind: false, side: false, remote: false, mcp: true } });
     expect(() => s.askSide("hi")).toThrow(/isn't available for Codex chats/);
     await expect(s.remote(true)).rejects.toThrow(/Remote Control isn't available/);
   });
 
-  test("a handoff asking for auto mode gets Codex's workspace preset", async () => {
+  test("a handoff asking for auto mode gets Codex's auto review", async () => {
     const s = new CodexSession("k", "/tmp", null, () => {});
     await s.set({ mode: "auto" });
-    expect(s.state.mode).toBe("acceptEdits");
+    expect(s.state.mode).toBe("auto");
   });
 });
 
@@ -97,7 +101,7 @@ const permission = (id: string, script: string) => ({
 });
 
 function chat(o: { handoff?: boolean; mode?: string } = {}) {
-  const s = new CodexSession(`k${Math.random()}`, "/tmp/proj", null, () => {});
+  const s = new AcpSession(`k${Math.random()}`, "/tmp/proj", null, () => {});
   if (o.handoff !== false) s.handoff = { id: "20261215T100000-abcd", title: "fix it", from: "munin/chat:x", kind: "once", result: null, report: null };
   s.n.setState({ mode: o.mode ?? "acceptEdits" });
   return { s, ask: (id: string, script: string) => (s as any).request("session/request_permission", permission(id, script)) as Promise<any> };
@@ -161,8 +165,8 @@ group("screening a handoff chat's permission requests", () => {
     expect(prompts[0]!.endsWith(`</${real}>`)).toBe(true);
   });
 
-  test("chats that weren't started by a handoff, or ask before everything, aren't screened", async () => {
-    for (const o of [{ handoff: false }, { mode: "default" }, { mode: "plan" }]) {
+  test("chats that weren't started by a handoff, ask before everything, or have auto mode's checks, aren't screened", async () => {
+    for (const o of [{ handoff: false }, { mode: "default" }, { mode: "plan" }, { mode: "auto" }]) {
       const { s, ask } = chat(o);
       ask("c1", "npm test").catch(() => {});
       await settle();
@@ -179,6 +183,23 @@ group("screening a handoff chat's permission requests", () => {
     expect(await r).toEqual({ outcome: { outcome: "cancelled" } });
     await settle();
     expect(s.n.get("perm:c1")).toBeUndefined();
+  });
+
+  test("Codex's own approvals go through the same screen", async () => {
+    const s = new CodexSession(`k${Math.random()}`, "/tmp/proj", null, () => {});
+    s.handoff = { id: "20261215T100000-abcd", title: "fix it", from: "munin/chat:x", kind: "once", result: null, report: null };
+    s.n.setState({ mode: "bypassPermissions" });
+    const ask = (id: string, command: string) => (s as any).request("item/commandExecution/requestApproval", { itemId: id, command, availableDecisions: ["accept", "acceptForSession", "cancel"] }) as Promise<any>;
+    expect(await ask("c1", "/bin/zsh -lc 'npm test'")).toEqual({ decision: "accept" });
+    expect(prompts[0]).toContain("Command: /bin/zsh -lc 'npm test'");
+    answer = () => "FLAG: deletes the home folder";
+    let done: any = null;
+    ask("c2", "rm -rf ~").then((r) => (done = r));
+    await settle();
+    expect(s.n.get("perm:c2")).toMatchObject({ state: "pending", screen: { ok: false } });
+    s.answer({ item: "perm:c2", decision: "deny" });
+    await settle();
+    expect(done).toEqual({ decision: "decline" });
   });
 
   test("an action too long to read in full is never passed", async () => {

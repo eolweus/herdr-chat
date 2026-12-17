@@ -2,9 +2,12 @@ import { Database } from "bun:sqlite";
 import { existsSync, statSync } from "node:fs";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { AcpClient } from "./acp";
-import { AGY_KIND, AcpSession, CODEX_KIND, CodexSession, type AcpKind } from "./acp-session";
+import { AGY_KIND, AcpSession, type AcpKind } from "./acp-session";
 import { hasAgy } from "./agy-cache";
-import { hasCodex } from "./codex-cache";
+import { hasCodex, withCodex, type CodexClient } from "./codex/client";
+import { CodexSession } from "./codex/session";
+import { CodexFeed } from "./codex/feed";
+import { Normalizer } from "./normalizer";
 import { capsOf } from "./caps";
 import { Session } from "./session";
 import type { ChatSession } from "./chat";
@@ -102,10 +105,7 @@ const acpPast = (kind: AcpKind, has: () => boolean) => async (cwd: string | null
   };
   const running = live instanceof AcpSession && live.kind === kind ? live.client : null;
   if (running && !running.exited) return ask(running);
-  const key = `${kind.backend}:${cwd ?? ""}`;
-  const hit = lists.get(key);
-  if (hit && Date.now() - hit.at < 30_000) return hit.list;
-  const list = (async () => {
+  return kept(`${kind.backend}:${cwd ?? ""}`, async () => {
     const c = new AcpClient(cwd && existsSync(cwd) ? cwd : HOME, process.env, kind.command(), kind.backend);
     try {
       await c.initialize(kind.initMs, kind.auth?.());
@@ -113,11 +113,45 @@ const acpPast = (kind: AcpKind, has: () => boolean) => async (cwd: string | null
     } finally {
       c.kill();
     }
-  })();
+  });
+};
+
+function kept(key: string, f: () => Promise<Chat[]>) {
+  const hit = lists.get(key);
+  if (hit && Date.now() - hit.at < 30_000) return hit.list;
+  const list = f();
   lists.set(key, { at: Date.now(), list });
   list.catch(() => lists.delete(key));
   return list;
-};
+}
+
+// Codex's own chats, not the agents a chat spawned.
+async function codexPast(cwd: string | null, live?: ChatSession) {
+  if (!hasCodex()) return [];
+  const ask = async (c: CodexClient) => {
+    const out: Chat[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < PAGES; page++) {
+      const r: Msg = await c.request("thread/list", { ...(cwd && { cwd }), limit: 50, ...(cursor && { cursor }) }, 30_000);
+      out.push(...(r?.data ?? []).filter((x: Msg) => !x.parentThreadId && !x.ephemeral).map((x: Msg) => ({
+        id: x.id, title: x.name || x.preview || "Untitled", when: (x.updatedAt ?? 0) * 1000, branch: x.gitInfo?.branch ?? null, cwd: x.cwd ?? "",
+      })));
+      cursor = r?.nextCursor ?? null;
+      if (!cursor || cwd || (out.at(-1)?.when ?? 0) < Date.now() - RECENT_MS) break;
+    }
+    return out;
+  };
+  const running = live instanceof CodexSession ? live.client : null;
+  if (running && !running.exited) return ask(running);
+  return kept(`codex:${cwd ?? ""}`, () => withCodex(cwd ?? HOME, ask));
+}
+
+async function codexRead(id: string, cwd: string) {
+  const r = await withCodex(cwd, (c) => c.request("thread/read", { threadId: id, includeTurns: true }, 60_000));
+  const n = new Normalizer(cwd);
+  new CodexFeed(n).replay(r?.thread?.turns ?? []);
+  return n.items;
+}
 
 // Each agy conversation is a SQLite file; its steps hold the messages as protobuf with readable text, and the system prompt sits elsewhere.
 async function agyGrep(q: string) {
@@ -165,7 +199,7 @@ async function codexGrep(q: string) {
 }
 
 // A past chat through a short-lived agent's session/load.
-const acpRead = (Kind: new (key: string, cwd: string, session: string | null, onSession: (s: ChatSession) => void) => AcpSession) => async (id: string, cwd: string) => {
+const acpRead = (Kind: typeof AcpSession) => async (id: string, cwd: string) => {
   const s = new Kind(`read:${id}`, cwd, id, () => {});
   try {
     await s.load();
@@ -180,7 +214,7 @@ const acpRead = (Kind: new (key: string, cwd: string, session: string | null, on
 export const AGENTS: Record<string, Agent> = {
   claude: { name: "Claude", available: () => Boolean(Bun.which("claude") || existsSync(`${HOME}/.local/bin/claude`)), Session, past: claudePast, grep: claudeGrep, read: claudeRead },
   agy: { name: AGY_KIND.name, available: hasAgy, Session: AcpSession, past: acpPast(AGY_KIND, hasAgy), grep: agyGrep, read: acpRead(AcpSession) },
-  codex: { name: CODEX_KIND.name, available: hasCodex, Session: CodexSession, past: acpPast(CODEX_KIND, hasCodex), grep: codexGrep, read: acpRead(CodexSession) },
+  codex: { name: "Codex", available: hasCodex, Session: CodexSession, past: codexPast, grep: codexGrep, read: codexRead },
 };
 
 // For handoffs that need a backend with a capability, and for the pane.

@@ -4,9 +4,9 @@ import type { Image, Model } from "./items";
 import { AcpClient, AcpError } from "./acp";
 import { AcpFeed, MODES, asClaudeTool, commandOf, modeOf, modelsOf, type Modes } from "./acp-feed";
 import { AGY, agyCache, agyCached, agyDefaultMode, agyModels, claudeModels, refreshGemini } from "./agy-cache";
-import { codexAuth, codexCache, codexCached, codexCommand, codexModels } from "./codex-cache";
+import { codexModels } from "./codex-cache";
 import { capsOf } from "./caps";
-import { screenAction } from "./screen";
+import { screenAction, screened } from "./screen";
 import { ChatSession, type Answer } from "./chat";
 import { describe } from "./tools";
 
@@ -42,15 +42,6 @@ export const AGY_KIND: AcpKind = {
   models: agyModels, others: () => [...claudeModels(), ...codexModels()], initMs: 30_000, afterTurn: () => refreshGemini(),
 };
 
-// Codex's approval presets by the nearest Claude Code mode: read-only asks before edits, auto edits the workspace, full-access asks nothing.
-export const CODEX_KIND: AcpKind = {
-  backend: "codex", name: "Codex", command: codexCommand, modes: { default: "read-only", acceptEdits: "auto", bypassPermissions: "full-access" },
-  fallbackModes: ["default", "acceptEdits", "bypassPermissions"], autoAs: "acceptEdits", effortId: "reasoning_effort", cached: codexCached, cache: codexCache,
-  models: codexModels, others: () => [...claudeModels(), ...agyModels()], signIn: "codex login", auth: codexAuth,
-  // The first start may fetch codex-acp from npm.
-  initMs: 120_000,
-};
-
 const IDLE_MS = 5 * 60_000;
 const REMOTE_URL = "https://antigravity.google.com";
 
@@ -63,11 +54,7 @@ async function daemon(...args: string[]) {
 }
 const daemonRunning = async () => /Daemon state = (active|running)/.test(await daemon("status").catch(() => ""));
 
-// Off until the engine knows it isn't the Mac's: there, a model's OK never stands in for you.
-let screenAllows = false;
-export const allowScreening = (yes: boolean) => void (screenAllows = yes);
-
-// A chat run by an ACP agent (Antigravity's `agy acp`, `codex-acp`); the pane sees the same items and state as for Claude.
+// A chat run by an ACP agent such as Antigravity's `agy acp`; the pane sees the same items and state as for Claude.
 export class AcpSession extends ChatSession {
   readonly backend: string = "agy";
   protected override agentName = "Antigravity";
@@ -192,9 +179,8 @@ export class AcpSession extends ChatSession {
     if (!this.replaying) this.schedule();
   }
 
-  // Handoff chats stand in a screen for auto mode's checks, unless their mode asks before everything.
   get screens() {
-    return screenAllows && Boolean(this.handoff) && !this.state.caps.autoChecks && !["default", "plan"].includes(this.state.mode);
+    return screened(Boolean(this.handoff), this.state.mode);
   }
 
   private async request(method: string, p: Msg): Promise<unknown> {
@@ -388,14 +374,5 @@ export class AcpSession extends ChatSession {
     if (this.idle) clearTimeout(this.idle);
     this.denyAll("Session closed");
     this.c?.kill();
-  }
-}
-
-// ChatGPT through Codex's ACP adapter.
-export class CodexSession extends AcpSession {
-  override readonly backend: string = "codex";
-
-  constructor(key: string, cwd: string, sessionId: string | null, onSession: (s: ChatSession) => void) {
-    super(key, cwd, sessionId, onSession, CODEX_KIND);
   }
 }

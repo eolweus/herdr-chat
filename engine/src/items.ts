@@ -140,7 +140,14 @@ export type State = {
   cleared: Cleared | null;
   /** The agent's latest todo list or plan. */
   todos: Todo[];
+  /** Whether to suggest the next message after each turn, and the one suggested now. */
+  suggestions: boolean;
+  suggestion: string | null;
+  /** A standing objective the agent works toward (Codex goals). */
+  goal: Goal | null;
 };
+
+export type Goal = { objective: string; status: string; tokensUsed: number; tokenBudget: number | null };
 
 export type Todo = { content: string; status: string };
 
