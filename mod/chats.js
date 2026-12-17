@@ -28,7 +28,7 @@ const SWEEP_MS = 5 * 60 * 1000;
 let sweptAt = Date.now() - SWEEP_MS + 60000;
 
 // owners/homes outlive close() so a reload keeps its pane; entries for panes and tabs that are gone are dropped here.
-const KEPT = ["key", "pane", "machine", "backend", "session", "folder", "branch", "model", "mode", "context", "related", "title", "tasks"];
+const KEPT = ["key", "pane", "machine", "backend", "session", "folder", "branch", "model", "mode", "context", "related", "title", "handoffTitle", "tasks"];
 let slimmed = false;
 
 // Chats that never run (an unopened tab) keep entries in the old, heavy shape, which outlives restarts.
