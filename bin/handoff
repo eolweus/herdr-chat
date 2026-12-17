@@ -921,7 +921,17 @@ def cmd_listen(a):
     listener = Listener()
     log(f"listening as {me()} on {ENGINE}")
     last_sweep, warned = 0, False
+    code = [Path(__file__).resolve(), Path(herdrchat.__file__).resolve()]
+    stamp_of = lambda: [p.stat().st_mtime for p in code]
+    born = stamp_of()
     while True:
+        # New code on disk takes over once nothing is mid-delivery, so launches never run a stale listener.
+        try:
+            if stamp_of() != born and not listener.inflight:
+                log("handoff changed on disk; restarting the listener")
+                os.execv(sys.executable, [sys.executable, str(code[0]), "listen"])
+        except OSError:
+            pass
         try:
             listener.scan()
             if time.monotonic() - last_sweep > 3600:
