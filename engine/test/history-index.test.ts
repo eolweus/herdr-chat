@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { HistoryIndex, claudeSaid, parseQuery, type Listed, type Said, type Source } from "../src/history-index";
+import { HistoryIndex, claudeSaid, codexSaid, parseQuery, type Listed, type Said, type Source } from "../src/history-index";
 
 const FIX = `${import.meta.dir}/fixtures/history`;
 const DAY = 86_400_000;
@@ -48,6 +48,11 @@ test("keeps what the person and Claude wrote, not tool output, thinking, sidecha
   for (const word of ["penguins", "zebra", "giraffe", "walruses", "otters", "lemurs", "pelicans"]) expect(JSON.stringify(t)).not.toContain(word);
   expect(row(ix, "a").turns).toBe(2);
   expect(ix.indexing).toBe(false);
+});
+
+test("keeps what the person and Codex said, not reasoning, tool output, instructions or environment notes", () => {
+  const said = readFileSync(`${FIX}/codex.jsonl`, "utf8").split("\n").map(codexSaid).filter(Boolean);
+  expect(said).toEqual([{ role: "user", text: "Rotate the netlify dns token" }, { role: "assistant", text: "Rotated it and updated the secret." }]);
 });
 
 test("appended lines are read from where the last pass stopped", async () => {

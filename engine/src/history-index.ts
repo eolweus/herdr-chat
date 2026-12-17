@@ -125,6 +125,17 @@ function marked(s: string): { text: string; marks: [number, number][] } {
   return { text, marks };
 }
 
+// A Codex rollout line, if it's something the person or Codex said; reasoning, tool output and instructions are other events.
+export function codexSaid(line: string): Said | null {
+  if (!line.includes('"type":"user_message"') && !line.includes('"type":"agent_message"')) return null;
+  let e: any;
+  try { e = JSON.parse(line); } catch { return null; }
+  const p = e?.type === "event_msg" ? e.payload : null;
+  if ((p?.type !== "user_message" && p?.type !== "agent_message") || typeof p.message !== "string") return null;
+  const text = p.message.trim();
+  return text && !text.startsWith("<") ? { role: p.type === "user_message" ? "user" : "assistant", text: text.slice(0, MAX_MESSAGE) } : null;
+}
+
 const cap = (a: string, b: string) => (a.length >= MAX_TEXT ? a : (a ? `${a}\n${b}` : b).slice(0, MAX_TEXT));
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() ?? "";
 
