@@ -15,6 +15,7 @@ Each machine runs one engine on port 7777 (`HERDR_CHAT_PORT`).
 | Call | Answer |
 |---|---|
 | `GET /api/handoffs` | `{handoffs: [...]}`: every handoff running on this machine, plus those closed in the last ten minutes (with `closed` set), so a sidebar that missed the change still closes their tabs |
+| `POST /api/handoffs/sent {key}` | `{sent: [...]}`: every handoff the chat `key` on this machine started, newest first, with `to`, `title`, `kind`, `status`, `replies`, `at` (latest activity), `quiet` (open and silent for an hour) and `last` (the latest reply's result and first line). Follow-ups into existing chats aren't listed. |
 | `POST /api/handoffs/close {id}` | Posts the signed close. Send it to the engine of the machine that sent the handoff; the handoff's own machine closes it once its turn ends. Answers `{id, to}`, or `{error}` with status 400. |
 
 Each handoff has:
@@ -33,7 +34,7 @@ The chat mod publishes these for other mods to read. Don't write them.
 | Key | Holds |
 |---|---|
 | `herdr-chat.machine` | What herdr-chat calls this computer |
-| `herdr-chat:chats` | A map from pane id to the chat in that pane: `key`, `pane`, `machine`, `backend`, `session`, `folder`, `branch`, `title`, `model`, `mode`, `context`, `related`. Usage, tasks, PRs, MCP servers and memory stay inside the chat mod: every write here re-renders every mod and every read copies the whole map. A pane not focused since launch may not have published yet. |
+| `herdr-chat:chats` | A map from pane id to the chat in that pane: `key`, `pane`, `machine`, `backend`, `session`, `folder`, `branch`, `title`, `model`, `mode`, `context`, `related`, `tasks`, `todos`, `goal` (a Codex goal), `turnDiff` (the files the latest Codex or Antigravity turn changed). Usage, tasks, PRs, MCP servers and memory stay inside the chat mod: every write here re-renders every mod and every read copies the whole map. A pane not focused since launch may not have published yet. |
 | `herdr-chat:panes` | A map from pane id to what its pane header shows: `title`, `folder`, `cwd`, `status` (`working`, `blocked`, `done` or null), `backend`, `asleep` |
 
 Other mods may write these to ask the chat mod for something:

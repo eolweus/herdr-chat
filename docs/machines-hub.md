@@ -54,8 +54,8 @@ herdr-chat is model-agnostic. Claude runs through the Agent SDK, Antigravity thr
 
 | Every backend must | Claude | Antigravity | ChatGPT (Codex) |
 |---|---|---|---|
-| Start and resume a chat with a folder and environment | Agent SDK | ACP | `codex app-server` from the installed `codex` (or `HERDR_CHAT_CODEX`), using its `codex login` account or an API key. `thread/start`, `thread/resume`, then `turn/start` per message and `turn/steer` mid-turn |
-| Stream the chat as the engine's items | yes | yes | yes; commands (unwrapped from `zsh -lc`), file changes with their diffs, MCP and web calls, plan-mode questions, the plan as todos |
+| Start and resume a chat with a folder and environment | Agent SDK | ACP; a prompt mid-turn steers it, and `--log-file` gives the engine its language server's port for each turn's diff | `codex app-server` from the installed `codex` (or `HERDR_CHAT_CODEX`), using its `codex login` account or an API key. `thread/start`, `thread/resume`, then `turn/start` per message and `turn/steer` mid-turn |
+| Stream the chat as the engine's items | yes | yes; `ask_question` becomes a question card answered with the next message | yes; commands (unwrapped from `zsh -lc`), file changes with their diffs, MCP and web calls, plan-mode questions, the plan as todos |
 | `read(session)`: a past chat as items, without keeping anything running | transcript files, no CLI | `session/load`, then exit | `thread/read`, then exit |
 | `past(folder)` and `grep(text)`: list and search its chats | yes | yes | `past`: `thread/list` by folder, without spawned agents. `grep`: the engine searches Codex's rollout files (`~/.codex/sessions`), since `thread/list` has no text search |
 | Route every tool permission request through the engine | `canUseTool` | `request_permission` | command, file-change and permission approvals, `requestUserInput`, MCP elicitation |
@@ -73,7 +73,7 @@ Each backend declares what else it has in `engine/src/caps.ts`. Every chat's sta
 | `elicitation`: MCP servers asking for input | yes | no | yes |
 | `rewind`: forks, rewinding a chat and its files | yes | no | no |
 | `compaction` | yes | `/compact` | `/compact` |
-| `side`: `/btw` side chats | yes | no | no |
+| `side`: `/btw` side chats | yes | yes, on a fork that only reads | no |
 | `images` | yes | yes | yes |
 | `thinking`: thinking levels | yes | `thought_level` | `reasoning_effort` |
 | `limits`: plan usage limits | yes | `agy -p /usage` | no |
