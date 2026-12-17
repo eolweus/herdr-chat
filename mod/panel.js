@@ -29,7 +29,7 @@ const MOTION = { duration: 240, easing: "ease-out" };
 const POP_W = 640;
 const POP_H = 460;
 
-const COLORS = { messages: "ansi4", mcp_tools: "ansi1", system_tools: "ansi2", skills: "ansi3", custom_agents: "ansi5", memory_files: "ansi6" };
+const COLORS = { messages: "ansi4", mcp_tools: "ansi1", system_tools: "ansi2", skills: "ansi3", custom_agents: "ansi5", memory_files: "ansi6", input: "ansi4", cached: "ansi6", output: "ansi2", reasoning: "ansi5" };
 
 // Chats publish themselves to shared "herdr-chat:chats" and `details` (by chat key); Claude Code and Codex terminals are read from
 // their transcript. The panel follows the focused one, else the last one it showed in the focused tab.
@@ -343,7 +343,15 @@ export class Panel {
       .child(div().flex_1().text_color(td.status === "completed" ? t.dim : t.foreground).child(td.content)))),
       { extra: count(`${a.todos.filter((td) => td.status === "completed").length}/${a.todos.length}`) }) : null;
 
-    return root.child(env).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
+    const g = a.goal;
+    const goal = g ? section("goal", "Goal", () => body()
+      .child(div().text_size(12.5).text_color(g.status === "active" ? t.foreground : t.muted).child(g.objective))
+      .when(Boolean(g.tokenBudget), (el) => el.child(h_flex().w_full().h(6).rounded(3).bg(t.raised).overflow_hidden()
+        .child(div().h_full().bg(t.working).w(`${Math.min(100, Math.round((g.tokensUsed / g.tokenBudget) * 100))}%`))))
+      .child(div().text_size(12).text_color(t.dim).child(`${fmt(g.tokensUsed)} tokens${g.tokenBudget ? ` of ${fmt(g.tokenBudget)}` : ""} · /goal pause, resume or clear`)),
+      { extra: div().text_size(12).text_color(g.status === "active" ? t.working : t.dim).child(g.status) }) : null;
+
+    return root.child(env).when(Boolean(goal), (el) => el.child(goal)).when(Boolean(todos), (el) => el.child(todos)).child(ctx).when(Boolean(memory), (el) => el.child(memory)).child(outputs).when(Boolean(related), (el) => el.child(related)).when(Boolean(mcp), (el) => el.child(mcp))
       .when(Boolean(changes), (el) => el.child(changes)).when(Boolean(tasks), (el) => el.child(tasks));
   }
 }
