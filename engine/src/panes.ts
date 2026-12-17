@@ -3,7 +3,9 @@ import { dirname } from "node:path";
 import { userSettings } from "./session";
 import type { ChatSession, Handoff } from "./chat";
 import { ReplaySession } from "./replay";
-import { AGENTS, agentFor } from "./agents";
+import { AGENTS, agentFor, useHandoffs } from "./agents";
+import type { HandoffOf } from "./history-index";
+import * as messages from "./messages";
 import { chatText, indexed, remember as index, render } from "./read";
 import type { Cleared, Related } from "./items";
 import { relatedStore } from "./related";
@@ -87,8 +89,39 @@ export async function readChat(target: string, tail: number) {
   return { text: render(head, chatText(items), tail), backend: f.backend, session: f.session };
 }
 
-// A closed handoff's session reopens under its handoff key, so it shows under its sender again.
-export function withHandoffs<T extends { id: string }>(chats: T[]) {
-  const keys = new Map(Object.entries(panes).filter(([, p]) => p.handoff && p.closed && p.session).map(([k, p]) => [p.session!, k]));
-  return chats.map((c) => (keys.has(c.id) ? { ...c, handoffKey: keys.get(c.id) } : c));
+// Every chat a pane owns opens under that pane's key, so history focuses or reopens it rather than resuming a copy beside it.
+// A closed handoff's key is also `handoffKey`, which older history panes read.
+export function withKeys<T extends { id: string }>(chats: T[]) {
+  const keys = new Map<string, [string, Pane]>();
+  for (const [k, p] of Object.entries(panes)) if (p.session && !(keys.get(p.session)?.[1].handoff && !p.handoff)) keys.set(p.session, [k, p]);
+  return chats.map((c) => {
+    const [key, p] = keys.get(c.id) ?? [];
+    return key ? { ...c, key, ...(p!.handoff && p!.closed && { handoffKey: key }) } : c;
+  });
 }
+
+const KICKOFF = /^Handoff (\S+) from (\S+) \(/;
+
+function jobTitle(job: string | undefined) {
+  if (!job) return undefined;
+  try { return (messages.store().query("SELECT title FROM jobs WHERE id = ?").get(job) as { title: string | null } | null)?.title ?? undefined; }
+  catch { return undefined; }
+}
+
+// Which handoff a session was started for: its pane says so, or its kickoff prompt names a handoff this machine received.
+export function handoffLookup() {
+  const owned = new Map(Object.values(panes).filter((p) => p.handoff && p.session).map((p) => [p.session!, p.handoff!]));
+  return (session: string, first: string | null): HandoffOf | null => {
+    const h = owned.get(session);
+    const id = h?.id ?? first?.match(KICKOFF)?.[1];
+    if (!id || !messages.ID.test(id)) return null;
+    let m: messages.Entry | null = null;
+    try { m = messages.get(id); } catch {}
+    const job = jobTitle(h?.job ?? m?.job);
+    return {
+      id, title: h?.title ?? m?.title ?? null, from: h?.from || m?.from || first?.match(KICKOFF)?.[2] || "",
+      ...((h?.message ?? m?.body) && { body: h?.message ?? m!.body }), ...((h?.name ?? m?.name) && { name: h?.name ?? m!.name }), ...(job && { job }),
+    };
+  };
+}
+useHandoffs(handoffLookup);

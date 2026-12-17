@@ -14,7 +14,7 @@ import type { Item, Model } from "./items";
 import { agyModels, claudeModels, hasAgy } from "./agy-cache";
 import { codexModels } from "./codex-cache";
 import { claudeRead } from "./read";
-import { HistoryIndex, agySaid, claudeSaid, codexSaid, type Filters, type Found, type Source } from "./history-index";
+import { HistoryIndex, agySaid, claudeSaid, codexSaid, type Filters, type Found, type Handoffs, type Source } from "./history-index";
 
 type Msg = Record<string, any>;
 type Chat = { id: string; title: string; when: number; branch: string | null; cwd: string };
@@ -168,8 +168,10 @@ const SOURCES: Source[] = [
   { backend: "agy", name: AGY_KIND.name, slow: true, list: () => agyPast(null), files: () => scan(AGY_DIR, "*.db", (f) => f.replace(/\.db$/, "")), whole: agySaid },
 ];
 
-let index: HistoryIndex | null = null;
-export const historyIndex = () => (index ??= new HistoryIndex(process.env.HERDR_CHAT_HISTORY_DB ?? `${HOME}/.local/state/herdr-chat/history.db`, SOURCES));
+let index: HistoryIndex | null = null, handoffs: Handoffs | null = null;
+export const historyIndex = () => (index ??= new HistoryIndex(process.env.HERDR_CHAT_HISTORY_DB ?? `${HOME}/.local/state/herdr-chat/history.db`, SOURCES, handoffs));
+// Set by panes, which knows which session belongs to which handoff and imports this module.
+export const useHandoffs = (h: Handoffs) => { handoffs = h; if (index) index.handoffs = h; };
 export const useHistoryIndex = (ix: HistoryIndex) => { index = ix; };
 
 // Every chat on this machine, ranked against q, from the index; what changed since the last search is read in the background.

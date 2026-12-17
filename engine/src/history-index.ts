@@ -19,16 +19,21 @@ export type Source = {
   whole?: (path: string) => Said[];
 };
 
+// The handoff a chat was started for: its title and task replace the agent's "Handoff <id>" name and kickoff prompt.
+export type HandoffOf = { id: string; title: string | null; from: string; body?: string; name?: string; job?: string };
+export type Handoffs = () => (session: string, first: string | null) => HandoffOf | null;
+
 type Row = {
   rowid: number; backend: string; id: string; path: string | null; size: number; mtime: number; offset: number;
   title: string; alt: string | null; agent_title: string; first_prompt: string | null; cwd: string; repo: string | null; branch: string | null;
-  updated: number; turns: number; sig: string | null;
+  updated: number; turns: number; handoff: string | null; from_addr: string | null; hname: string | null; sig: string | null;
 };
 
 export type Filters = { repo?: string; backend?: string[]; branch?: string };
 export type Hit = {
   id: string; title: string; alt?: string; when: number; cwd: string; repo?: string; branch: string | null; backend: string;
   snippet?: string; marks?: [number, number][]; field?: string; score: number; partial?: true; similar?: number;
+  handoff?: { id: string; from: string; name?: string };
 };
 export type Found = { chats: Hit[]; total: number; indexing?: true };
 
@@ -199,7 +204,7 @@ export class HistoryIndex {
   private last = 0;
   private listed = new Map<string, number>();
 
-  constructor(path: string, public sources: Source[]) {
+  constructor(path: string, public sources: Source[], public handoffs: Handoffs | null = null) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
     this.db.run("PRAGMA journal_mode = WAL");
@@ -211,7 +216,7 @@ export class HistoryIndex {
     this.db.run(`CREATE TABLE IF NOT EXISTS chats (rowid INTEGER PRIMARY KEY, backend TEXT NOT NULL, id TEXT NOT NULL, path TEXT, size INTEGER NOT NULL DEFAULT 0,
       mtime REAL NOT NULL DEFAULT 0, offset INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', alt TEXT, agent_title TEXT NOT NULL DEFAULT '', first_prompt TEXT,
       cwd TEXT NOT NULL DEFAULT '', repo TEXT, branch TEXT, updated INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL DEFAULT 0, handoff TEXT, from_addr TEXT,
-      sig TEXT, UNIQUE (backend, id))`);
+      hname TEXT, sig TEXT, UNIQUE (backend, id))`);
     this.db.run("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(title, first, user, assistant, meta, tokenize='porter unicode61 remove_diacritics 2', prefix='2 3')");
   }
 
@@ -307,7 +312,7 @@ export class HistoryIndex {
   private hit(r: Row, score: number): Hit {
     return {
       id: r.id, title: r.title || "Untitled", ...(r.alt && { alt: r.alt }), when: r.updated, cwd: r.cwd, ...(r.repo && { repo: r.repo }),
-      branch: r.branch, backend: r.backend, score,
+      branch: r.branch, backend: r.backend, score, ...(r.handoff && { handoff: { id: r.handoff, from: r.from_addr ?? "", ...(r.hname && { name: r.hname }) } }),
     };
   }
 
@@ -330,7 +335,8 @@ export class HistoryIndex {
       if (st.size === row.size && st.mtimeMs === row.mtime && path === row.path) continue;
       await this.read(src, row, path, st.size, st.mtimeMs);
     }
-    for (const row of this.rows(src.backend)) this.overlay(src, row);
+    const handoffOf = this.handoffs?.() ?? (() => null);
+    for (const row of this.rows(src.backend)) this.overlay(src, row, handoffOf(row.id, row.first_prompt));
   }
 
   private relist(src: Source) {
@@ -386,15 +392,17 @@ export class HistoryIndex {
     })();
   }
 
-  // The fields that come from the listing rather than the transcript, rewritten only when they change.
-  private overlay(src: Source, row: Row) {
-    const title = row.agent_title, alt = null, first = row.first_prompt ?? "";
-    const meta = [row.cwd, base(row.cwd), row.repo, row.branch, src.name].filter(Boolean).join(" ");
-    const sig = JSON.stringify([title, alt, first, meta]);
+  // The fields that come from the listing or a handoff rather than the transcript, rewritten only when they change.
+  private overlay(src: Source, row: Row, h: HandoffOf | null) {
+    const title = (h && (h.title || h.body?.trim().split("\n", 1)[0]!.slice(0, 80))) || row.agent_title;
+    const alt = title !== row.agent_title ? row.agent_title : null;
+    const first = h?.body ?? row.first_prompt ?? "";
+    const meta = [row.cwd, base(row.cwd), row.repo, row.branch, src.name, h?.id, h?.from, h?.name && `@${h.name}`, h?.job].filter(Boolean).join(" ");
+    const sig = JSON.stringify([title, alt, first, meta, h?.id, h?.from, h?.name]);
     if (sig === row.sig) return;
     this.db.transaction(() => {
-      this.db.run("UPDATE chats SET title = ?, alt = ?, sig = ? WHERE rowid = ?", [title, alt, sig, row.rowid]);
-      this.db.run("UPDATE fts SET title = ?, first = ?, meta = ? WHERE rowid = ?", [title, first, meta, row.rowid]);
+      this.db.run("UPDATE chats SET title = ?, alt = ?, handoff = ?, from_addr = ?, hname = ?, sig = ? WHERE rowid = ?", [title, alt, h?.id ?? null, h?.from ?? null, h?.name ?? null, sig, row.rowid]);
+      this.db.run("UPDATE fts SET title = ?, first = ?, meta = ? WHERE rowid = ?", [alt ? `${title}\n${alt}` : title, first, meta, row.rowid]);
     })();
   }
 }

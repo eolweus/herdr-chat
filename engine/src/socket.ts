@@ -10,7 +10,7 @@ import { saveSuggestions } from "./suggest";
 import type { Cleared } from "./items";
 import { LEARNED_FILE, NAME as MACHINE_NAME } from "./machine";
 import { HOME, REPLAY, authed } from "./config";
-import { open, panes, remember, savePanes, sessions, withHandoffs } from "./panes";
+import { open, panes, remember, savePanes, sessions, withKeys } from "./panes";
 import { reopen as reopenHandoff } from "./handoffs";
 import { post as boardPost } from "./board";
 
@@ -46,7 +46,7 @@ export function historyReply(m: Record<string, any>) {
   const f = m.filters ?? {};
   const filters = { ...(typeof f.repo === "string" && { repo: f.repo }), ...(Array.isArray(f.backend) && { backend: f.backend.map(String) }) };
   const r = searchChats(String(m.q ?? ""), { filters, ...(Number.isFinite(m.limit) && { limit: Number(m.limit) }) });
-  return { type: "history", id: m.id ?? null, ranked: true, ...r, chats: withHandoffs(r.chats) };
+  return { type: "history", id: m.id ?? null, ranked: true, ...r, chats: withKeys(r.chats) };
 }
 
 export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) {
