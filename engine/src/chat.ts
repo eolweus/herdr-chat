@@ -351,7 +351,7 @@ export abstract class ChatSession {
     const ids = [...this.n.dirty];
     this.n.dirty.clear();
     const changed = ids.map((id) => this.n.get(id));
-    if (changed.some((i) => i && (edited(i) || ghPr(i)))) this.n.setState(changesOf(this.n.items, this.linked));
+    if (changed.some((i) => i && (edited(i) || ghPr(i)))) this.n.setState(this.changes());
     if (!this.state.first && changed.some((i) => i?.kind === "user")) this.n.setState({ first: firstOf(this.n.items) });
     for (const id of ids) {
       const item = this.n.get(id);
@@ -371,7 +371,18 @@ export abstract class ChatSession {
 
   // Outputs, repos and PRs come from the rows; a history loaded in one go needs them worked out once.
   protected recount() {
-    this.n.setState({ ...changesOf(this.n.items, this.linked), first: firstOf(this.n.items) });
+    this.n.setState({ ...this.changes(), first: firstOf(this.n.items) });
+  }
+
+  // Documents the agent keeps outside the chat's rows, such as Antigravity's plans.
+  protected extraOutputs(): Output[] {
+    return [];
+  }
+
+  private changes() {
+    const c = changesOf(this.n.items, this.linked);
+    const extra = this.extraOutputs().filter((o) => !c.outputs.some((x) => x.path === o.path));
+    return { ...c, outputs: [...extra, ...c.outputs] };
   }
 
   protected moved(cwd: string) {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import type { Image, Model } from "./items";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import type { Image, Model, Output } from "./items";
 import { AcpClient, AcpError } from "./acp";
 import { AcpFeed, MODES, asClaudeTool, commandOf, modeOf, modelsOf, type Modes } from "./acp-feed";
 import { AGY, agyCache, agyCached, agyDefaultMode, agyModels, claudeModels, refreshGemini } from "./agy-cache";
@@ -43,6 +43,22 @@ export const AGY_KIND: AcpKind = {
 };
 
 const IDLE_MS = 5 * 60_000;
+const BRAIN = `${process.env.HOME}/.gemini/antigravity-cli/brain`;
+
+// Plans, walkthroughs and other documents Antigravity writes for the person, newest first.
+export function artifacts(conv: string, brain = BRAIN): Output[] {
+  const dir = `${brain}/${conv}`;
+  let names: string[];
+  try { names = readdirSync(dir).filter((f) => f.endsWith(".md")); } catch { return []; }
+  return names.map((f) => {
+    let meta: Msg = {};
+    try { meta = JSON.parse(readFileSync(`${dir}/${f}.metadata.json`, "utf8")); } catch {}
+    let at = Date.parse(meta.updatedAt) || 0;
+    if (!at) try { at = statSync(`${dir}/${f}`).mtimeMs; } catch {}
+    return { f, meta, at };
+  }).filter((a) => a.meta.userFacing !== false).sort((a, b) => b.at - a.at)
+    .map(({ f }) => ({ path: `${dir}/${f}`, name: f, created: true, add: 0, del: 0 }));
+}
 const REMOTE_URL = "https://antigravity.google.com";
 
 // agy's remote control is one daemon per machine, not a switch per chat.
@@ -177,6 +193,10 @@ export class AcpSession extends ChatSession {
     if (u.sessionUpdate === "available_commands_update") this.kind.cache({ commands: this.state.commands });
     if (this.state.title !== title) this.onSession(this);
     if (!this.replaying) this.schedule();
+  }
+
+  protected override extraOutputs(): Output[] {
+    return this.kind.backend === "agy" && this.sid ? artifacts(this.sid) : [];
   }
 
   get screens() {
