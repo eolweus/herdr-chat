@@ -8,6 +8,7 @@ import { codexModels } from "./codex-cache";
 import { capsOf } from "./caps";
 import { screenAction, screened } from "./screen";
 import { ChatSession, type Answer, type Priority } from "./chat";
+import { AcpSide } from "./acp-side";
 import { describe } from "./tools";
 
 type Msg = Record<string, any>;
@@ -411,6 +412,16 @@ export class AcpSession extends ChatSession {
     this.schedule();
   }
 
+  // A throwaway fork that only reads, for questions on the side.
+  override askSide(text: string) {
+    if (!this.state.caps.side) throw this.no("Side questions");
+    if (!this.side) {
+      if (!this.sid || !this.state.session) throw new Error("Send a message in this chat first, so there's a conversation to fork");
+      this.side = new AcpSide({ session: this.sid, cwd: this.cwd, command: this.kind.command(), backend: this.kind.backend }, (o) => this.broadcast(o));
+    }
+    this.side.ask(text);
+  }
+
   protected override viewed() {
     if (!this.viewers.size) this.restLater();
   }
@@ -419,6 +430,7 @@ export class AcpSession extends ChatSession {
     this.queue = [];
     if (this.idle) clearTimeout(this.idle);
     this.denyAll("Session closed");
+    this.closeSide();
     this.c?.kill();
   }
 }

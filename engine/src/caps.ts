@@ -32,7 +32,7 @@ export const CAPS: Record<string, Caps> = {
     autoChecks: true, elicitation: true, rewind: true, compaction: true, side: true, images: true, thinking: true,
     limits: true, webSearch: true, mcp: true, remote: true, move: true, worktree: true, stopTool: true, ultracode: true,
   },
-  agy: { ...ACP, autoChecks: true, limits: true, remote: true },
+  agy: { ...ACP, autoChecks: true, limits: true, remote: true, side: true },
   codex: { ...ACP, autoChecks: true, elicitation: true, mcp: true },
 };
 

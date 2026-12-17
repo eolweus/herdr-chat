@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { AcpClient } from "./acp";
 import { AGY_KIND, AcpSession, type AcpKind } from "./acp-session";
+import { sideForks } from "./acp-side";
 import { hasCodex, withCodex, type CodexClient } from "./codex/client";
 import { CodexSession } from "./codex/session";
 import { CodexFeed } from "./codex/feed";
@@ -212,9 +213,19 @@ const acpRead = (Kind: typeof AcpSession) => async (id: string, cwd: string) => 
   }
 };
 
+const agyList = acpPast(AGY_KIND, hasAgy);
+const agyPast = async (cwd: string | null, live?: ChatSession) => {
+  const side = sideForks();
+  return (await agyList(cwd, live)).filter((x) => !side.has(x.id));
+};
+const notSide = (found: Map<string, string>) => {
+  for (const id of sideForks()) found.delete(id);
+  return found;
+};
+
 export const AGENTS: Record<string, Agent> = {
   claude: { name: "Claude", available: () => Boolean(Bun.which("claude") || existsSync(`${HOME}/.local/bin/claude`)), Session, past: claudePast, grep: claudeGrep, read: claudeRead },
-  agy: { name: AGY_KIND.name, available: hasAgy, Session: AcpSession, past: acpPast(AGY_KIND, hasAgy), grep: agyGrep, read: acpRead(AcpSession) },
+  agy: { name: AGY_KIND.name, available: hasAgy, Session: AcpSession, past: agyPast, grep: (q) => agyGrep(q).then(notSide), read: acpRead(AcpSession) },
   codex: { name: "Codex", available: hasCodex, Session: CodexSession, past: codexPast, grep: codexGrep, read: codexRead },
 };
 
