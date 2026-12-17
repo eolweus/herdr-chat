@@ -36,7 +36,7 @@ export function list() {
     const s = sessions.get(key);
     return {
       key, cwd: p.cwd, session: p.session, ...p.handoff!, message: undefined, status: s?.activity ?? "idle",
-      title: p.handoff!.title, name: s?.state.title ?? null, state: lifecycle(p, closes), closed: p.closed ?? null, reopened: p.reopened ?? null,
+      title: p.handoff!.title, name: s?.state.title ?? null, member: p.handoff!.name ?? null, state: lifecycle(p, closes), closed: p.closed ?? null, reopened: p.reopened ?? null,
     };
   });
 }

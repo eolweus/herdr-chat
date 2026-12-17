@@ -168,7 +168,6 @@ test("a reply from an engine without boards lands on the board", async () => {
   expect(messages.get(reply.id)!.state.status).toBe("done");
   expect(board._test.postsOf(job, { limit: 1 })[0]).toMatchObject({ by: "old", tag: "done", at: ["coordinator"] });
   expect(coord.prompts[0]).toContain("Board #2 from @old on munin to @coordinator [done]");
-  expect(board.roster(job).find((m) => m.name === "old")!.legacy).toBe(1);
 });
 
 test("only machines on a board may read it", async () => {

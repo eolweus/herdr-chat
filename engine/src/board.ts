@@ -293,7 +293,6 @@ function landReply(e: Entry) {
   const tag = ["done", "failed", "blocked"].includes(e.result ?? "") ? ` [${e.result}]` : "";
   const files = e.files?.length ? `\n\nAttached (${e.files.map((f) => f.name).join(", ")}): ${messages.filesOf(e.id)}/` : "";
   try {
-    update("members", { job: orig.job, name: mem.name }, { legacy: 1 });
     append(orig.job, { id: e.id, by: mem.name, body: `@coordinator${tag} ${e.body}${files}`.slice(0, MAX_BODY), hops: mem.hops, msg: e });
     return true;
   } catch { return false; }

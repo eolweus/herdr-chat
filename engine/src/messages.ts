@@ -152,6 +152,7 @@ export async function post(i: PostInput): Promise<Entry> {
   if (i.re) {
     const orig = get(i.re);
     if (orig && FINAL.includes(i.result ?? "")) setState(i.re, { status: i.result });
+    if (local && hooks.reply?.(get(id)!)) setState(id, { status: "done" });
   }
   // Wait briefly, so a refusal reaches the chat that posted instead of only the log.
   if (!local) await Promise.race([send(id), Bun.sleep(10_000)]);

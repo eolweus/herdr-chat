@@ -12,6 +12,7 @@ import { LEARNED_FILE, NAME as MACHINE_NAME } from "./machine";
 import { HOME, REPLAY, authed } from "./config";
 import { open, panes, remember, savePanes, sessions, withHandoffs } from "./panes";
 import { reopen as reopenHandoff } from "./handoffs";
+import { post as boardPost } from "./board";
 
 // A chat pane's connection: what it has open, and whether it gave the token.
 export type Data = { authed: boolean; session: ChatSession | null; client: Client };
@@ -130,6 +131,18 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
   switch (m.type) {
     // Only writing in a closed handoff's chat opens it again; a tab reconnecting doesn't.
     case "prompt": reopenHandoff(s.key); s.clearSuggestion(); return s.prompt(String(m.text ?? ""), Array.isArray(m.images) ? m.images : [], typeof m.id === "string" ? m.id : undefined, m.priority === "later" ? "later" : undefined, true);
+    // Yours, straight to the board: the agent here spends no turn on it.
+    case "board_post": {
+      const text = String(m.text ?? "");
+      try {
+        const r = await boardPost(s.key, text, { human: true });
+        const to = r.at.length ? ` for ${r.at.map((n) => `@${n}`).join(" ")}` : "";
+        s.n.notice("info", `You posted ${r.seq ? `#${r.seq}` : "a message"} to the board${to}${r.queued ? " (sending)" : ""}: ${text.split("\n")[0]!.slice(0, 200)}`);
+      } catch (e: any) {
+        ws.send(JSON.stringify({ type: "error", message: e?.message ?? String(e) }));
+      }
+      return;
+    }
     case "unqueue": return s.unqueue(String(m.id));
     // For every chat on this machine, and the ones it opens later.
     case "suggestions": {
