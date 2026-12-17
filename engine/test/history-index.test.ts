@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { HistoryIndex, agySaid, claudeSaid, codexSaid, parseQuery, type Listed, type Said, type Source } from "../src/history-index";
+import { HistoryIndex, agySaid, claudeSaid, codexSaid, parseQuery, repoOf, type Listed, type Said, type Source } from "../src/history-index";
 
 const FIX = `${import.meta.dir}/fixtures/history`;
 const DAY = 86_400_000;
@@ -281,4 +281,25 @@ test("forks and repeats in the same folder collapse into the best one, with a co
   expect(r.total).toBe(2);
   expect(r.chats.map((c) => [c.cwd, c.similar]).sort()).toEqual([["/work/elsewhere", undefined], ["/work/misc", 1]]);
   expect(ix.search("").chats.map((c) => [c.id, c.similar])).toEqual([["c", 2], ["d", undefined]]);
+});
+
+test("a worktree's chats belong to its main checkout's repo, and the repo filter finds them", async () => {
+  const root = mkdtempSync(`${tmpdir()}/hc-history-repo-`);
+  const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { stdout: "ignore", stderr: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  git("init", "-q", `${root}/titan`);
+  git("-C", `${root}/titan`, "commit", "-q", "--allow-empty", "-m", "x");
+  git("-C", `${root}/titan`, "worktree", "add", "-q", `${root}/wt/feature-x`);
+  expect(await repoOf(`${root}/wt/feature-x`)).toBe("titan");
+  expect(await repoOf(`${root}/titan`)).toBe("titan");
+  expect(await repoOf(`${root}/gone`)).toBe("gone");
+  const ix = await corpus([
+    { id: "a", title: "WAF logs", cwd: `${root}/wt/feature-x` },
+    { id: "b", title: "WAF rules", cwd: `${root}/titan` },
+    { id: "c", title: "WAF elsewhere", cwd: `${root}/other` },
+  ]);
+  expect(ix.rows().map((r) => [r.id, r.repo]).sort()).toEqual([["a", "titan"], ["b", "titan"], ["c", "other"]]);
+  expect(ids(ix, "waf", { filters: { repo: "titan" } }).sort()).toEqual(["a", "b"]);
+  expect(ids(ix, "", { filters: { repo: "titan" } }).sort()).toEqual(["a", "b"]);
+  expect(ids(ix, "waf repo:other")).toEqual(["c"]);
+  expect(ix.search("waf", { filters: { repo: "titan" } }).chats[0]!.repo).toBe("titan");
 });

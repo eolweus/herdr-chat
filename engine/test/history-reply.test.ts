@@ -49,7 +49,7 @@ test("a history reply says it is ranked and carries scores, total and the snippe
   expect(r).toMatchObject({ type: "history", id: "q1", ranked: true, total: 1 });
   expect(r.indexing).toBeUndefined();
   expect(r.chats).toEqual([{
-    id: "s1", title: "Netlify DNS cleanup", when: now, cwd: "/work/infra", branch: "main", backend: "claude",
+    id: "s1", title: "Netlify DNS cleanup", when: now, cwd: "/work/infra", repo: "infra", branch: "main", backend: "claude",
     score: expect.any(Number), snippet: "rotate the netlify token", marks: [[11, 18], [19, 24]], field: "first",
   }]);
   expect((historyReply({ type: "history", id: "q2", q: "" }) as any).chats.map((c: any) => c.id)).toEqual(["s1", "s2", "s3", "s4"]);

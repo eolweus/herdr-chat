@@ -178,6 +178,17 @@ function dedupe(hits: Hit[]): Hit[] {
 const cap = (a: string, b: string) => (a.length >= MAX_TEXT ? a : (a ? `${a}\n${b}` : b).slice(0, MAX_TEXT));
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() ?? "";
 
+// The main checkout's folder name, so a repo's worktrees group together; the folder's own name when it isn't a repo or is gone.
+export async function repoOf(cwd: string): Promise<string> {
+  if (!cwd) return "";
+  try {
+    const p = Bun.spawn(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { stdout: "pipe", stderr: "ignore" });
+    const out = (await new Response(p.stdout).text()).trim();
+    if ((await p.exited) === 0 && out) return base(out.replace(/\/\.git$/, ""));
+  } catch {}
+  return base(cwd);
+}
+
 // Bytes from `start` to the last full line, a chunk at a time so a huge transcript doesn't hold up live chats.
 async function readLines(path: string, start: number, each: (line: string) => void) {
   const reader = Bun.file(path).slice(start).stream().getReader();
@@ -203,6 +214,8 @@ export class HistoryIndex {
   private running: Promise<void> | null = null;
   private last = 0;
   private listed = new Map<string, number>();
+  private repos = new Map<string, Promise<string>>();
+  repoOf = repoOf;
 
   constructor(path: string, public sources: Source[], public handoffs: Handoffs | null = null) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -335,6 +348,11 @@ export class HistoryIndex {
       if (st.size === row.size && st.mtimeMs === row.mtime && path === row.path) continue;
       await this.read(src, row, path, st.size, st.mtimeMs);
     }
+    for (const row of this.rows(src.backend)) {
+      if (row.repo !== null) continue;
+      if (!this.repos.has(row.cwd)) this.repos.set(row.cwd, this.repoOf(row.cwd).catch(() => base(row.cwd)));
+      this.db.run("UPDATE chats SET repo = ? WHERE rowid = ? AND cwd = ?", [await this.repos.get(row.cwd)!, row.rowid, row.cwd]);
+    }
     const handoffOf = this.handoffs?.() ?? (() => null);
     for (const row of this.rows(src.backend)) this.overlay(src, row, handoffOf(row.id, row.first_prompt));
   }
@@ -359,7 +377,7 @@ export class HistoryIndex {
             .get(src.backend, c.id, c.title, c.title, c.cwd, c.branch, c.when) as { rowid: number };
           this.db.run("INSERT INTO fts (rowid, title, first, user, assistant, meta) VALUES (?, '', '', '', '', '')", [r.rowid]);
         } else if (was.agent_title !== c.title || was.cwd !== c.cwd || was.branch !== c.branch || was.updated !== c.when) {
-          this.db.run("UPDATE chats SET agent_title = ?, cwd = ?, branch = ?, updated = ? WHERE rowid = ?", [c.title, c.cwd, c.branch, c.when, was.rowid]);
+          this.db.run("UPDATE chats SET agent_title = ?, cwd = ?, branch = ?, updated = ?, repo = CASE WHEN cwd = ? THEN repo END WHERE rowid = ?", [c.title, c.cwd, c.branch, c.when, c.cwd, was.rowid]);
         }
       }
       if (complete) for (const r of have.values()) if (!seen.has(r.id)) this.remove(r.rowid);

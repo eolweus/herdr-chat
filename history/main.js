@@ -65,6 +65,7 @@ export default class ChatHistory extends View {
     this.only = new Set();
     this.agents = new Set();
     this.saved = null;
+    this.repo = null;
     this.results = new Map();
     this.query = "";
     this.asked = 0;
@@ -179,6 +180,13 @@ export default class ChatHistory extends View {
     cx.notify();
   }
 
+  // Cmd-click on a row's folder narrows every machine to that repo before each picks its best.
+  pickRepo(repo, cx) {
+    this.repo = repo;
+    this.ask();
+    cx.notify();
+  }
+
   // Tab steps through all machines, then each one alone, then all again.
   cycle(cx) {
     const names = [...this.links.keys()];
@@ -195,7 +203,7 @@ export default class ChatHistory extends View {
     if (this.only.size && !this.only.has(name)) { link.state = "ready"; return; }
     link.id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     link.state = "searching";
-    link.ws.write(JSON.stringify({ type: "history", id: link.id, q: this.query })).catch(() => {});
+    link.ws.write(JSON.stringify({ type: "history", id: link.id, q: this.query, ...(this.repo && { filters: { repo: this.repo } }) })).catch(() => {});
   }
 
   ask() {
@@ -275,7 +283,8 @@ export default class ChatHistory extends View {
         .when(Boolean(c.snippet), (el) => el.child(this.snippet(c, t)))
         .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
           .when(Boolean(color), (el) => el.child(div().w(7).h(7).rounded(4).flex_none().bg(color)))
-          .child(div().flex_1().min_w(0).truncate().child(where))
+          .child(div().id(`where-${c.machine ?? ""}-${c.id}`).flex_1().min_w(0).truncate().child(where)
+            .on_click((e, cx) => { if (!e.modifiers?.platform) return; cx.stop_propagation(); this.pickRepo(c.repo || c.cwd.split("/").pop(), cx); }))
           .when(Boolean(c.handoff), (el) => el.child(h_flex().flex_none().gap(4).items_center()
             .when(Boolean(machineColor(sender)), (el) => el.child(div().w(6).h(6).rounded(3).bg(machineColor(sender))))
             .child(`handoff from ${sender || "?"}${c.handoff.name ? ` · @${c.handoff.name}` : ""}`)))
@@ -304,7 +313,9 @@ export default class ChatHistory extends View {
     });
     const agentsRow = backends.size > 1 || this.agents.size ? [...backends.entries()].map(([b, k]) => chip(`a-${b}`, this.agents.has(b), false,
       h_flex().gap(4).items_center().child(icon(b, 11, t.dim)).child(AGENTS[b] ?? b).child(div().text_color(t.dim).child(String(k)))).on_click((e, cx) => this.toggleAgent(b, e.modifiers?.shift, cx))) : [];
-    return h_flex().flex_wrap().gap(6).px(14).pt(8).items_center().children(machinesRow)
+    const repoChip = this.repo ? [chip("repo", true, false, h_flex().gap(5).items_center().child(`repo ${this.repo}`).child(div().text_color(t.dim).child("✕")))
+      .on_click((_e, cx) => this.pickRepo(null, cx))] : [];
+    return h_flex().flex_wrap().gap(6).px(14).pt(8).items_center().children(machinesRow).children(repoChip)
       .when(agentsRow.length > 0, (e) => e.child(div().w(1).h(14).bg(t.input)).children(agentsRow));
   }
 
