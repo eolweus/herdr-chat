@@ -811,8 +811,8 @@ export default class HerdrChat extends View {
     const prev = this.byId.get(item.id);
     // Elapsed, not the engine's timestamp: the engine can be on another machine with another clock.
     if (item.progress?.elapsed != null) item.progress.at = Date.now() - item.progress.elapsed;
-    if (prev) this.items[this.items.indexOf(prev)] = item;
-    else this.items.push(item);
+    if (!prev) this.items.push(item);
+    else for (const list of [this.items, this.staged ?? []]) { const k = list.indexOf(prev); if (k >= 0) { list[k] = item; break; } }
     this.byId.set(item.id, item);
     const t = theme();
     if (item.kind === "text") this.codes.prepareText(item.id, item.text, t);
