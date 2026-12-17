@@ -118,6 +118,14 @@ test("a handoff can name the backend that runs it, and nothing else in that fiel
   expect(messages.receive("munin", { msg: await from("munin", { backend: "codex" }) })).toEqual({ ok: true });
 });
 
+test("a handoff can name its model, as a plain model id", async () => {
+  expect((await messages.post({ to: "munin", body: "a", backend: "codex", model: "gpt-6-luna" })).model).toBe("gpt-6-luna");
+  expect((await messages.post({ to: "munin", body: "a", model: "sonnet[1m]" })).model).toBe("sonnet[1m]");
+  await expect(messages.post({ to: "munin", body: "a", model: "x --yolo" })).rejects.toThrow(/bad model/);
+  expect(messages.receive("munin", { msg: await from("munin", { model: "a b" }) })).toMatchObject({ error: expect.stringMatching(/bad model/) });
+  expect(messages.receive("munin", { msg: await from("munin", { model: "gemini-3-pro" }) })).toEqual({ ok: true });
+});
+
 test("attachments are served in chunks to the machine they were sent to, and nobody else", async () => {
   const { writeFileSync } = require("node:fs");
   writeFileSync(`${tmp}/notes.txt`, "x".repeat(5000));

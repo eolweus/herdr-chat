@@ -85,7 +85,7 @@ Each backend declares what else it has in `engine/src/caps.ts`. Every chat's sta
 | `stopTool`: stop one shell command | yes | no | no |
 | `ultracode` | yes | no | no |
 
-A handoff can name its backend (`handoff post --backend claude|agy|codex`, a signed field shown on the approval card); one the receiving machine can't run falls back to Claude.
+A handoff can name its backend and model (`handoff post --backend claude|agy|codex --model <id>`, signed fields shown on the approval card); a backend the receiving machine can't run falls back to Claude, and a model its agent doesn't offer falls back to the agent's default, with a note in the chat. Each engine sends its agents and their models with its hub join and beats, so the hub's presence list carries them to every machine; `handoff agents` prints it.
 
 ### Finding any chat
 
@@ -257,7 +257,6 @@ Hardware keys are P-256 (ECDSA to sign, ECDH to encrypt), and a member list can 
 |---|---|
 | A hub-only node | A machine that only relays (a Raspberry Pi, a NAS, a small server), with `install.sh --hub`, a pairing code and "Add a hub by address…" in the Machines tab. Today the hub is always one of your Herdr machines. |
 | Choosing a backend by capability | "Needs per-action checks" instead of naming `--backend` |
-| Codex forks, rewind and MCP elicitation | Not mapped yet |
 | A Slack mirror | Only if wanted, and only as notifications: Slack's rate limits, size caps and retention rules rule it out as the store |
 
 ## Open questions

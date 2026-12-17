@@ -6,7 +6,8 @@ import { moveToHardware, publicKeys } from "./src/keys";
 import { serveRead, setClosedByDefault } from "./src/serve";
 import { allowScreening } from "./src/screen";
 import * as messages from "./src/messages";
-import { hubClose, hubData, hubMessage, hubOpen, on as onHub, startHub, type HubData } from "./src/hub";
+import { hubClose, hubData, hubMessage, hubOpen, offerAgents, on as onHub, startHub, type HubData } from "./src/hub";
+import { agentList } from "./src/agents";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
 import { processes } from "./src/memory";
@@ -48,6 +49,7 @@ else {
   allowScreening(!host.onMac);
   messages.startMessages({ approveAll: host.onMac });
   startClosing();
+  offerAgents(() => agentList().map(({ backend, name, available, models }) => ({ backend, name, available, models })));
   startHub();
   refreshLimits();
   setInterval(() => refreshLimits(), 5 * 60_000);

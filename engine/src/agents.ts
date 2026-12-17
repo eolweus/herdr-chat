@@ -3,7 +3,6 @@ import { existsSync, statSync } from "node:fs";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { AcpClient } from "./acp";
 import { AGY_KIND, AcpSession, type AcpKind } from "./acp-session";
-import { hasAgy } from "./agy-cache";
 import { hasCodex, withCodex, type CodexClient } from "./codex/client";
 import { CodexSession } from "./codex/session";
 import { CodexFeed } from "./codex/feed";
@@ -11,7 +10,9 @@ import { Normalizer } from "./normalizer";
 import { capsOf } from "./caps";
 import { Session } from "./session";
 import type { ChatSession } from "./chat";
-import type { Item } from "./items";
+import type { Item, Model } from "./items";
+import { agyModels, claudeModels, hasAgy } from "./agy-cache";
+import { codexModels } from "./codex-cache";
 import { claudeRead } from "./read";
 
 type Msg = Record<string, any>;
@@ -217,8 +218,13 @@ export const AGENTS: Record<string, Agent> = {
   codex: { name: "Codex", available: hasCodex, Session: CodexSession, past: codexPast, grep: codexGrep, read: codexRead },
 };
 
-// For handoffs that need a backend with a capability, and for the pane.
-export const agentList = () => Object.entries(AGENTS).map(([backend, a]) => ({ backend, name: a.name, available: a.available(), caps: capsOf(backend) }));
+const MODELS: Record<string, () => Model[]> = { claude: claudeModels, agy: agyModels, codex: codexModels };
+
+// For handoffs that need a backend with a capability or a model, and for the pane.
+export const agentList = () => Object.entries(AGENTS).map(([backend, a]) => {
+  const available = a.available();
+  return { backend, name: a.name, available, caps: capsOf(backend), models: available ? (MODELS[backend]?.() ?? []).map((m) => m.value) : [] };
+});
 
 export const agentFor = (backend: string | undefined) => AGENTS[backend ?? "claude"] ?? AGENTS.claude!;
 

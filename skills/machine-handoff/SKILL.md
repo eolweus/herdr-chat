@@ -45,8 +45,9 @@ and confirm it in one line.
    For long-lived kinds with `--worktree`, add `--may-push` when the chat should push that branch and open a draft
    PR itself. It never merges.
 
-   `--backend claude|codex|agy` picks the agent on the receiving machine, when the user asks for one. The machine
-   running the Herdr app always runs handoffs on Claude.
+   `--backend claude|codex|agy` picks the agent on the receiving machine and `--model <id>` its model, when the user
+   asks for them. `handoff agents` lists what each machine can run. A model the agent doesn't offer there runs on its
+   default instead, with a note in the chat.
 
    If the user gave a space reference (`Herdr space "…" (machine · folder · sp…)`), add `--space <the sp… id>`: the
    handoff's chat opens as a tab in that space. The space must be on the receiving machine.

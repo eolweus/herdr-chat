@@ -6,6 +6,7 @@ import { readDoc, readTerm } from "./serve";
 import * as messages from "./messages";
 import { clearWarnings, membersChanged, request as hubRequest, setHub, status as hubStatus } from "./hub";
 import type { Item } from "./items";
+import type { ChatSession } from "./chat";
 import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
 import { open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
@@ -160,6 +161,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     if (panes[key]) for (const k of ["closing", "closed", "reopened"] as const) delete panes[key][k];
     remember(s);
     if (b.mode) await s.set({ mode: String(b.mode) });
+    if (b.model) await pickModel(s, String(b.model));
     if (b.text) s.prompt(String(b.text), []);
     return json({ key });
   }
@@ -197,4 +199,12 @@ export async function api(req: Request, path: string): Promise<Response> {
     return json({ ok: true });
   }
   return json({ error: "not found" }, 404);
+}
+
+// A handoff's model, when the agent it runs on has one by that name; otherwise its default, saying so.
+async function pickModel(s: ChatSession, want: string) {
+  const own = s.state.models.filter((m) => (m.backend ?? "claude") === s.backend);
+  const hit = own.find((m) => [m.value, m.resolved, m.name].some((x) => x?.toLowerCase() === want.toLowerCase()));
+  if (hit || !own.length) return s.set({ model: hit?.value ?? want });
+  s.n.notice("info", `The handoff asked for ${want}, which ${AGENTS[s.backend]?.name ?? s.backend} doesn't offer here; it runs on ${s.state.model || "the default model"}.`);
 }
