@@ -675,6 +675,8 @@ export default class HerdrChat extends View {
     }
     else if (m.type === "upsert") {
       const i = m.item, card = (i.kind === "permission" || i.kind === "question" || i.kind === "elicitation") && i.state === "pending";
+      // A row we haven't loaded whose neighbour above isn't loaded either is old history changing; it loads with its page.
+      if (m.after && !this.newerLeft && !this.byId.has(i.id) && !this.items.includes(this.byId.get(m.after))) return;
       // After a find jump, new messages wait in the unloaded part below, except a card waiting for an answer.
       if (this.newerLeft && !this.byId.has(i.id)) {
         if (!card) { this.newerLeft++; this.below += ROW_GUESS; return; }

@@ -365,7 +365,10 @@ export abstract class ChatSession {
     if (!this.state.first && changed.some((i) => i?.kind === "user")) this.n.setState({ first: firstOf(this.n.items) });
     for (const id of ids) {
       const item = this.n.get(id);
-      if (item) this.broadcast({ type: "upsert", item: wire(item) });
+      if (!item) continue;
+      const at = this.n.items.indexOf(item);
+      // A pane adds a row it hasn't loaded only after the one above it, so old history changing doesn't land at the bottom.
+      this.broadcast({ type: "upsert", item: wire(item), after: at > 0 ? this.n.items[at - 1]!.id : null });
     }
     this.dropImages(ids);
     if (this.n.stateDirty) {
