@@ -1,0 +1,6 @@
+{"timestamp":"2026-12-15T14:20:07.831Z","type":"session_meta","payload":{"id":"01a27a13-2e81-7522-8c5e-c11e95c4b556","cwd":"/work/atlas","base_instructions":{"text":"You are a coding agent about flamingos"}}}
+{"timestamp":"2026-12-15T14:20:08.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd about herons</environment_context>"}]}}
+{"timestamp":"2026-12-15T14:20:08.100Z","type":"event_msg","payload":{"type":"user_message","message":"Rotate the netlify dns token","kind":"plain"}}
+{"timestamp":"2026-12-15T14:20:09.000Z","type":"event_msg","payload":{"type":"agent_reasoning","text":"thinking about toucans"}}
+{"timestamp":"2026-12-15T14:20:10.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"tool output about kiwis"}}
+{"timestamp":"2026-12-15T14:20:11.000Z","type":"event_msg","payload":{"type":"agent_message","message":"Rotated it and updated the secret."}}

@@ -146,6 +146,7 @@ Look:
 - **Rewind and fork from a message** (`rewindFiles`, `forkSession`), plus a per-turn "Edited N files" summary.
 - **Pickers:** slash commands and skills (from the `commands_changed` events), and @-file mentions.
 - **Session list:** resume an earlier session (`listSessions`), and compact.
+- **History search:** a per-machine SQLite FTS5 index of what was said in every chat, ranked by where the words are, with machine, agent and repo filters and handoffs under their own titles ([history-rework.md](history-rework.md)).
 - **Usage:** cost and usage display, reusing the existing `usage` mod's data source.
 
 ## How it's checked

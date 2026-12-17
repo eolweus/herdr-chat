@@ -31,6 +31,14 @@ Each handoff has:
 
 Writing in a closed handoff's chat opens the handoff again; opening its chat or reconnecting doesn't.
 
+## History search
+
+Over the chat websocket, after `hello`, send `{type: "history", id, q, filters?: {repo?, backend?: [...]}, limit?}`. The engine answers from its own index of every Claude, Codex and Antigravity chat on that machine (`~/.local/state/herdr-chat/history.db`, `HERDR_CHAT_HISTORY_DB`), so ask each machine you want and merge.
+
+- **Query:** words match in any order, stemmed; `"a phrase"`, `-word` to exclude, and `repo:` (or `in:`), `branch:` and `by:claude|codex|agy`. The last word matches as a prefix unless `q` ends in a space. An empty `q` lists the newest chats.
+- **Reply:** `{type: "history", id, ranked: true, total, indexing?, chats}`. Sort merged chats by `score` (bigger is better; all 0 for an empty `q`). `indexing` means the first build after an engine start is still running, so ask again shortly. Engines without `ranked` (also missing from their `hello`) send chats newest first and no scores.
+- **Each chat:** `id`, `title`, `alt` (the agent's own title when a handoff's title replaced it), `when`, `cwd`, `repo` (the main checkout's folder, so worktrees group together), `branch`, `backend`; `snippet` with `marks` (`[[start, end], …]` into it) and `field` (`title`, `first` for the first prompt or a handoff's task, `user`, `assistant` or `meta`); `partial` when it has only some of the words; `similar`, how many forks or repeats it stands for; `handoff: {id, from, name?}`; and `key` when a pane owns the chat, so open it with that key rather than resuming a copy. `handoffKey` repeats `key` for closed handoffs, for older history panes.
+
 ## Shared values
 
 The chat mod publishes these for other mods to read. Don't write them.
