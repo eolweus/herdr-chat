@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import type { Session } from "./session";
+import type { ChatSession } from "./chat";
 
 // Older than this, a cut-off turn is left alone: picking it up hours later would surprise more than help.
 export const RESUME_WITHIN_MS = 15 * 60_000;
@@ -25,7 +25,7 @@ export class Running {
   private last = "";
   private wrote = 0;
 
-  constructor(private file: string, private sessions: () => Iterable<Session>) {}
+  constructor(private file: string, private sessions: () => Iterable<ChatSession>) {}
 
   save(force = false) {
     const chats: Record<string, Chat> = {};

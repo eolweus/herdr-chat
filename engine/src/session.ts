@@ -2,53 +2,26 @@ import { forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, q
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
-import type { Image, Item, ItemOf, McpServer, McpTool, Output, State } from "./items";
+import type { Image, Item, McpServer, McpTool, State } from "./items";
 import { Normalizer, commandsOf } from "./normalizer";
-import { beforeCompacts, prLinks, savedImages } from "./history";
 import { describe } from "./tools";
-import { contentOf, fieldsOf } from "./elicit";
+import { beforeCompacts, prLinks, savedImages } from "./history";
 import { refreshLimits } from "./limits";
-import { prsOf, reposOf } from "./changes";
-import { memoryOf, type Proc, type Server } from "./memory";
 import { SideChat } from "./side";
-import { relatedStore } from "./related";
+import { ChatSession, changesOf, firstOf, label, type Decision, type Priority } from "./chat";
 import { agyModels, claudeModels, saveClaudeModels } from "./agy-cache";
 import { codexModels } from "./codex-cache";
 
-export type Client = { send(o: unknown): void };
+export type { Answer, Client, Handoff, HandoffKind, Report } from "./chat";
 
-export type HandoffKind = "once" | "orchestrated" | "standalone";
-export type Report = { status: "update" | "blocked" | "done" | "failed"; note: string; at: string };
-export type Handoff = { id: string; title: string | null; from: string; message?: string; space?: string; kind?: HandoffKind; result?: "done" | "failed" | null; report?: Report | null };
-
-export type Answer = {
-  item: string;
-  decision?: "once" | "session" | "deny";
-  message?: string;
-  answers?: Record<string, string> | null;
-  /** For an elicitation: what the person did, and the form's values when they accepted. */
-  action?: "accept" | "decline" | "cancel";
-  content?: Record<string, unknown>;
-};
-
-type Pending = {
-  resolve: (r: PermissionResult) => void;
-  input: Record<string, unknown>;
-  suggestions?: PermissionUpdate[];
-  tool?: string;
-};
-
-type Priority = "now" | "next" | "later";
 type Waiting = { id: string; text: string; images: Image[]; priority: Priority; human?: boolean; deferred?: boolean };
 type Entry = { id: string; text: string; images: Image[]; human?: boolean };
 
-const FLUSH_MS = 50;
 const IDLE_MS = 5 * 60_000, WARM_MS = 60_000;
 // Like the Claude app: a CLI per 3 GB of memory, at least 6; past it, starting one stops the longest-unused idle one.
 const CAP = Number(process.env.HERDR_CHAT_CAP) || Math.max(6, Math.floor(totalmem() / 3 / 1024 ** 3));
 const EVICT_IDLE_MS = 60_000;
 const running = new Set<Session>();
-const label = (name: string) => name.split(":").pop()!.replace(/^claude\.ai /, "");
 
 let knownCommands: State["commands"] = [];
 let knownModels: State["models"] = claudeModels();
@@ -67,55 +40,8 @@ const defaultMode = (): string => userSettings().permissions?.defaultMode ?? "de
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CLAUDE = Bun.which("claude") ?? `${process.env.HOME}/.local/bin/claude`;
 const RECORD = process.env.HERDR_CHAT_RECORD;
-const PAGE_ITEMS = 80, PAGE_BYTES = 1_500_000, AROUND_AFTER = 20;
 
-const EDITS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
-const edited = (i: Item) => i.kind === "tool" && i.status === "ok" && Boolean(i.path) && EDITS.includes(i.name);
-
-const changesOf = (items: Item[], linked: string[]) => {
-  const outputs = outputsOf(items);
-  return { outputs, repos: reposOf(outputs), prs: [...new Set([...linked, ...prsOf(items)])] };
-};
-// ps shows newlines and tabs as \012 and \011.
 const flat = (s: string) => s.replace(/\\0\d\d/g, " ").replace(/\s+/g, " ").trim();
-const ghPr = (i: Item | undefined) => i?.kind === "tool" && i.name === "Bash" && /\bgh\s+pr\b/.test(i.detail ?? "");
-
-function outputsOf(items: Item[]): Output[] {
-  const files = new Map<string, Output>();
-  for (const i of items) {
-    if (i.kind !== "tool" || !edited(i)) continue;
-    const f = files.get(i.path!) ?? { path: i.path!, name: i.meta ?? i.path!, created: i.name === "Write", add: 0, del: 0 };
-    for (const l of (i.detail ?? "").split("\n")) {
-      if (l.startsWith("+")) f.add++;
-      else if (l.startsWith("-")) f.del++;
-    }
-    files.delete(i.path!);
-    files.set(i.path!, f);
-  }
-  return [...files.values()].reverse();
-}
-
-// A message that starts with quotes (the desktop app's reply format) is named by what follows them.
-const unquoted = (text: string) => {
-  if (!text.startsWith("<!-- reply")) return text;
-  const at = text.indexOf("\n\n\n");
-  return at >= 0 ? text.slice(at + 3) : text.split("\n").find((l) => l.startsWith(">"))?.replace(/^> ?/, "") ?? text;
-};
-
-const firstOf = (items: Item[]) => {
-  const u = items.find((i) => i.kind === "user" && !/^(<!-- herdr-chat:run -->|I ran:\n```sh\n)/.test(i.text ?? "") && !(i.text ?? "").slice(0, 300).includes("This session is being continued"));
-  return u?.kind === "user" ? unquoted(u.text).split("\n")[0]!.slice(0, 200) : null;
-};
-
-const KEEP_IMAGES = 20;
-
-// Image data stays here; panes ask for it with { type: "image" } when it's on screen.
-const wire = (item: Item): Item => {
-  const images = (item as { images?: Image[] }).images;
-  const out = images?.length ? { ...item, images: images.map((img) => ({ type: img.type, data: "" })) } as Item : item;
-  if (out.kind !== "tool" || !out.progress) return out;
-  return { ...out, progress: { ...out.progress, elapsed: Date.now() - out.progress.since } };
-};
 
 export function inbox<T>() {
   const queue: T[] = [];
@@ -134,42 +60,22 @@ export function inbox<T>() {
   };
 }
 
-export class Session {
-  n: Normalizer;
-  clients = new Set<Client>();
+export class Session extends ChatSession {
   protected q: Query | null = null;
   protected box = inbox<SDKUserMessage>();
-  protected pending = new Map<string, Pending>();
-  private elicits = new Map<string, (r: ElicitationResult) => void>();
   // Handed to the CLI while a turn ran, and not yet picked up by one.
   private waiting = new Map<string, Waiting>();
-  private holding: string[] = [];
-  private timer: ReturnType<typeof setTimeout> | null = null;
   private options: { permissionMode?: string; model?: string; effort?: string; flags?: Record<string, unknown> } = {};
-  protected loaded = false;
   readonly backend: string = "claude";
-  handoff: Handoff | null = null;
-  // Told to Claude with the next message, e.g. that the session moved machines.
-  preamble: string | null = null;
-  // Where Claude is started from. cwd follows the session into a worktree, but Claude refuses a resume launched inside one.
-  readonly launch: string;
 
-  constructor(public key: string, public cwd: string, sessionId: string | null, protected onSession: (s: Session) => void) {
-    this.launch = cwd;
-    this.n = new Normalizer(cwd);
-    this.n.state.session = sessionId;
+  protected override agentName = "Claude Code";
+
+  constructor(key: string, cwd: string, sessionId: string | null, onSession: (s: ChatSession) => void) {
+    super(key, cwd, sessionId, onSession);
     this.n.state.commands = knownCommands;
     this.n.state.models = [...knownModels, ...agyModels(), ...codexModels()];
     this.n.state.mode = defaultMode();
     this.n.state.effort = userSettings().effortLevel ?? null;
-  }
-
-  get state(): State {
-    return this.n.state;
-  }
-
-  get isLoaded() {
-    return this.loaded;
   }
 
   async load() {
@@ -220,9 +126,8 @@ export class Session {
     }, ms);
   }
 
-  // What keeps a CLI running past the idle timer and the cap.
-  held() {
-    return this.state.busy || this.pending.size > 0 || this.waiting.size > 0 || this.wantRemote || this.state.tasks.length > 0 || this.viewers.size > 0;
+  protected override get queued() {
+    return this.waiting.size;
   }
 
   private stop() {
@@ -237,14 +142,7 @@ export class Session {
     return true;
   }
 
-  lastUsed = Date.now();
-  private viewers = new Set<Client>();
-
-  view(c: Client, on: boolean) {
-    this.lastUsed = Date.now();
-    if (on === this.viewers.has(c)) return;
-    if (on) this.viewers.add(c);
-    else this.viewers.delete(c);
+  protected override viewed(on: boolean) {
     if (on && !this.q && this.loaded) this.warm();
     if (!this.viewers.size) this.rest();
   }
@@ -267,77 +165,14 @@ export class Session {
     if (title && title !== this.state.title) { this.n.setState({ title }); this.onSession(this); }
   }
 
-  // Panes get the newest items and page in older ones as they scroll, and images only when shown:
-  // Herdr's websocket drops messages over about 8 MB, and Read screenshots make long chats bigger than that.
-  snapshot() {
-    const { items, older } = this.page(this.n.items.length);
-    return { type: "snapshot", items, older, state: this.state, cwd: this.cwd, handoff: this.handoff, side: this.side?.snapshot() ?? null };
-  }
-
-  page(end: number) {
-    const items: Item[] = [];
-    let size = 0, i = end;
-    while (i > 0 && items.length < PAGE_ITEMS) {
-      const item = wire(this.n.items[i - 1]!);
-      size += JSON.stringify(item).length;
-      if (size > PAGE_BYTES && items.length) break;
-      items.unshift(item);
-      i--;
-    }
-    return { items, older: i };
-  }
-
-  // Find's second sweep: every message and reply holding q, oldest first, with how often it occurs.
-  search(q: string) {
-    const needle = q.toLowerCase(), hits: { id: string; n: number }[] = [];
-    if (needle) for (const item of this.n.items) {
-      if (item.kind !== "user" && item.kind !== "text") continue;
-      const hay = item.text.toLowerCase();
-      let n = 0;
-      for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) n++;
-      if (n) hits.push({ id: item.id, n });
-    }
-    return { type: "search", q, hits };
-  }
-
-  // A find jump: a page that ends a little after the message, with counts of what's unloaded on each side.
-  around(id: string) {
-    const at = this.n.items.findIndex((i) => i.id === id), len = this.n.items.length;
-    if (at < 0) return { type: "around", id, items: [], older: 0, newer: 0 };
-    let end = Math.min(len, at + 1 + AROUND_AFTER), page = this.page(end);
-    if (!page.items.some((i) => i.id === id)) page = this.page(end = at + 1);
-    return { type: "around", id, items: page.items, older: page.older, newer: len - end };
-  }
-
-  // The page below a find jump, as the person scrolls back down.
-  newer(after: string) {
-    const at = this.n.items.findIndex((i) => i.id === after), len = this.n.items.length;
-    if (at < 0) return { type: "newer", after, items: [], newer: 0 };
-    const items: Item[] = [];
-    let size = 0, i = at + 1;
-    while (i < len && items.length < PAGE_ITEMS) {
-      const item = wire(this.n.items[i]!);
-      size += JSON.stringify(item).length;
-      if (size > PAGE_BYTES && items.length) break;
-      items.push(item);
-      i++;
-    }
-    return { type: "newer", after, items, newer: len - i };
-  }
-
-  older(before: string) {
-    const end = this.n.items.findIndex((i) => i.id === before);
-    return { type: "older", before, ...(end < 0 ? { items: [], older: false } : this.page(end)) };
-  }
-
-  async stopTask(id: string) {
+  override async stopTask(id: string) {
     if (!this.q || !this.state.tasks.some((t) => t.id === id)) return false;
     await this.q.stopTask(id);
     return true;
   }
 
   // What one background task is doing, for the panel's task view: a shell's output tail, or a subagent's conversation.
-  async taskView(id: string, type: string) {
+  override async taskView(id: string, type: string) {
     const task = this.state.tasks.find((t) => t.id === id) ?? null;
     const sid = this.state.session;
     if ((task?.type ?? type) === "local_agent" && sid) {
@@ -359,96 +194,15 @@ export class Session {
     return { task, kind: "none" };
   }
 
-  async image(id: string, i: number) {
+  override async image(id: string, i: number) {
     let img = (this.n.get(id) as { images?: Image[] } | undefined)?.images?.[i];
     if (img && !img.data && this.state.session) img = (await savedImages(this.state.session, id).catch(() => null))?.[i] ?? img;
     return { type: "image", item: id, i, mime: img?.type ?? null, data: img?.data || null };
   }
 
-  // Image data is the bulk of a long chat; the transcript keeps it, so only the newest stay in memory.
-  private dropImages(ids: Iterable<string>) {
-    for (const id of ids) {
-      const images = (this.n.get(id) as { images?: Image[] } | undefined)?.images;
-      if (!images?.some((img) => img.data)) continue;
-      this.holding = this.holding.filter((x) => x !== id);
-      this.holding.push(id);
-    }
-    while (this.holding.length > KEEP_IMAGES) {
-      const images = (this.n.get(this.holding.shift()!) as { images?: Image[] } | undefined)?.images;
-      for (const img of images ?? []) img.data = "";
-    }
-  }
-
-  sendSnapshot(c: Client) {
-    this.syncRelated();
-    c.send(this.snapshot());
-  }
-
-  get activity(): "blocked" | "working" | "idle" {
-    return this.pending.size ? "blocked" : this.state.busy || this.waiting.size ? "working" : "idle";
-  }
-
-  attach(c: Client) {
-    this.clients.add(c);
-    this.sendSnapshot(c);
-  }
-
-  detach(c: Client) {
-    this.clients.delete(c);
-    if (!this.clients.size) this.closeSide();
-    if (this.viewers.delete(c) && !this.viewers.size) this.rest();
-  }
-
-  protected broadcast(o: unknown) {
-    for (const c of this.clients) c.send(o);
-  }
-
-  relate(path: string, machine: string | null, remove: boolean) {
-    const rest = this.state.related.filter((r) => r.path !== path || r.machine !== machine);
-    this.n.setState({ related: remove ? rest : [{ path, machine }, ...rest] });
-    if (this.state.session) relatedStore.set(this.state.session, this.state.related);
-    this.schedule();
-  }
-
-  // Picks up the conversation's docs once its session id is known; ones attached before it was keep.
-  private syncRelated() {
-    const sid = this.state.session;
-    if (!sid || this.relatedFor === sid) return;
-    this.relatedFor = sid;
-    const kept = relatedStore.get(sid);
-    if (kept) this.n.setState({ related: kept });
-    else if (this.state.related.length) relatedStore.set(sid, this.state.related);
-  }
-
-  private relatedFor: string | null = null;
-
-  protected schedule() {
-    this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
-  }
-
-  flush() {
-    this.timer = null;
-    this.syncRelated();
-    const ids = [...this.n.dirty];
-    this.n.dirty.clear();
-    const changed = ids.map((id) => this.n.get(id));
-    if (changed.some((i) => i && (edited(i) || ghPr(i)))) this.n.setState(changesOf(this.n.items, this.linked));
-    if (!this.state.first && changed.some((i) => i?.kind === "user")) this.n.setState({ first: firstOf(this.n.items) });
-    for (const id of ids) {
-      const item = this.n.get(id);
-      if (item) this.broadcast({ type: "upsert", item: wire(item) });
-    }
-    this.dropImages(ids);
-    if (this.n.stateDirty) {
-      this.n.stateDirty = false;
-      this.broadcast({ type: "state", state: this.state });
-    }
-  }
-
-  protected changed() {
+  protected override changed() {
     this.state.queue = [...this.waiting.values()].map((w) => ({ id: w.id, text: w.text, images: w.images.length, priority: w.priority }));
-    this.n.stateDirty = true;
-    this.schedule();
+    super.changed();
   }
 
   // While a turn runs, the CLI takes "next" in at its next tool result and holds "later" for a turn of its own.
@@ -464,7 +218,7 @@ export class Session {
     this.hand({ ...entry, priority: priority === "later" ? "later" : "next" });
   }
 
-  private release() {
+  protected override release() {
     if (this.pending.size || !this.q) return;
     for (const w of [...this.waiting.values()].filter((x) => x.deferred)) {
       this.waiting.delete(w.id);
@@ -479,7 +233,7 @@ export class Session {
   }
 
   // "now" would also abort an open permission prompt, so that waits for the next tool result instead.
-  async sendNow(id: string) {
+  override async sendNow(id: string) {
     const w = this.waiting.get(id);
     if (!w || !this.q || w.deferred) return;
     if (!(await (this.q as any).cancelAsyncMessage(id).catch(() => false))) return;
@@ -487,7 +241,7 @@ export class Session {
     this.hand({ ...w, id: randomUUID(), priority: this.pending.size ? "next" : "now" });
   }
 
-  async unqueue(id: string) {
+  override async unqueue(id: string) {
     if (!this.waiting.has(id) || !this.q) return;
     if (this.waiting.get(id)!.deferred) {
       this.waiting.delete(id);
@@ -583,13 +337,6 @@ export class Session {
     })();
   }
 
-  private linked: string[] = [];
-
-  // Outputs, repos and PRs come from the rows; a history loaded in one go needs them worked out once.
-  protected recount() {
-    this.n.setState({ ...changesOf(this.n.items, this.linked), first: firstOf(this.n.items) });
-  }
-
   private async linkPrs() {
     const id = this.state.session;
     if (!id) return;
@@ -598,13 +345,6 @@ export class Session {
     this.linked = linked;
     this.n.setState(changesOf(this.n.items, linked));
     this.changed();
-  }
-
-  protected moved(cwd: string) {
-    if (cwd === this.cwd) return;
-    this.cwd = cwd;
-    this.n.setState({ worktree: false });
-    this.broadcast({ type: "cwd", cwd });
   }
 
   protected receive(msg: Record<string, any>) {
@@ -667,20 +407,7 @@ export class Session {
     this.schedule();
   }
 
-  pid: number | null = null;
-  protected agentName = "Claude Code";
-  private launched: Server[] = [];
-
-  measure(procs: Proc[]) {
-    const memory = this.pid ? memoryOf(this.pid, procs, this.launched, this.agentName) : null;
-    if (JSON.stringify(memory) === JSON.stringify(this.state.memory)) return;
-    this.n.setState({ memory });
-    this.schedule();
-  }
-
-  wantRemote = false;
-
-  async remote(enabled: boolean) {
+  override async remote(enabled: boolean) {
     this.wantRemote = enabled;
     await this.ready();
     const name = `${this.cwd.split("/").pop() || "herdr"} (herdr)`;
@@ -696,7 +423,7 @@ export class Session {
     await this.q!.initializationResult();
   }
 
-  async servers(): Promise<McpServer[]> {
+  override async servers(): Promise<McpServer[]> {
     await this.ready();
     const list = await this.q!.mcpServerStatus();
     this.n.setState({ mcp: list.filter((m) => m.status === "needs-auth").map((m) => ({ name: m.name, label: label(m.name) })) });
@@ -711,13 +438,13 @@ export class Session {
     });
   }
 
-  async tools(server: string): Promise<McpTool[]> {
+  override async tools(server: string): Promise<McpTool[]> {
     await this.ready();
     const m = (await this.q!.mcpServerStatus()).find((x) => x.name === server);
     return (m?.tools ?? []).map((t) => ({ name: t.name, description: t.description ?? "", readOnly: Boolean(t.annotations?.readOnly), destructive: Boolean(t.annotations?.destructive) }));
   }
 
-  async mcpAction(server: string, action: string) {
+  override async mcpAction(server: string, action: string) {
     await this.ready();
     const q = this.q as any;
     if (action === "reconnect") await q.reconnectMcpServer(server);
@@ -725,14 +452,14 @@ export class Session {
     else if (action === "signout") await q.mcpClearAuth(server);
   }
 
-  async signIn(server: string): Promise<string | null> {
+  override async signIn(server: string): Promise<string | null> {
     await this.ready();
     const r = await (this.q as any).mcpAuthenticate(server);
     this.watchSignIn(server);
     return r?.authUrl ?? null;
   }
 
-  async signInCallback(server: string, url: string) {
+  override async signInCallback(server: string, url: string) {
     await (this.q as any)?.mcpSubmitOAuthCallbackUrl(server, url);
   }
 
@@ -787,7 +514,7 @@ export class Session {
         const row = this.n.get(toolUseID);
         if (row?.kind === "tool") { row.status = "waiting"; this.n.touch(row); }
       }
-      this.pending.set(item.id, { resolve, input, suggestions, tool: toolUseID });
+      this.pending.set(item.id, { resolve: resolve as (r: Decision) => void, input, suggestions, tool: toolUseID });
       this.n.upsert(item);
       this.flush();
       // Claude withdraws a prompt it settled itself (e.g. auto mode's check approving it).
@@ -795,103 +522,12 @@ export class Session {
     });
   }
 
-  private withdraw(id: string) {
-    const p = this.pending.get(id);
-    const item = this.n.get(id);
-    if (!p || (item?.kind !== "permission" && item?.kind !== "question")) return;
-    this.pending.delete(id);
-    item.state = "withdrawn";
-    this.n.touch(item);
-    const row = p.tool ? this.n.get(p.tool) : undefined;
-    if (row?.kind === "tool" && row.status === "waiting") { row.status = "running"; this.n.touch(row); }
-    p.resolve({ behavior: "deny", message: "Withdrawn" });
-    this.release();
-    this.schedule();
-  }
-
-  // An MCP server asking for input mid-call: a form, or a link to open in the browser.
   protected elicit(req: ElicitationRequest, requestId: string, signal: AbortSignal): Promise<ElicitationResult> {
-    return new Promise((resolve) => {
-      const id = `elicit:${requestId}`;
-      const url = req.mode === "url";
-      this.elicits.set(id, resolve);
-      this.n.upsert({
-        id, kind: "elicitation", server: req.serverName, label: req.displayName || label(req.serverName), title: req.title ?? null, message: req.message,
-        mode: url ? "url" : "form", url: req.url, elicitationId: req.elicitationId, fields: url ? [] : fieldsOf(req.requestedSchema), state: "pending",
-      });
-      this.flush();
-      signal.addEventListener("abort", () => this.settle(id, "withdrawn", { action: "cancel" }), { once: true });
-    });
-  }
-
-  private settle(id: string, state: ItemOf<"elicitation">["state"], result: ElicitationResult) {
-    const item = this.n.get(id);
-    const resolve = this.elicits.get(id);
-    if (item?.kind !== "elicitation" || item.state !== "pending") return;
-    this.elicits.delete(id);
-    item.state = resolve ? state : "withdrawn";
-    resolve?.(result);
-    this.n.touch(item);
-    this.schedule();
-  }
-
-  answer(a: Answer) {
-    const p = this.pending.get(a.item);
-    const item = this.n.get(a.item);
-    if (item?.kind === "elicitation") {
-      const action = a.action ?? "cancel";
-      if (action !== "accept") return this.settle(item.id, action === "decline" ? "declined" : "cancelled", { action });
-      return this.settle(item.id, item.mode === "url" ? "opened" : "accepted", item.mode === "url" ? { action } : { action, content: contentOf(item.fields, a.content ?? {}) });
-    }
-    // Nothing waits on a question from an ended turn: skipping clears it, and answers go to Claude as a message.
-    if (!p && (item?.kind === "question" || item?.kind === "permission") && item.state === "pending") {
-      if (item.kind === "question" && a.answers) {
-        Object.assign(item, { state: "answered", answers: a.answers });
-        this.prompt(["My answers to your earlier questions:", ...Object.entries(a.answers).map(([q, v]) => `"${q}" = "${v}"`)].join("\n"), []);
-      } else item.state = "withdrawn";
-      this.n.touch(item);
-      this.schedule();
-      return;
-    }
-    if (!p || !item) return;
-    this.pending.delete(a.item);
-    if (item.kind === "question") {
-      if (a.answers) {
-        Object.assign(item, { state: "answered", answers: a.answers });
-        p.resolve({ behavior: "allow", updatedInput: { ...p.input, answers: a.answers } });
-      } else {
-        item.state = "skipped";
-        p.resolve({ behavior: "deny", message: a.message || "The user skipped the question." });
-      }
-    } else if (item.kind === "permission") {
-      const allow = a.decision !== "deny";
-      item.state = allow ? "allowed" : "denied";
-      const row = p.tool ? this.n.get(p.tool) : undefined;
-      if (row?.kind === "tool") { row.status = allow ? "running" : "error"; this.n.touch(row); }
-      p.resolve(allow
-        ? { behavior: "allow", updatedInput: p.input, updatedPermissions: a.decision === "session" ? p.suggestions?.map((s) => ({ ...s, destination: "session" as const })) : undefined }
-        : { behavior: "deny", message: a.message || "The user denied this." });
-    }
-    this.n.touch(item);
-    this.release();
-    this.schedule();
-  }
-
-  protected denyAll(message: string) {
-    for (const [id, p] of this.pending) {
-      const item = this.n.get(id);
-      if (item?.kind === "permission") item.state = "denied";
-      if (item?.kind === "question") item.state = "skipped";
-      if (item) this.n.touch(item);
-      p.resolve({ behavior: "deny", message, interrupt: true });
-    }
-    this.pending.clear();
-    for (const id of [...this.elicits.keys()]) this.settle(id, "cancelled", { action: "cancel" });
-    this.release();
+    return this.elicitCard(req, requestId, signal) as Promise<ElicitationResult>;
   }
 
   // Kills one running Bash command; the turn goes on with it failed.
-  async stopTool(id: string) {
+  override async stopTool(id: string) {
     const item = this.n.get(id);
     if (item?.kind !== "tool" || item.name !== "Bash" || item.status !== "running" || !this.pid) return;
     const p = Bun.spawn(["ps", "-wwaxo", "pid=,ppid=,args="], { stdout: "pipe", stderr: "ignore" });
@@ -921,7 +557,7 @@ export class Session {
   }
 
   // A copy of the conversation that ends just before message `id`, or null when that was the first message.
-  async branch(id: string, sameTitle: boolean): Promise<string | null> {
+  override async branch(id: string, sameTitle: boolean): Promise<string | null> {
     const sid = this.state.session;
     const msgs = sid ? await getSessionMessages(sid, { dir: this.cwd, includeSystemMessages: true }) : [];
     const i = msgs.findIndex((m) => m.uuid === id);
@@ -931,7 +567,7 @@ export class Session {
   }
 
   // Files as they were before message `id`; only edits made while checkpointing was on can be undone.
-  async restoreFiles(id: string, dryRun = false) {
+  override async restoreFiles(id: string, dryRun = false) {
     await this.ready();
     return this.q!.rewindFiles(id, { dryRun });
   }
@@ -971,23 +607,14 @@ export class Session {
     this.schedule();
   }
 
-  side: SideChat | null = null;
-
   // A throwaway read-only fork for questions on the side; it's never saved, so nothing lists it.
-  askSide(text: string) {
+  override askSide(text: string) {
     if (!this.side) {
       const session = this.state.session;
       if (!session) throw new Error("Send a message in this chat first, so there's a conversation to fork");
       this.side = new SideChat({ session, cwd: this.launch, model: this.options.model ?? (this.state.model || undefined), effort: this.options.effort ?? this.state.effort ?? undefined }, (o) => this.broadcast(o));
     }
     this.side.ask(text);
-  }
-
-  closeSide() {
-    if (!this.side) return;
-    this.side.close();
-    this.side = null;
-    this.broadcast({ type: "side_closed" });
   }
 
   close() {

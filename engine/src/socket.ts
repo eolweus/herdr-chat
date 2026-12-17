@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { ServerWebSocket } from "bun";
-import type { Client, Session } from "./session";
+import type { ChatSession, Client } from "./chat";
 import { pastChats, searchChats } from "./agents";
 import { refreshGemini } from "./agy-cache";
 import { projectServers } from "./projects";
@@ -13,7 +13,7 @@ import { open, panes, remember, savePanes, sessions, withHandoffs } from "./pane
 import { reopen as reopenHandoff } from "./handoffs";
 
 // A chat pane's connection: what it has open, and whether it gave the token.
-export type Data = { authed: boolean; session: Session | null; client: Client };
+export type Data = { authed: boolean; session: ChatSession | null; client: Client };
 export const viewers = new Set<Data>();
 const PROTOCOL = 3;
 
@@ -25,7 +25,7 @@ function nameMachine(name: string) {
   writeFileSync(LEARNED_FILE, name + "\n");
 }
 
-async function reopen(d: Data, s: Session, session: string | null, cwd: string, backend = s.backend, cleared?: Cleared) {
+async function reopen(d: Data, s: ChatSession, session: string | null, cwd: string, backend = s.backend, cleared?: Cleared) {
   s.close();
   sessions.delete(s.key);
   panes[s.key] = { ...panes[s.key], session, cwd, backend: backend === "claude" ? undefined : backend, remote: s.wantRemote, title: undefined, cleared };

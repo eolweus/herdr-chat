@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import type { Image, McpServer, McpTool, Model } from "./items";
+import type { Image, Model } from "./items";
 import { AcpClient, AcpError } from "./acp";
 import { AcpFeed, MODES, asClaudeTool, commandOf, modeOf, modelsOf, type Modes } from "./acp-feed";
 import { AGY, agyCache, agyCached, agyDefaultMode, agyModels, claudeModels, refreshGemini } from "./agy-cache";
 import { codexAuth, codexCache, codexCached, codexCommand, codexModels } from "./codex-cache";
 import { capsOf } from "./caps";
 import { screenAction } from "./screen";
-import { Session, type Answer, type Client } from "./session";
+import { ChatSession, type Answer } from "./chat";
 import { describe } from "./tools";
 
 type Msg = Record<string, any>;
@@ -68,8 +68,8 @@ let screenAllows = false;
 export const allowScreening = (yes: boolean) => void (screenAllows = yes);
 
 // A chat run by an ACP agent (Antigravity's `agy acp`, `codex-acp`); the pane sees the same items and state as for Claude.
-export class AcpSession extends Session {
-  override readonly backend: string = "agy";
+export class AcpSession extends ChatSession {
+  readonly backend: string = "agy";
   protected override agentName = "Antigravity";
   private c: AcpClient | null = null;
   get client() { return this.c; }
@@ -87,7 +87,7 @@ export class AcpSession extends Session {
   private stopped = false;
   readonly kind: AcpKind;
 
-  constructor(key: string, cwd: string, sessionId: string | null, onSession: (s: Session) => void, kind: AcpKind = AGY_KIND) {
+  constructor(key: string, cwd: string, sessionId: string | null, onSession: (s: ChatSession) => void, kind: AcpKind = AGY_KIND) {
     super(key, cwd, sessionId, onSession);
     this.kind = kind;
     this.agentName = kind.name;
@@ -99,10 +99,6 @@ export class AcpSession extends Session {
     const start = kind.defaultMode?.() ?? "default";
     Object.assign(this.n.state, { backend: kind.backend, caps: capsOf(kind.backend), mode: modes.some((m) => m.value === start) ? start : "default", effort: c.effort ?? null, model: c.model ?? "", models: [...kind.models(), ...kind.others()], modes, commands: c.commands ?? [] });
     if (this.state.caps.remote) daemonRunning().then((on) => { if (on) { this.n.setState({ remote: REMOTE_URL }); this.schedule(); } });
-  }
-
-  private no(what: string) {
-    return new Error(`${what} isn't available for ${this.kind.name} chats`);
   }
 
   override async load() {
@@ -255,12 +251,12 @@ export class AcpSession extends Session {
     const entry = { id: id && !this.n.get(id) ? id : randomUUID(), text, images };
     if (this.state.busy) {
       this.queue.push(entry);
-      return this.queued();
+      return this.requeue();
     }
     this.run(entry);
   }
 
-  private queued() {
+  private requeue() {
     this.state.queue = this.queue.map((w) => ({ id: w.id, text: w.text, images: w.images.length, priority: "later" as const }));
     this.n.stateDirty = true;
     this.schedule();
@@ -271,13 +267,13 @@ export class AcpSession extends Session {
     const at = this.queue.findIndex((w) => w.id === id);
     if (at < 0) return;
     this.queue.unshift(...this.queue.splice(at, 1));
-    this.queued();
+    this.requeue();
     this.cancel();
   }
 
   override async unqueue(id: string) {
     this.queue = this.queue.filter((w) => w.id !== id);
-    this.queued();
+    this.requeue();
   }
 
   // An ACP error's own message is often just "Internal error"; the agent's reason is in its data.
@@ -318,7 +314,7 @@ export class AcpSession extends Session {
     this.schedule();
     this.kind.afterTurn?.();
     const next = this.queue.shift();
-    if (next) { this.queued(); this.run(next); }
+    if (next) { this.requeue(); this.run(next); }
     else this.restLater();
   }
 
@@ -339,7 +335,7 @@ export class AcpSession extends Session {
 
   override async interrupt() {
     this.queue = [];
-    this.queued();
+    this.requeue();
     this.cancel();
   }
 
@@ -383,23 +379,9 @@ export class AcpSession extends Session {
     this.schedule();
   }
 
-  override view(_c: Client, on: boolean) {
-    this.lastUsed = Date.now();
-    if (!on && !this.clients.size) this.restLater();
+  protected override viewed() {
+    if (!this.viewers.size) this.restLater();
   }
-
-  protected override async warm() {}
-  protected override async title() {}
-  protected override async usage() {}
-  protected override async mcp() {}
-  override async servers(): Promise<McpServer[]> { return []; }
-  override async tools(): Promise<McpTool[]> { return []; }
-  override async mcpAction() { throw this.no("Managing MCP servers"); }
-  override async signIn(): Promise<string | null> { throw this.no("MCP sign-in"); }
-  override async signInCallback() {}
-  override async branch(): Promise<string | null> { throw this.no("Rewinding and forking"); }
-  override async restoreFiles(): Promise<any> { return { canRewind: false }; }
-  override askSide(_text: string) { throw this.no("Side questions"); }
 
   override close() {
     this.queue = [];
@@ -413,7 +395,7 @@ export class AcpSession extends Session {
 export class CodexSession extends AcpSession {
   override readonly backend: string = "codex";
 
-  constructor(key: string, cwd: string, sessionId: string | null, onSession: (s: Session) => void) {
+  constructor(key: string, cwd: string, sessionId: string | null, onSession: (s: ChatSession) => void) {
     super(key, cwd, sessionId, onSession, CODEX_KIND);
   }
 }

@@ -7,6 +7,7 @@ import { hasAgy } from "./agy-cache";
 import { hasCodex } from "./codex-cache";
 import { capsOf } from "./caps";
 import { Session } from "./session";
+import type { ChatSession } from "./chat";
 import type { Item } from "./items";
 import { claudeRead } from "./read";
 
@@ -17,9 +18,9 @@ export type PastChat = Chat & { backend: string; snippet?: string };
 type Agent = {
   name: string;
   available: () => boolean;
-  Session: new (key: string, cwd: string, session: string | null, onSession: (s: Session) => void) => Session;
+  Session: new (key: string, cwd: string, session: string | null, onSession: (s: ChatSession) => void) => ChatSession;
   // Chats in one folder, or on the whole machine when cwd is null.
-  past: (cwd: string | null, live?: Session) => Promise<Chat[]>;
+  past: (cwd: string | null, live?: ChatSession) => Promise<Chat[]>;
   // Each chat whose messages contain q, with the text around it.
   grep: (q: string) => Promise<Map<string, string>>;
   // A past chat as items, leaving nothing running.
@@ -84,7 +85,7 @@ const lists = new Map<string, { at: number; list: Promise<Chat[]> }>();
 const PAGES = 8;
 
 // Without a running agent, a short-lived one lists them; empty chat panes ask often, so the answer is kept a little while.
-const acpPast = (kind: AcpKind, has: () => boolean) => async (cwd: string | null, live?: Session) => {
+const acpPast = (kind: AcpKind, has: () => boolean) => async (cwd: string | null, live?: ChatSession) => {
   if (!has()) return [];
   const ask = async (c: AcpClient) => {
     const out: Chat[] = [];
@@ -164,7 +165,7 @@ async function codexGrep(q: string) {
 }
 
 // A past chat through a short-lived agent's session/load.
-const acpRead = (Kind: new (key: string, cwd: string, session: string | null, onSession: (s: Session) => void) => AcpSession) => async (id: string, cwd: string) => {
+const acpRead = (Kind: new (key: string, cwd: string, session: string | null, onSession: (s: ChatSession) => void) => AcpSession) => async (id: string, cwd: string) => {
   const s = new Kind(`read:${id}`, cwd, id, () => {});
   try {
     await s.load();
@@ -191,7 +192,7 @@ const each = <T>(f: (backend: string, a: Agent) => Promise<T[]>) =>
   Promise.all(Object.entries(AGENTS).map(([backend, a]) => f(backend, a).catch(() => [] as T[]))).then((l) => l.flat());
 
 // Every agent's chats in this folder, newest first.
-export async function pastChats(s: Session, limit = 12): Promise<PastChat[]> {
+export async function pastChats(s: ChatSession, limit = 12): Promise<PastChat[]> {
   const all = await each((backend, a) => a.past(s.cwd, s).then((l) => l.map((x) => ({ ...x, backend }))));
   return all.filter((x) => x.id !== s.state.session).sort((a, b) => b.when - a.when).slice(0, limit);
 }

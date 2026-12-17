@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { Session, userSettings, type Handoff } from "./session";
+import { userSettings } from "./session";
+import type { ChatSession, Handoff } from "./chat";
 import { ReplaySession } from "./replay";
 import { AGENTS, agentFor } from "./agents";
 import { chatText, indexed, remember as index, render } from "./read";
@@ -13,7 +14,7 @@ export type Pane = {
   preamble?: string; title?: string; related?: Related[]; cleared?: Cleared;
 };
 export const panes: Record<string, Pane> = existsSync(PANES_FILE) ? JSON.parse(readFileSync(PANES_FILE, "utf8")) : {};
-export const sessions = new Map<string, Session>();
+export const sessions = new Map<string, ChatSession>();
 
 export function savePanes() {
   if (REPLAY) return;
@@ -27,7 +28,7 @@ for (const p of Object.values(panes)) {
   delete p.related;
 }
 
-export function remember(s: Session) {
+export function remember(s: ChatSession) {
   const was = panes[s.key];
   if (s.state.session && s.state.cleared) s.n.setState({ cleared: null });
   panes[s.key] = {
@@ -38,7 +39,7 @@ export function remember(s: Session) {
   if (!REPLAY && s.state.session) index(s.state.session, { backend: s.backend, cwd: s.launch, key: s.key });
 }
 
-export function open(key: string, cwd: string, backend?: string): Session {
+export function open(key: string, cwd: string, backend?: string): ChatSession {
   const live = sessions.get(key);
   if (live) return live;
   const known = REPLAY ? undefined : panes[key];
@@ -56,7 +57,7 @@ export function open(key: string, cwd: string, backend?: string): Session {
 // A live session, or one a pane left that isn't closed.
 export const openable = (key: string) => sessions.get(key) ?? (panes[key] && !panes[key]!.closed ? open(key, panes[key]!.cwd) : undefined);
 
-type Found = { backend: string; session: string; cwd: string; key?: string; live?: Session };
+type Found = { backend: string; session: string; cwd: string; key?: string; live?: ChatSession };
 
 // A pane key or a session id, from any backend, open or not.
 export async function findChat(target: string): Promise<Found | null> {
