@@ -25,6 +25,7 @@ const machineOf = (addr: string) => String(addr ?? "").split("/", 1)[0]!;
 export const ADDR = /^[\w.-]{1,64}(\/[\w.:-]{1,100})?$/;
 export const ID = /^[\w-]{6,64}$/;
 export const NAME = /^[a-z][a-z0-9-]{0,23}$/;
+export const CHAT_ADDR = /^[\w.-]{1,64}\/chat:([\w.:-]{1,100})$/;
 const BACKEND = /^[a-z]{1,20}$/;
 const MODEL = /^[\w.:\[\]-]{1,80}$/;
 // A Herdr space id, from a space reference; the app opens the handoff's chat there.
@@ -35,7 +36,7 @@ export type Msg = {
   v: 1; id: string; from: string; to: string; created: string; body: string; hops: number;
   title?: string; project?: string; worktree?: string; base?: string; kind?: string; push?: boolean; self_close?: boolean;
   close?: string; re?: string; result?: string; repo?: string; files?: File[]; legacy?: boolean; backend?: string; model?: string; space?: string;
-  job?: string; name?: string; board?: "post" | "wake"; seq?: number; by?: string; at?: string[]; orig?: Msg; sig: string;
+  job?: string; name?: string; board?: "post" | "wake"; seq?: number; by?: string; at?: string[]; orig?: Msg; dm?: boolean; sig: string;
 };
 // What only this machine knows about a message: whether it was sent, held, launched, closed.
 export type State = Record<string, any> & { status: string };
@@ -50,6 +51,8 @@ export const approvesAll = () => approveAll;
 export const hooks: {
   settle?: (id: string) => Promise<void>;
   reply?: (e: Entry) => boolean;
+  dm?: (e: Entry) => void;
+  hasChat?: (key: string) => boolean;
   refused?: (e: Entry, error: string) => void;
   approve?: (e: Entry, yes: boolean) => Promise<State>;
 } = {};
@@ -119,7 +122,7 @@ function attach(id: string, paths: string[]): File[] {
 export type PostInput = {
   to: string; body: string; from?: string; title?: string; project?: string; worktree?: string; base?: string; kind?: string;
   push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; attach?: string[]; parent?: string; backend?: string; model?: string; space?: string;
-  job?: string; name?: string;
+  job?: string; name?: string; dm?: boolean;
 };
 
 // A chat started by a handoff passes its own key, so a chain of handoffs is counted.
@@ -129,6 +132,8 @@ export async function post(i: PostInput): Promise<Entry> {
   if (i.backend && !BACKEND.test(i.backend)) throw new Error(`bad backend ${i.backend}`);
   if (i.model && !MODEL.test(i.model)) throw new Error(`bad model ${i.model}`);
   if (i.space && !SPACE.test(i.space)) throw new Error(`bad space ${i.space}; give a space reference's id, like sp1234…`);
+  if (i.dm && !CHAT_ADDR.test(i.to)) throw new Error("a message goes to a chat, like munin/chat:<key>");
+  if (i.dm && machineOf(i.to) === me() && hooks.hasChat && !hooks.hasChat(i.to.match(CHAT_ADDR)![1]!)) throw new Error(`no open chat ${i.to}`);
   if (i.name && !NAME.test(i.name)) throw new Error(`bad name ${i.name}: lowercase letters, digits and dashes, starting with a letter`);
   const parent = /^handoff:/.test(i.parent ?? "") ? get(i.parent!.replace(/^\w+:/, "")) : null;
   const id = newId();
@@ -142,7 +147,8 @@ export async function post(i: PostInput): Promise<Entry> {
     ...(i.result ? { result: i.result } : {}), ...(i.repo ? { repo: i.repo } : {}), ...(i.backend && !i.re && !i.close ? { backend: i.backend } : {}),
     ...(i.model && !i.re && !i.close ? { model: i.model } : {}),
     ...(i.space && !i.re && !i.close ? { space: i.space } : {}),
-    ...(i.name && !i.re && !i.close ? { job: i.job ?? id, name: i.name } : {}),
+    ...(i.name && !i.re && !i.close && !i.dm ? { job: i.job ?? id, name: i.name } : {}),
+    ...(i.dm && !i.re && !i.close ? { dm: true } : {}),
   };
   const files = i.attach?.length ? attach(id, i.attach) : [];
   const msg: Msg = { ...m, ...(files.length ? { files } : {}), sig: "" };
@@ -154,6 +160,7 @@ export async function post(i: PostInput): Promise<Entry> {
     if (orig && FINAL.includes(i.result ?? "")) setState(i.re, { status: i.result });
     if (local && hooks.reply?.(get(id)!)) setState(id, { status: "done" });
   }
+  if (local && msg.dm) hooks.dm?.(get(id)!);
   // Wait briefly, so a refusal reaches the chat that posted instead of only the log.
   if (!local) await Promise.race([send(id), Bun.sleep(10_000)]);
   return get(id)!;
@@ -200,6 +207,7 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
     // A one-off that already answered failed or done may still correct it until its sender closes it.
     if (orig.state.closed || ["rejected", "closed"].includes(orig.state.status)) return refuse(from, m, "a reply to a handoff that has ended");
   }
+  if (m.dm && (!CHAT_ADDR.test(m.to) || !hooks.hasChat?.(m.to.match(CHAT_ADDR)![1]!))) return refuse(from, m, `a message for a chat that isn't open on ${me()}`);
   if (m.close) {
     const orig = get(m.close);
     if (!orig || orig.legacy || orig.re || machineOf(orig.to) !== me() || machineOf(orig.from) !== from) return refuse(from, m, "closing a handoff it didn't send");
@@ -283,6 +291,7 @@ async function settle(id: string) {
     try { flag = await screen({ ...e, filesDir: filesDir(e.id) }); }
     catch (err: any) { flag = `the screen couldn't run (${err?.message ?? err})`; }
     if (flag) hold(e, `flagged: ${flag}`);
+    else if (e.dm) { setState(id, { screened: stamp() }); hooks.dm?.(get(id)!); }
     else setState(id, { status: "open", screened: stamp() });
   } finally {
     settling.delete(id);
@@ -321,13 +330,14 @@ export async function approve(id: string, yes: boolean, note = "") {
   if (!e || e.state.status !== "held") throw new Error(`${id} isn't waiting for approval`);
   audit({ from: machineOf(e.from), kind: "approval", target: id, allowed: yes, reason: e.state.held });
   if (e.board && hooks.approve) return hooks.approve(e, yes);
+  if (e.dm && yes) { hooks.dm?.(e); return get(id)!.state; }
   if (yes) return setState(id, { status: "open", approved: stamp() });
   await post({ to: e.from, re: id, result: "failed", kind: e.kind, title: `re: ${e.title ?? id}`, body: `Rejected on ${me()}${note ? `: ${note}` : "."}` });
   return setState(id, { status: "rejected", rejected: stamp() });
 }
 
 // Handoffs ready for `handoff listen` to launch on this machine.
-export const inbox = () => list().filter((e) => !e.board && machineOf(e.to) === me() && e.state.status === "open");
+export const inbox = () => list().filter((e) => !e.board && !e.dm && machineOf(e.to) === me() && e.state.status === "open");
 export const held = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "held");
 
 function gc() {

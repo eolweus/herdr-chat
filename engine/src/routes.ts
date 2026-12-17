@@ -112,8 +112,9 @@ export async function api(req: Request, path: string): Promise<Response> {
     try {
       if (path === "/api/messages/post") {
         const i = b as messages.PostInput;
+        if (i.dm && i.parent && !i.title) i.title = sessions.get(i.parent)?.state.title ?? panes[i.parent]?.title ?? undefined;
         // A chat handing work to a machine puts the worker on its board.
-        const joins = i.parent && (sessions.has(i.parent) || panes[i.parent]) && !i.re && !i.close && !String(i.to ?? "").includes("/");
+        const joins = i.parent && (sessions.has(i.parent) || panes[i.parent]) && !i.re && !i.close && !i.dm && !String(i.to ?? "").includes("/");
         return json({ msg: joins ? await board.handoff(i) : await messages.post(i) });
       }
       if (path === "/api/messages/set") return json({ state: messages.listenerSet(String(b.id), b.state ?? {}) });

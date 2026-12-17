@@ -209,3 +209,30 @@ test("a stall nudges the member once, then the coordinator", async () => {
   board._test.nudge(board.job(job)!, cause, Date.now() + 2 * board.ESCALATE_MS + 2);
   expect(coord.prompts.length).toBe(1);
 });
+
+test("a message goes straight into the chat it names", async () => {
+  const s = fake("dm-target");
+  await messages.post({ to: "mac/chat:dm-target", dm: true, body: "the bucket is gone", from: "chat:dm-sender", title: "Cleanup" });
+  await tick();
+  expect(s.prompts).toEqual(["Message from mac/chat:dm-sender (\"Cleanup\"):\n\nthe bucket is gone\n\nTo answer, run `handoff send mac/chat:dm-sender - <<'EOF'` with your message."]);
+  await expect(messages.post({ to: "mac", dm: true, body: "x" })).rejects.toThrow(/goes to a chat/);
+});
+
+test("a message from another machine is screened, held where handoffs are, and refused for a chat that isn't here", async () => {
+  const s = fake("dm-remote");
+  const m = await signed({ from: "munin/chat:k1", to: "mac/chat:dm-remote", body: "hello", dm: true });
+  expect(messages.receive("munin", { msg: m })).toEqual({ ok: true });
+  await tick();
+  expect(s.prompts[0]).toStartWith("Message from munin/chat:k1:\n\nhello");
+  expect(messages.inbox().some((e) => e.id === m.id)).toBe(false);
+  messages._test.setApproveAll(true);
+  const held = await signed({ from: "munin/chat:k1", to: "mac/chat:dm-remote", body: "again", dm: true });
+  messages.receive("munin", { msg: held });
+  await tick();
+  expect(messages.get(held.id)!.state.status).toBe("held");
+  await messages.approve(held.id, true);
+  expect(s.prompts.length).toBe(2);
+  messages._test.setApproveAll(false);
+  const lost = await signed({ from: "munin/chat:k1", to: "mac/chat:nowhere", body: "hi", dm: true });
+  expect(messages.receive("munin", { msg: lost })).toMatchObject({ error: expect.stringMatching(/isn't open/) });
+});

@@ -486,12 +486,33 @@ export async function tick(now = Date.now()) {
   db().run("DELETE FROM jobs WHERE closed IS NOT NULL AND closed < ?", [old]);
 }
 
+const HANDOFF = "handoff";
+
+export function messageText(e: Pick<Msg, "from" | "title" | "body" | "files" | "id">) {
+  const who = e.title ? `${e.from} ("${e.title.replace(/"/g, "'")}")` : e.from;
+  const files = e.files?.length ? `\n\nAttached (${e.files.map((f) => f.name).join(", ")}): ${messages.filesOf(e.id)}/` : "";
+  const answer = messages.CHAT_ADDR.test(e.from) ? `\n\nTo answer, run \`${HANDOFF} send ${e.from} - <<'EOF'\` with your message.` : "";
+  return `Message from ${who}:\n\n${e.body.trim()}${files}${answer}`;
+}
+
+// A message goes straight into the chat it names, as a prompt; no board, nothing to reply to.
+function deliverMessage(e: Entry) {
+  const key = e.to.match(messages.CHAT_ADDR)?.[1];
+  const s = key ? openable(key) : undefined;
+  if (!s) { messages.setState(e.id, { status: "failed", error: "the chat is closed" }); return; }
+  handoffs.reopen(key!);
+  void s.load().then(() => s.prompt(messageText(e), []));
+  messages.setState(e.id, { status: "done", delivered: messages.stamp() });
+}
+
+const hasChat = (key: string) => Boolean(sessions.get(key) || (panes[key] && !panes[key]!.closed));
+
 export function wire() {
   db();
   on("board", (from, p) => (p?.msg?.board === "wake" ? receiveWake(from, p.msg) : receivePost(from, p?.msg)));
   on("board-read", boardRead);
   on("board-status", boardStatus);
-  Object.assign(messages.hooks, { settle: settleWake, reply: landReply, refused: refusedWake, approve: approveWake });
+  Object.assign(messages.hooks, { settle: settleWake, reply: landReply, refused: refusedWake, approve: approveWake, dm: deliverMessage, hasChat });
 }
 
 export function startBoard() {
