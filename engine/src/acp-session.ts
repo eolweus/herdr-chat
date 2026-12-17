@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { AgyLs } from "./agy-ls";
 import type { Image, Model, Output } from "./items";
 import { AcpClient, AcpError } from "./acp";
 import { AcpFeed, MODES, asClaudeTool, commandOf, modeOf, modelsOf, type Modes } from "./acp-feed";
@@ -44,6 +46,16 @@ export const AGY_KIND: AcpKind = {
 };
 
 const IDLE_MS = 5 * 60_000;
+const LOGS = `${tmpdir()}/herdr-chat-agy`;
+let logFlag: boolean | null = null;
+// An agy too old for --log-file would refuse to start with it, and then there's no language server to find.
+function agyLogs() {
+  if (logFlag === null) {
+    const p = Bun.spawnSync([AGY, "acp", "--help"], { stdout: "pipe", stderr: "pipe" });
+    logFlag = `${p.stdout}${p.stderr}`.includes("--log-file");
+  }
+  return logFlag;
+}
 const BRAIN = `${process.env.HOME}/.gemini/antigravity-cli/brain`;
 
 // Plans, walkthroughs and other documents Antigravity writes for the person, newest first.
@@ -90,6 +102,7 @@ export class AcpSession extends ChatSession {
   private effortId: string;
   private stopped = false;
   private sent = 0;
+  private ls: AgyLs | null = null;
   private started = 0;
   readonly kind: AcpKind;
 
@@ -128,7 +141,10 @@ export class AcpSession extends ChatSession {
 
   private async boot(): Promise<AcpClient> {
     // Reading a chat whose folder is gone still works; the folder only goes in the request.
-    const c = new AcpClient(existsSync(this.cwd) ? this.cwd : process.env.HOME!, { ...process.env, HERDR_CHAT_KEY: this.key }, this.kind.command(), this.kind.backend);
+    this.dropLog();
+    const log = this.kind.backend === "agy" && agyLogs() ? `${LOGS}/${randomUUID()}.log` : null;
+    if (log) { mkdirSync(LOGS, { recursive: true }); this.ls = new AgyLs(log); }
+    const c = new AcpClient(existsSync(this.cwd) ? this.cwd : process.env.HOME!, { ...process.env, HERDR_CHAT_KEY: this.key }, [...this.kind.command(), ...(log ? ["--log-file", log] : [])], this.kind.backend);
     c.onUpdate = (sid, u) => this.update(sid, u);
     c.onRequest = (method, params) => this.request(method, params);
     c.onExit = () => this.exited(c);
@@ -305,7 +321,7 @@ export class AcpSession extends ChatSession {
     this.lastUsed = Date.now();
     if (this.idle) { clearTimeout(this.idle); this.idle = null; }
     this.n.upsert({ id, kind: "user", text, images });
-    this.n.setState({ busy: true });
+    this.n.setState({ busy: true, turnDiff: null });
     this.schedule();
     const said = this.preamble ? `${this.preamble}\n\n${text}` : text;
     if (this.preamble) { this.preamble = null; this.onSession(this); }
@@ -346,6 +362,7 @@ export class AcpSession extends ChatSession {
     this.lastUsed = Date.now();
     this.schedule();
     this.kind.afterTurn?.();
+    if (this.ls && this.sid && !error) this.ls.turnDiff(this.sid).then((d) => { this.n.setState({ turnDiff: d }); this.schedule(); }, () => {});
     const next = this.queue.shift();
     if (next) { this.requeue(); this.run(next); }
     else { this.restLater(); this.suggestLater(); }
@@ -432,5 +449,11 @@ export class AcpSession extends ChatSession {
     this.denyAll("Session closed");
     this.closeSide();
     this.c?.kill();
+    this.dropLog();
+  }
+
+  private dropLog() {
+    if (this.ls) rmSync(this.ls.log, { force: true });
+    this.ls = null;
   }
 }

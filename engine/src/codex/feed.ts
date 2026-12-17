@@ -1,4 +1,4 @@
-import type { Image, Item, ItemOf, Question, ToolStatus } from "../items";
+import type { Image, Item, ItemOf, Question, ToolStatus, TurnDiff } from "../items";
 import { todosOf, type Normalizer } from "../normalizer";
 import { describe } from "../tools";
 
@@ -57,6 +57,23 @@ function mcpResult(r: Msg | null): string | undefined {
 export const questionsOf = (qs: Msg[]): Question[] =>
   qs.map((q) => ({ question: String(q.title ?? q.question ?? ""), header: String(q.header ?? ""), multiSelect: false, options: (q.options ?? []).map((o: any) => (typeof o === "string" ? { label: o, description: "" } : { label: String(o.label ?? ""), description: String(o.description ?? "") })) }));
 
+// A unified diff's files, with lines added and removed in each.
+export function diffSummary(diff: string, cwd: string): TurnDiff | null {
+  const files: TurnDiff["files"] = [];
+  let f: TurnDiff["files"][number] | null = null;
+  for (const l of diff.split("\n")) {
+    const head = l.match(/^diff --git a\/(.+) b\/(.+)$/);
+    if (head) {
+      const rel = head[2]!;
+      f = { path: rel.startsWith("/") ? rel : `${cwd.replace(/\/$/, "")}/${rel}`, add: 0, del: 0 };
+      files.push(f);
+    } else if (f && l.startsWith("+") && !l.startsWith("+++")) f.add++;
+    else if (f && l.startsWith("-") && !l.startsWith("---")) f.del++;
+  }
+  if (!files.length) return null;
+  return { files, add: files.reduce((n, x) => n + x.add, 0), del: files.reduce((n, x) => n + x.del, 0) };
+}
+
 // Turns app-server notifications, and the turns of a read thread, into the pane's items.
 export class CodexFeed {
   private thinkingAt = new Map<string, number>();
@@ -84,7 +101,7 @@ export class CodexFeed {
         return this.nz.setState({ todos: todosOf((p.plan ?? []).map((s: Msg) => ({ content: s.step, status: PLAN_STATUS[s.status] ?? s.status }))) });
       case "turn/diff/updated":
         if (p.turnId) this.diffs.set(p.turnId, p.diff ?? "");
-        return;
+        return this.nz.setState({ turnDiff: diffSummary(p.diff ?? "", this.nz.cwd) });
       case "thread/tokenUsage/updated": return this.usage(p.tokenUsage);
       case "thread/name/updated": if (p.threadName) this.nz.setState({ title: p.threadName }); return;
       case "turn/completed": return this.end(p.turn);

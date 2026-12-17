@@ -163,7 +163,7 @@ export class CodexSession extends ChatSession {
       case "turn/started":
         this.turnId = p.turn?.id ?? null;
         if (this.lastUser && this.turnId) this.turnOf.set(this.lastUser, this.turnId);
-        this.n.setState({ busy: true });
+        this.n.setState({ busy: true, turnDiff: null });
         break;
       case "turn/completed": this.turnEnded(p.turn); break;
       case "thread/goal/updated": this.n.setState({ goal: goalOf(p.goal) }); break;

@@ -145,7 +145,11 @@ export type State = {
   suggestion: string | null;
   /** A standing objective the agent works toward (Codex goals). */
   goal: Goal | null;
+  /** What the latest turn changed, file by file, for agents that report it (Codex, Antigravity). */
+  turnDiff: TurnDiff | null;
 };
+
+export type TurnDiff = { files: { path: string; add: number; del: number }[]; add: number; del: number };
 
 export type Goal = { objective: string; status: string; tokensUsed: number; tokenBudget: number | null };
 
