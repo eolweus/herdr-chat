@@ -192,6 +192,7 @@ export class Normalizer {
         if (msg.usage_limit?.resets_at) return this.upsert({ id: `usage-wait:${msg.usage_limit.resets_at}`, kind: "notice", level: "warning", text: usageWait(msg.usage_limit) });
         return this.notice("warning", `API error, retrying (attempt ${msg.attempt ?? "?"})`);
       case "task_started":
+        if (msg.tool_use_id) this.taskCalls.set(msg.task_id, msg.tool_use_id);
         if (msg.task_type !== "mcp_task" || !msg.tool_use_id) return;
         this.taskTools.set(msg.task_id, msg.tool_use_id);
         return this.task(msg.task_id, { status: "running" });
@@ -257,6 +258,7 @@ export class Normalizer {
   }
 
   private taskTools = new Map<string, string>();
+  readonly taskCalls = new Map<string, string>();
 
   // Their CLI is gone, so no word on them will come.
   endTasks() {

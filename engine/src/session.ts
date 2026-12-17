@@ -190,9 +190,11 @@ export class Session extends ChatSession {
           : { id: i.id, kind: i.kind === "tool" ? "text" : i.kind, text: (handbacks.get(i.id) ?? (i as { text?: string }).text ?? "").slice(-20000) }));
       return { task, kind: "agent", items: items.slice(-150) };
     }
+    const call = this.n.get(this.n.taskCalls.get(id) ?? "");
+    const command = call?.kind === "tool" && call.name === "Bash" ? call.detail ?? null : null;
     const out = await (this.q as any)?.getTaskOutput?.(id).catch(() => null);
-    if (out) return { task, kind: "log", output: out.output, truncated: out.truncated, total: out.total_bytes };
-    return { task, kind: "none" };
+    if (out) return { task, kind: "log", command, output: out.output, truncated: out.truncated, total: out.total_bytes };
+    return { task, kind: "none", command };
   }
 
   override async image(id: string, i: number) {
