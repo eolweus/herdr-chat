@@ -1,5 +1,6 @@
 import * as messages from "./messages";
-import { panes, savePanes, sessions, type Pane } from "./panes";
+import { panes, remember, savePanes, sessions, type Pane } from "./panes";
+import type { ChatSession } from "./chat";
 
 // The one place a handoff's lifecycle is decided: open, closing once its turn ends, or closed.
 export type Lifecycle = "open" | "closing" | "closed";
@@ -38,6 +39,15 @@ export function list() {
       title: p.handoff!.title, name: s?.state.title ?? null, state: lifecycle(p, closes), closed: p.closed ?? null, reopened: p.reopened ?? null,
     };
   });
+}
+
+export function report(s: ChatSession, result: string, note: string) {
+  if (s.handoff) {
+    const status = (["update", "blocked", "done", "failed"] as const).find((x) => x === result) ?? "done";
+    s.handoff.report = { status, note: note.slice(0, 200), at: new Date().toISOString() };
+    s.handoff.result = status === "done" || status === "failed" ? status : null;
+  }
+  remember(s);
 }
 
 export function closeNow(key: string) {

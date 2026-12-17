@@ -19,6 +19,7 @@ import { findChat, open, panes, readChat, sessions } from "./src/panes";
 import { handle, viewers, type Data } from "./src/socket";
 import { api, json } from "./src/routes";
 import { startClosing } from "./src/handoffs";
+import { startBoard } from "./src/board";
 
 if (!process.env.HERDR_MACHINE) process.env.HERDR_MACHINE = configuredName() ?? undefined;
 
@@ -47,6 +48,7 @@ else {
   host.onMac = process.env.HERDR_CHAT_APPROVE_HANDOFFS === "1" || existsSync(`${process.env.HERDR_CHAT_CONFIG ?? `${HOME}/.config/herdr-chat`}/app-key.ssh.pub`) || LOCAL_ONLY;
   setClosedByDefault(host.onMac);
   allowScreening(!host.onMac);
+  startBoard();
   messages.startMessages({ approveAll: host.onMac });
   startClosing();
   offerAgents(() => agentList().map(({ backend, name, available, models }) => ({ backend, name, available, models })));

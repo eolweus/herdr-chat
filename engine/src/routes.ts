@@ -11,6 +11,7 @@ import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
 import { open, openable, panes, readChat, remember, savePanes, sessions } from "./panes";
 import * as handoffs from "./handoffs";
+import * as board from "./board";
 
 export const json = (o: unknown, status = 200) => Response.json(o, { status });
 
@@ -58,6 +59,11 @@ export async function api(req: Request, path: string): Promise<Response> {
     if (!s && !p) return json({ exists: false });
     return json({ exists: true, live: Boolean(s), state: p ? handoffs.lifecycle(p) : "open", closed: p?.closed ?? null, status: s?.activity ?? "idle" });
   }
+  if (req.method === "GET" && path === "/api/board") {
+    const n = (k: string) => (url.searchParams.has(k) ? Number(url.searchParams.get(k)) : undefined);
+    try { return json(await board.view(url.searchParams.get("key") ?? "", { job: url.searchParams.get("job") ?? undefined, since: n("since"), seq: n("seq"), limit: n("limit") })); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
+  }
   if (req.method === "GET" && path === "/api/task") {
     const s = sessions.get(url.searchParams.get("key") ?? "");
     if (!s) return json({ error: "this chat isn't running" }, 404);
@@ -104,7 +110,12 @@ export async function api(req: Request, path: string): Promise<Response> {
   }
   if (path.startsWith("/api/messages/")) {
     try {
-      if (path === "/api/messages/post") return json({ msg: await messages.post(b as messages.PostInput) });
+      if (path === "/api/messages/post") {
+        const i = b as messages.PostInput;
+        // A chat handing work to a machine puts the worker on its board.
+        const joins = i.parent && (sessions.has(i.parent) || panes[i.parent]) && !i.re && !i.close && !String(i.to ?? "").includes("/");
+        return json({ msg: joins ? await board.handoff(i) : await messages.post(i) });
+      }
       if (path === "/api/messages/set") return json({ state: messages.listenerSet(String(b.id), b.state ?? {}) });
       if (path === "/api/messages/approve") return json({ state: await messages.approve(String(b.id), Boolean(b.approve), b.note ? String(b.note) : "") });
     } catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
@@ -122,6 +133,10 @@ export async function api(req: Request, path: string): Promise<Response> {
       : req.kind === "term" ? readTerm(req.target, req.lines || 2000)
       : { error: `unknown kind ${req.kind}` };
     return json(r, "error" in r && r.error ? 404 : 200);
+  }
+  if (path === "/api/board/post") {
+    try { return json(await board.post(String(b.key ?? ""), String(b.text ?? ""), { job: b.job ? String(b.job) : undefined })); }
+    catch (e: any) { return json({ error: String(e?.message ?? e) }, 400); }
   }
   if (path === "/api/handoffs/close") {
     try { return json(await handoffs.askClose(String(b.id ?? ""))); }
@@ -157,7 +172,8 @@ export async function api(req: Request, path: string): Promise<Response> {
     await s.load();
     const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
     const space = b.space && messages.SPACE.test(String(b.space)) ? String(b.space) : undefined;
-    s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(b.message ? { message: String(b.message).slice(0, 20000) } : {}), ...(space ? { space } : {}), kind, result: null, report: null };
+    const member = b.job && messages.ID.test(String(b.job)) && messages.NAME.test(String(b.name ?? "")) ? { job: String(b.job), name: String(b.name) } : {};
+    s.handoff = { id: String(b.id), title: b.title ? String(b.title) : null, from: String(b.from ?? ""), ...(b.message ? { message: String(b.message).slice(0, 20000) } : {}), ...(space ? { space } : {}), kind, ...member, result: null, report: null };
     if (panes[key]) for (const k of ["closing", "closed", "reopened"] as const) delete panes[key][k];
     remember(s);
     if (b.mode) await s.set({ mode: String(b.mode) });
@@ -190,12 +206,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     return json({ ok: true });
   }
   if (path === "/api/result") {
-    if (s.handoff) {
-      const status = ["update", "blocked", "done", "failed"].includes(b.result) ? b.result : "done";
-      s.handoff.report = { status, note: String(b.note ?? "").slice(0, 200), at: new Date().toISOString() };
-      s.handoff.result = status === "done" || status === "failed" ? status : null;
-    }
-    remember(s);
+    handoffs.report(s, String(b.result ?? ""), String(b.note ?? ""));
     return json({ ok: true });
   }
   return json({ error: "not found" }, 404);

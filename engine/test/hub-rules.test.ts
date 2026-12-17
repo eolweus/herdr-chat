@@ -78,6 +78,19 @@ test("a burst pauses the sender until cleared, but its replies still go", () => 
   expect((hub.status() as any).paused).toEqual([]);
 });
 
+test("board traffic counts toward a burst but never toward a chain", () => {
+  const b = join("b"), c = join("c"), d = join("d");
+  const chains = () => (hub.status() as any).warnings.filter((w: any) => w.rule === "chain").length;
+  const before = chains();
+  send(c, "c", "d", "board");
+  send(d, "d", "b", "board");
+  expect(chains()).toBe(before);
+  for (let i = 0; i < 61; i++) send(d, "d", "b", "board");
+  expect((hub.status() as any).paused).toContain("d");
+  expect(b.sent.length).toBeGreaterThan(0);
+  hub.clearWarnings("d");
+});
+
 test("refused joins are counted", () => {
   for (let i = 0; i < 5; i++) {
     const ws = socket();

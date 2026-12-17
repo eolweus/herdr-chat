@@ -22,8 +22,9 @@ const ENDED = ["done", "failed", "rejected", "closed", "archived"];
 const me = machineName;
 const machineOf = (addr: string) => String(addr ?? "").split("/", 1)[0]!;
 // A machine, optionally with the chat or pane on it; anything else could smuggle text into commands chats are shown.
-const ADDR = /^[\w.-]{1,64}(\/[\w.:-]{1,100})?$/;
-const ID = /^[\w-]{6,64}$/;
+export const ADDR = /^[\w.-]{1,64}(\/[\w.:-]{1,100})?$/;
+export const ID = /^[\w-]{6,64}$/;
+export const NAME = /^[a-z][a-z0-9-]{0,23}$/;
 const BACKEND = /^[a-z]{1,20}$/;
 const MODEL = /^[\w.:\[\]-]{1,80}$/;
 // A Herdr space id, from a space reference; the app opens the handoff's chat there.
@@ -33,7 +34,8 @@ export type File = { name: string; hash: string; size: number };
 export type Msg = {
   v: 1; id: string; from: string; to: string; created: string; body: string; hops: number;
   title?: string; project?: string; worktree?: string; base?: string; kind?: string; push?: boolean; self_close?: boolean;
-  close?: string; re?: string; result?: string; repo?: string; files?: File[]; legacy?: boolean; backend?: string; model?: string; space?: string; sig: string;
+  close?: string; re?: string; result?: string; repo?: string; files?: File[]; legacy?: boolean; backend?: string; model?: string; space?: string;
+  job?: string; name?: string; board?: "post" | "wake"; seq?: number; by?: string; at?: string[]; orig?: Msg; sig: string;
 };
 // What only this machine knows about a message: whether it was sent, held, launched, closed.
 export type State = Record<string, any> & { status: string };
@@ -42,8 +44,17 @@ export type Entry = Msg & { state: State; sent: boolean };
 
 let db: Database | null = null;
 let approveAll = false;
+export const approvesAll = () => approveAll;
 
-function store() {
+// Set by the board, which imports this module.
+export const hooks: {
+  settle?: (id: string) => Promise<void>;
+  reply?: (e: Entry) => boolean;
+  refused?: (e: Entry, error: string) => void;
+  approve?: (e: Entry, yes: boolean) => Promise<State>;
+} = {};
+
+export function store() {
   if (db) return db;
   mkdirSync(dirname(STATE), { recursive: true });
   db = new Database(STATE);
@@ -65,7 +76,7 @@ export function list(o: { all?: boolean; re?: string; to?: string } = {}): Entry
   return rows.map(entry).filter((e) => (o.all || !ENDED.includes(e.state.status)) && (!o.to || machineOf(e.to) === o.to));
 }
 
-function put(m: Msg, state: State, sent = false) {
+export function put(m: Msg, state: State, sent = false) {
   store().run("INSERT OR IGNORE INTO msgs (id, msg, state, sent, created, from_m, to_m, re) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     [m.id, JSON.stringify(m), JSON.stringify(state), sent ? 1 : 0, m.created, machineOf(m.from), machineOf(m.to), m.re ?? null]);
 }
@@ -79,9 +90,9 @@ export function setState(id: string, patch: Record<string, unknown>) {
   return next;
 }
 
-const unsigned = ({ sig: _, ...rest }: Msg) => rest;
-const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
-const newId = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "") + "-" + randomBytes(2).toString("hex");
+export const unsigned = ({ sig: _, ...rest }: Msg) => rest;
+export const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+export const newId = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "") + "-" + randomBytes(2).toString("hex");
 const filesDir = (id: string) => `${DATA}/${id}`;
 export const filesOf = (id: string) => filesDir(id);
 
@@ -108,6 +119,7 @@ function attach(id: string, paths: string[]): File[] {
 export type PostInput = {
   to: string; body: string; from?: string; title?: string; project?: string; worktree?: string; base?: string; kind?: string;
   push?: boolean; self_close?: boolean; close?: string; re?: string; result?: string; repo?: string; attach?: string[]; parent?: string; backend?: string; model?: string; space?: string;
+  job?: string; name?: string;
 };
 
 // A chat started by a handoff passes its own key, so a chain of handoffs is counted.
@@ -117,6 +129,7 @@ export async function post(i: PostInput): Promise<Entry> {
   if (i.backend && !BACKEND.test(i.backend)) throw new Error(`bad backend ${i.backend}`);
   if (i.model && !MODEL.test(i.model)) throw new Error(`bad model ${i.model}`);
   if (i.space && !SPACE.test(i.space)) throw new Error(`bad space ${i.space}; give a space reference's id, like sp1234…`);
+  if (i.name && !NAME.test(i.name)) throw new Error(`bad name ${i.name}: lowercase letters, digits and dashes, starting with a letter`);
   const parent = /^handoff:/.test(i.parent ?? "") ? get(i.parent!.replace(/^\w+:/, "")) : null;
   const id = newId();
   const m: Omit<Msg, "sig"> = {
@@ -129,6 +142,7 @@ export async function post(i: PostInput): Promise<Entry> {
     ...(i.result ? { result: i.result } : {}), ...(i.repo ? { repo: i.repo } : {}), ...(i.backend && !i.re && !i.close ? { backend: i.backend } : {}),
     ...(i.model && !i.re && !i.close ? { model: i.model } : {}),
     ...(i.space && !i.re && !i.close ? { space: i.space } : {}),
+    ...(i.name && !i.re && !i.close ? { job: i.job ?? id, name: i.name } : {}),
   };
   const files = i.attach?.length ? attach(id, i.attach) : [];
   const msg: Msg = { ...m, ...(files.length ? { files } : {}), sig: "" };
@@ -145,19 +159,24 @@ export async function post(i: PostInput): Promise<Entry> {
 }
 
 const sending = new Set<string>();
-async function send(id: string) {
+export async function send(id: string): Promise<any> {
   const e = get(id);
-  if (!e || e.sent || sending.has(id)) return;
+  if (!e || e.sent || sending.has(id)) return null;
   sending.add(id);
   try {
     const { state: _s, sent: _t, ...msg } = e;
-    const r = await request(machineOf(e.to), "handoff", { msg }, 30_000);
+    const r = await request(machineOf(e.to), e.board ? "board" : "handoff", { msg }, 30_000);
     if (r?.ok) {
       store().run("UPDATE msgs SET sent = 1 WHERE id = ?", [id]);
-      setState(id, { status: e.state.status === "sent" ? "delivered" : e.state.status, delivered: stamp(), error: null });
-    } else setState(id, { status: "refused", error: String(r?.error ?? "refused") });
+      setState(id, { status: e.state.status === "sent" ? "delivered" : e.state.status, delivered: stamp(), error: null, ...(r.seq ? { seq: r.seq } : {}) });
+    } else {
+      setState(id, { status: "refused", error: String(r?.error ?? "refused") });
+      hooks.refused?.(get(id)!, String(r?.error ?? "refused"));
+    }
+    return r;
   } catch (err: any) {
     setState(id, { error: String(err?.message ?? err) });
+    return null;
   } finally {
     sending.delete(id);
   }
@@ -196,7 +215,7 @@ export function receive(from: string, p: { msg: Msg }): { ok: true } | { error: 
   return { ok: true };
 }
 
-function refuse(from: string, m: Msg, reason: string) {
+export function refuse(from: string, m: Msg, reason: string) {
   audit({ from, kind: "message", target: m.id, allowed: false, reason });
   return { error: `${me()} refused: ${reason}` };
 }
@@ -246,12 +265,15 @@ async function settle(id: string) {
   try {
     let e = get(id);
     if (!e) return;
+    if (e.board) { await hooks.settle?.(id); return; }
     if (e.state.status === "fetching") {
       try { await fetchFiles(e); setState(id, { status: "arrived", error: null }); }
       catch (err: any) { setState(id, { error: `attachments: ${err?.message ?? err}` }); return; }
       e = get(id)!;
     }
     if (e.state.status !== "arrived") return;
+    // A reply to a board member lands on its board, so the listener never sees it.
+    if (e.re && hooks.reply?.(e)) { setState(id, { status: "done" }); return; }
     if (e.re || e.close) { setState(id, { status: "open" }); return; }
     const why = approveAll ? `handoffs to ${me()} wait for your approval` : e.hops > MAX_HOPS ? `it's ${e.hops} handoffs deep; past ${MAX_HOPS} they wait for you` : null;
     if (why) { hold(e, why); return; }
@@ -281,25 +303,30 @@ export function listenerSet(id: string, patch: Record<string, unknown>) {
 
 const HERDR = Bun.which("herdr") ?? [`${HOME}/.local/bin/herdr`, "/opt/homebrew/bin/herdr"].find((p) => existsSync(p));
 
-function hold(e: Entry, why: string) {
-  setState(e.id, { status: "held", held: why });
+export function notify(title: string, body: string) {
   if (!HERDR || process.env.NODE_ENV === "test") return;
   try {
-    Bun.spawn([HERDR, "notification", "show", `Handoff from ${machineOf(e.from)} needs you`, "--body", `${e.title ?? e.body.split("\n")[0]} · ${why}`.slice(0, 300), "--sound", "request"], { stdout: "ignore", stderr: "ignore" });
+    Bun.spawn([HERDR, "notification", "show", title, "--body", body.slice(0, 300), "--sound", "request"], { stdout: "ignore", stderr: "ignore" });
   } catch {}
+}
+
+export function hold(e: Entry, why: string) {
+  setState(e.id, { status: "held", held: why });
+  notify(`${e.board ? "A board mention" : "Handoff"} from ${machineOf(e.from)} needs you`, `${e.title ?? e.body.split("\n")[0]} · ${why}`);
 }
 
 export async function approve(id: string, yes: boolean, note = "") {
   const e = get(id);
   if (!e || e.state.status !== "held") throw new Error(`${id} isn't waiting for approval`);
   audit({ from: machineOf(e.from), kind: "approval", target: id, allowed: yes, reason: e.state.held });
+  if (e.board && hooks.approve) return hooks.approve(e, yes);
   if (yes) return setState(id, { status: "open", approved: stamp() });
   await post({ to: e.from, re: id, result: "failed", kind: e.kind, title: `re: ${e.title ?? id}`, body: `Rejected on ${me()}${note ? `: ${note}` : "."}` });
   return setState(id, { status: "rejected", rejected: stamp() });
 }
 
 // Handoffs ready for `handoff listen` to launch on this machine.
-export const inbox = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "open");
+export const inbox = () => list().filter((e) => !e.board && machineOf(e.to) === me() && e.state.status === "open");
 export const held = () => list().filter((e) => machineOf(e.to) === me() && e.state.status === "held");
 
 function gc() {
