@@ -449,3 +449,35 @@ group("usage-limit waits", () => {
     expect(n.items.at(-1)).toMatchObject({ kind: "notice", text: "API error, retrying (attempt 2)" });
   });
 });
+
+group("unanswered questions", () => {
+  const questions = [{ question: "Which?", header: "Pick", options: [{ label: "A" }, { label: "B" }], multiSelect: false }];
+  const session = (caps: boolean) => {
+    const s = new Session("k", "/p", null, () => {});
+    (s as any).unanswered = caps;
+    return s;
+  };
+
+  test("Skip tells a new CLI the question went unanswered instead of denying the tool", async () => {
+    const s = session(true);
+    const r = (s as any).ask("AskUserQuestion", { questions }, "q1");
+    s.answer({ item: "q:q1", answers: null });
+    expect(await r).toEqual({ behavior: "allow", updatedInput: { questions, answers: { "Which?": "[No preference]" }, annotations: { "Which?": { unanswered: "skipped" } } } });
+    expect(s.n.get("q:q1")).toMatchObject({ state: "skipped" });
+  });
+
+  test("Skip still denies on a CLI without the capability", async () => {
+    const s = session(false);
+    const r = (s as any).ask("AskUserQuestion", { questions }, "q1");
+    s.answer({ item: "q:q1", answers: null });
+    expect(await r).toMatchObject({ behavior: "deny" });
+  });
+
+  test("typing while a question waits answers it in chat", async () => {
+    const s = session(true);
+    const r = (s as any).ask("AskUserQuestion", { questions }, "q1");
+    (s as any).repliedInChat();
+    expect(await r).toMatchObject({ behavior: "allow", updatedInput: { annotations: { "Which?": { unanswered: "replied_in_chat" } } } });
+    expect(s.n.get("q:q1")).toMatchObject({ state: "withdrawn" });
+  });
+});

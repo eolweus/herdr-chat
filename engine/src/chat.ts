@@ -27,6 +27,14 @@ export type Decision =
   | { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: any[] }
   | { behavior: "deny"; message: string; interrupt?: boolean };
 
+function unanswered(input: Record<string, unknown>, how: "skipped" | "replied_in_chat"): Decision {
+  const qs = ((input.questions as { question: string }[]) ?? []).map((q) => q.question);
+  return {
+    behavior: "allow",
+    updatedInput: { ...input, answers: Object.fromEntries(qs.map((q) => [q, "[No preference]"])), annotations: Object.fromEntries(qs.map((q) => [q, { unanswered: how }])) },
+  };
+}
+
 export type Pending = {
   resolve: (r: Decision) => void;
   input: Record<string, unknown>;
@@ -101,6 +109,8 @@ export abstract class ChatSession {
   n: Normalizer;
   clients = new Set<Client>();
   protected pending = new Map<string, Pending>();
+  /** The CLI takes a question left unanswered as just that, rather than as a denied tool. */
+  protected unanswered = false;
   private elicits = new Map<string, (r: Elicited) => void>();
   private holding: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -468,7 +478,7 @@ export abstract class ChatSession {
         p.resolve({ behavior: "allow", updatedInput: { ...p.input, answers: a.answers } });
       } else {
         item.state = "skipped";
-        p.resolve({ behavior: "deny", message: a.message || "The user skipped the question." });
+        p.resolve(this.unanswered ? unanswered(p.input, "skipped") : { behavior: "deny", message: a.message || "The user skipped the question." });
       }
     } else if (item.kind === "permission") {
       const allow = a.decision !== "deny";
@@ -481,6 +491,20 @@ export abstract class ChatSession {
     }
     this.n.touch(item);
     this.release();
+    this.schedule();
+  }
+
+  // A message typed while Claude asks is the answer, so the card goes and Claude reads the message instead.
+  protected repliedInChat() {
+    if (!this.unanswered) return;
+    for (const [id, p] of this.pending) {
+      const item = this.n.get(id);
+      if (item?.kind !== "question") continue;
+      this.pending.delete(id);
+      item.state = "withdrawn";
+      this.n.touch(item);
+      p.resolve(unanswered(p.input, "replied_in_chat"));
+    }
     this.schedule();
   }
 

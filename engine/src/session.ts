@@ -216,6 +216,7 @@ export class Session extends ChatSession {
       this.changed();
       return;
     }
+    if (human) this.repliedInChat();
     this.hand({ ...entry, priority: priority === "later" ? "later" : "next" });
   }
 
@@ -360,6 +361,7 @@ export class Session extends ChatSession {
     // The session's folder can move into a worktree (--worktree, or entering one mid-session).
     if (msg.type === "system" && msg.subtype === "init" && msg.cwd) this.moved(msg.cwd);
     if (msg.type === "system" && msg.subtype === "init") {
+      this.unanswered = Boolean(msg.capabilities?.includes("ask_user_question_unanswered_v1"));
       this.loadCommands();
       this.mcp();
       if (this.wantRemote && !this.state.remote) this.remote(true).catch(() => {});
