@@ -7,7 +7,7 @@ import { AGENTS, agentIcon, machineColor } from "./composer.js";
 import { chatSnapshot, details } from "./chats.js";
 import { machineOf } from "./machine.js";
 import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
-import { boardFor } from "./board.js";
+import { boardFor, leaveBoard } from "./board.js";
 
 const DOCS = /\.(md|markdown|html?|pdf)$/i;
 
@@ -415,7 +415,11 @@ export class Panel {
         .border_1().border_color(t.border).text_size(11.5).cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(`${m.machine} · ${m.status}${m.result ? ` · ${m.result}` : ""}`).on_click(() => goTo(m))
         .child(div().size(7).rounded(4).bg(dotColor(m.status)))
-        .child(div().text_color(m.status === "closed" ? t.dim : t.foreground).child(`@${m.name}`)))))
+        .child(div().text_color(m.status === "closed" ? t.dim : t.foreground).child(`@${m.name}`))
+        .when(bd.me === "coordinator" && m.name !== "coordinator", (el) => el.child(div().id(`member-x-${i}`).ml(1).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+          .tooltip(`Take @${m.name} off the board: no more mentions, but its replies still reach this chat`)
+          .on_click((_e, cx) => { cx.stop_propagation(); void leaveBoard(a.key, a.machine ?? null, bd.job.id, m.name).then(() => this.cx?.notify()); })
+          .child("×"))))))
       .children(bd.posts.slice(-8).map((p) => v_flex().id(`post-${p.seq}`).gap(2).min_w(0).text_size(12)
         .child(h_flex().gap(6).items_center().min_w(0)
           .child(div().flex_none().font_semibold().text_color(t.accent).child(`#${p.seq}`))
@@ -423,7 +427,10 @@ export class Panel {
           .child(div().flex_1())
           .when(Boolean(p.tag), (el) => el.child(div().flex_none().text_size(11).text_color(p.tag === "done" ? t.done : p.tag === "failed" ? t.ansi1 : t.blocked).child(p.tag)))
           .child(div().flex_none().text_size(11).text_color(t.dim).child(since(Date.parse(p.created)))))
-        .child(div().text_color(t.foreground).child(short(p.body) || " ")))),
+        .child(div().text_color(t.foreground).child(short(p.body) || " "))))
+      .when(bd.me !== "coordinator", (el) => el.child(div().id("board-leave").text_size(11.5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .tooltip("No more mentions from this board; replies to the chat that sent this one still go through")
+        .on_click(() => void leaveBoard(a.key, a.machine ?? null, bd.job.id).then(() => this.cx?.notify())).child("Leave this board"))),
       { extra: div().text_size(12).text_color(t.dim).child(bd.job.finished ? "finished" : bd.job.closed ? "closed" : `you are @${bd.me}`) }) : null;
 
     const td = a.turnDiff;

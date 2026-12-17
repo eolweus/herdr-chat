@@ -1,4 +1,4 @@
-import { curlConfig, curlGet, endpoint } from "./engine.js";
+import { curlConfig, curlGet, curlPost, endpoint } from "./engine.js";
 
 const LOCAL_MS = 5000;
 const REMOTE_MS = 15000;
@@ -40,4 +40,13 @@ export function boardFor(key, machine, changed) {
 export function refreshBoard(key, machine) {
   const c = cache.get(`${machine ?? ""}|${key}`);
   if (c) c.at = 0;
+}
+
+// With a name, the coordinator takes that worker off; without one, this chat leaves the board it works on.
+export async function leaveBoard(key, machine, job, name) {
+  try {
+    const r = await curlPost(await end(machine ?? null), "/api/board/remove", { key, job, ...(name ? { name } : {}) });
+    if (r.status !== 200) console.warn(`board: ${JSON.parse(r.body || "{}").error ?? r.status}`);
+  } catch (e) { console.warn(`board: ${e?.message ?? e}`); }
+  refreshBoard(key, machine);
 }

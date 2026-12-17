@@ -236,3 +236,28 @@ test("a message from another machine is screened, held where handoffs are, and r
   const lost = await signed({ from: "munin/chat:k1", to: "mac/chat:nowhere", body: "hi", dm: true });
   expect(messages.receive("munin", { msg: lost })).toMatchObject({ error: expect.stringMatching(/isn't open/) });
 });
+
+test("the coordinator takes a worker off its board, and the board says so", async () => {
+  const { key, job, w } = await setup([{ to: "mac", name: "keep" }, { to: "mac", name: "gone" }]);
+  await board.remove(key, { name: "gone" });
+  expect(board.roster(job).map((m) => m.name)).toEqual(["coordinator", "keep"]);
+  expect(board._test.postsOf(job, { limit: 1 })[0]).toMatchObject({ by: "board", body: "@gone was taken off the board" });
+  expect(panes[w.gone!.key]!.handoff!.job).toBeUndefined();
+  expect(board.roles(w.gone!.key)).toEqual([]);
+  await expect(board.remove(w.keep!.key, { name: "gone" })).rejects.toThrow(/only the chat that runs a board/);
+});
+
+test("a worker leaves its board", async () => {
+  const { job, w } = await setup([{ to: "mac", name: "leaver" }]);
+  await board.remove(w.leaver!.key, {});
+  expect(board.roster(job).map((m) => m.name)).toEqual(["coordinator"]);
+  expect(board._test.postsOf(job, { limit: 1 })[0]!.body).toBe("@leaver left the board");
+});
+
+test("only the worker's own machine can make it leave", async () => {
+  const { job } = await setup([{ to: "munin", name: "far" }]);
+  const addr = board.roster(job).find((m) => m.name === "far")!.addr;
+  expect(board._test.boardLeave("laptop", { job, as: addr })).toMatchObject({ error: expect.stringMatching(/isn't on that board/) });
+  expect(board._test.boardLeave("munin", { job, as: addr })).toEqual({ ok: true });
+  expect(board.roster(job).map((m) => m.name)).toEqual(["coordinator"]);
+});

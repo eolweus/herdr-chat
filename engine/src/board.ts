@@ -5,7 +5,7 @@ import { currentMembers, signAs, verifyFrom } from "./keys";
 import { screen } from "./screen";
 import { audit } from "./serve";
 import { machineName } from "./machine";
-import { openable, panes, sessions } from "./panes";
+import { openable, panes, savePanes, sessions } from "./panes";
 import * as handoffs from "./handoffs";
 
 const me = machineName;
@@ -346,6 +346,54 @@ export async function post(key: string, text: string, o: { job?: string; human?:
   return res;
 }
 
+// Off the board, a worker gets no more mentions; its replies still reach the chat that sent it.
+function drop(jobId: string, name: string, why: string) {
+  const j = job(jobId);
+  if (!j || name === "coordinator" || !roster(jobId).some((m) => m.name === name)) throw new Error(`no @${name} on this board`);
+  append(jobId, { id: messages.newId(), by: "board", body: `@${name} ${why}`, hops: 0 }, false);
+  db().run("DELETE FROM members WHERE job = ? AND name = ?", [jobId, name]);
+  statusCache.delete(jobId);
+}
+
+function forget(key: string, jobId: string) {
+  for (const h of [sessions.get(key)?.handoff, panes[key]?.handoff]) if (h?.job === jobId) { delete h.job; delete h.name; }
+  savePanes();
+}
+
+// The coordinator takes a worker off its board, or a worker leaves the board it's on.
+export async function remove(key: string, o: { job?: string; name?: string }) {
+  const rs = roles(key);
+  if (o.name) {
+    const r = rs.find((x) => x.name === "coordinator" && (!o.job || x.job === o.job));
+    if (!r) throw new Error("only the chat that runs a board can take others off it");
+    drop(r.job, o.name, "was taken off the board");
+    const m = Object.entries(panes).find(([, p]) => p.handoff?.job === r.job && p.handoff.name === o.name);
+    if (m) forget(m[0], r.job);
+    return { ok: true };
+  }
+  const r = rs.find((x) => x.name !== "coordinator" && (!o.job || x.job === o.job));
+  if (!r) throw new Error("this chat isn't a worker on a board");
+  const at = machineOf(r.coord);
+  if (at === me()) drop(r.job, r.name, "left the board");
+  else {
+    const ans = await request(at, "board-leave", { job: r.job, as: r.addr }, 15_000);
+    if (ans?.error) throw new Error(String(ans.error));
+  }
+  forget(key, r.job);
+  return { ok: true };
+}
+
+function boardLeave(from: string, p: any) {
+  const m = roster(String(p?.job ?? "")).find((x) => x.addr === p?.as && x.name !== "coordinator");
+  if (!m || machineOf(m.addr) !== from) {
+    audit({ from, kind: "board-leave", target: String(p?.job ?? ""), allowed: false, reason: "not on that board" });
+    return { error: `${me()} refused: ${from} isn't on that board` };
+  }
+  audit({ from, kind: "board-leave", target: m.job, allowed: true });
+  drop(m.job, m.name, "left the board");
+  return { ok: true };
+}
+
 const statusCache = new Map<string, { at: number; st: Record<string, string> }>();
 
 // Remote members' states are asked for, at most every 15 seconds, so the hub learns nothing new.
@@ -512,6 +560,7 @@ export function wire() {
   on("board", (from, p) => (p?.msg?.board === "wake" ? receiveWake(from, p.msg) : receivePost(from, p?.msg)));
   on("board-read", boardRead);
   on("board-status", boardStatus);
+  on("board-leave", boardLeave);
   Object.assign(messages.hooks, { settle: settleWake, reply: landReply, refused: refusedWake, approve: approveWake, dm: deliverMessage, hasChat });
 }
 
@@ -520,4 +569,4 @@ export function startBoard() {
   setInterval(() => void tick().catch((e) => console.warn(`board: ${e?.message ?? e}`)), 60_000);
 }
 
-export const _test = { nudge, statusCache, update, boardRead, boardStatus, postsOf };
+export const _test = { nudge, statusCache, update, boardRead, boardStatus, boardLeave, postsOf };

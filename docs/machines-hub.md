@@ -48,7 +48,7 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 
 ### Boards
 
-Every handoff a chat posts to a machine joins that chat's job as a worker with a name (`--name`, or one made from the title), and the job has a board: a numbered log of posts that the coordinator's engine keeps in `handoffs.db`. The hub stores nothing.
+Every handoff a chat posts to a machine, except a `standalone` one, joins that chat's job as a worker with a name (`--name`, or one made from the title), and the job has a board: a numbered log of posts that the coordinator's engine keeps in `handoffs.db`. The hub stores nothing.
 
 - **Posting:** `handoff post "@parser <text>"` with no `--to`, or a message typed in the chat box that starts with a member's name. A worker's post is signed by its machine and sent to the coordinator's; the coordinator's own are appended in place.
 - **Waking:** only the names at the very start of a post (`@parser @verifier`, `@coordinator`, `@all` for the coordinator alone) wake anyone; a name mid-sentence is text. Each named member gets the post as a prompt, `Board #N from @author on machine to @names [tag]:`. Unnamed posts wait for `handoff board`.
@@ -57,6 +57,7 @@ Every handoff a chat posts to a machine joins that chat's job as a worker with a
 - **Budget:** workers waking each other spend 8 wakes between coordinator posts; past that a post is numbered but not delivered, and the coordinator is told. Workers post at most 30 times in 10 minutes.
 - **Stalls:** every minute the coordinator's engine checks each open job. When every member, coordinator included, has been idle three minutes, and a member named in a post hasn't posted since or a worker's post named nobody, `@board` posts one `[stall]` naming whoever can move it. Ten minutes later, if nothing changed, it tells the coordinator (or you, when the coordinator is the one waited on). Remote members' states are asked for over the hub, at most every 15 seconds, only while this runs.
 - **Messages:** `handoff send <machine>/chat:<key> "<text>"`, or a copied reference as the address, puts a message straight into any open chat, with no board and nothing to reply to. It arrives as `Message from <machine>/chat:<key> ("<title>"):` with the command to answer. On another machine it's checked like a handoff: signed, refused if the chat isn't open there, screened, and held for approval on the Mac.
+- **Leaving:** the coordinator's Context panel takes a worker off with the × on its name, and a worker's panel has Leave this board (`POST /api/board/remove {key, job?, name?}`). `@board` says so on the board. The worker gets no more mentions, but its handoff goes on: its replies reach the chat that sent it as ordinary replies.
 - **Older engines:** a worker on an engine without boards answers with `handoff reply`, which lands on the board as its post, and a mention reaches it as an ordinary follow-up.
 
 ## Chat backends
