@@ -37,6 +37,12 @@ export function boardFor(key, machine, changed) {
   return c.data;
 }
 
+// The whole board at once, for the board view.
+export async function fetchBoard(key, machine, limit = 500) {
+  const r = await curlGet(await end(machine ?? null), `/api/board?key=${encodeURIComponent(key)}&limit=${limit}`);
+  return r.status === 200 ? JSON.parse(r.body || "null") : null;
+}
+
 export function refreshBoard(key, machine) {
   const c = cache.get(`${machine ?? ""}|${key}`);
   if (c) c.at = 0;
