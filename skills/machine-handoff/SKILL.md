@@ -77,7 +77,7 @@ and confirm it in one line.
    - `handoff post "@parser <message>"` (no `--to`) posts to the board. It wakes only the members named at its
      start, so name whoever must act next, `@all` for every worker, and nobody for a note. Workers can mention each
      other directly; you don't have to relay.
-   - Cite earlier posts as `#12` instead of repeating them. `handoff board` shows the members and recent posts,
+   - Cite earlier posts as `#12` instead of repeating them; `@parser #12 …` answers #12 and threads under it. `handoff board` shows the members and recent posts,
      `--since N` what's new, `--seq N` one post in full.
    - Workers end with `[done]` or `[failed]`, and start a post with `[blocked]` when they need a decision. A
      `[stall]` post from `@board` means everyone has gone quiet with something unanswered: read the board and act.

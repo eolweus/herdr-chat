@@ -692,7 +692,7 @@ def board_brief(m):
     post = f"`{HANDOFF_CMD} post \"@coordinator …\"`"
     lines = [f"You are @{m.fm['name']} on the board of the chat that handed you this. Post to it with {post}: a post wakes only "
              "the members named at its start, so name whoever must act, and nobody for a note. Cite earlier posts as #12 instead "
-             f"of repeating them. `{HANDOFF_CMD} board` shows the members and recent posts, `--since N` what's new, `--seq N` one "
+             f"of repeating them; to answer one, put its #12 right after the names, which threads your post under it. `{HANDOFF_CMD} board` shows the members and recent posts, `--since N` what's new, `--seq N` one "
              "post in full. Mentions from the board arrive here as messages starting \"Board #N\"."]
     kind = kind_of(m)
     if kind == "orchestrated":
