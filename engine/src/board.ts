@@ -25,7 +25,7 @@ const KEEP_MS = 14 * 86_400_000;
 
 export type Job = { id: string; coord: string; title: string | null; created: string; finished: string | null; closed: string | null; chain: number; capped: number; nudge: string | null };
 export type Member = { job: string; name: string; addr: string; handoff: string | null; hops: number; result: string | null; read: number; last_post: number | null; legacy: number; status: string | null; status_at: string | null };
-export type Post = { job: string; seq: number; id: string; by: string; at: string[]; tag: string | null; body: string; hops: number; created: string };
+export type Post = { job: string; seq: number; id: string; by: string; at: string[]; tag: string | null; body: string; hops: number; created: string; re: number | null };
 type Row = Omit<Post, "at"> & { at: string; msg: string | null };
 
 let ready = false;
@@ -35,6 +35,7 @@ function db() {
     d.run("CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, coord TEXT NOT NULL, title TEXT, created TEXT NOT NULL, finished TEXT, closed TEXT, chain INTEGER NOT NULL DEFAULT 0, capped INTEGER NOT NULL DEFAULT 0, nudge TEXT)");
     d.run("CREATE TABLE IF NOT EXISTS members (job TEXT NOT NULL, name TEXT NOT NULL, addr TEXT NOT NULL, handoff TEXT, hops INTEGER NOT NULL DEFAULT 0, result TEXT, read INTEGER NOT NULL DEFAULT 0, last_post INTEGER, legacy INTEGER NOT NULL DEFAULT 0, status TEXT, status_at TEXT, PRIMARY KEY (job, name))");
     d.run("CREATE TABLE IF NOT EXISTS posts (job TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL UNIQUE, by TEXT NOT NULL, at TEXT NOT NULL, tag TEXT, body TEXT NOT NULL, hops INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, msg TEXT, PRIMARY KEY (job, seq))");
+    try { d.run("ALTER TABLE posts ADD COLUMN re INTEGER"); } catch {}
     ready = true;
   }
   return d;
@@ -43,7 +44,7 @@ function db() {
 export const job = (id: string) => db().query("SELECT * FROM jobs WHERE id = ?").get(id) as Job | null;
 export const roster = (id: string) => db().query("SELECT * FROM members WHERE job = ? ORDER BY rowid").all(id) as Member[];
 const openJobOf = (coord: string) => db().query("SELECT * FROM jobs WHERE coord = ? AND closed IS NULL ORDER BY created DESC").get(coord) as Job | null;
-const post_ = (r: Row): Post => ({ job: r.job, seq: r.seq, id: r.id, by: r.by, at: JSON.parse(r.at), tag: r.tag, body: r.body, hops: r.hops, created: r.created });
+const post_ = (r: Row): Post => ({ job: r.job, seq: r.seq, id: r.id, by: r.by, at: JSON.parse(r.at), tag: r.tag, body: r.body, hops: r.hops, created: r.created, re: r.re ?? null });
 
 function update(table: string, where: Record<string, string>, patch: Record<string, string | number | null>) {
   const k = Object.keys(patch), w = Object.keys(where);
@@ -81,6 +82,19 @@ export function parse(text: string, names?: string[]) {
   const rest = text.slice(lead?.[0].length ?? 0);
   const tag = rest.match(TAG)?.[1]?.toLowerCase() ?? null;
   return { at, tag, text: rest.replace(TAG, "").trim() };
+}
+
+// The post this one answers: one it cites first ("re #12" or "#12" after the names and tag), else the latest that
+// named its author and came from someone it names (or from anyone, for a post that names nobody).
+export function replyTo(earlier: Pick<Post, "seq" | "by" | "at">[], by: string, body: string) {
+  const { at, text } = parse(body);
+  const cited = Number(text.match(/^(?:re\s+)?#(\d+)\b/i)?.[1]);
+  if (cited && earlier.some((p) => p.seq === cited)) return cited;
+  const me = by === "you" ? "coordinator" : by;
+  const asked = (p: Pick<Post, "at">) => p.at.includes(me) || (p.at.includes("all") && me !== "coordinator");
+  const from = (p: Pick<Post, "by">) => !at.length || at.includes(p.by === "you" ? "coordinator" : p.by);
+  for (let i = earlier.length - 1; i >= 0; i--) if (asked(earlier[i]!) && from(earlier[i]!) && earlier[i]!.by !== by) return earlier[i]!.seq;
+  return null;
 }
 
 export function wakeText(p: { seq: number; by: string; at: string[]; body: string }, machine: string) {
@@ -123,10 +137,14 @@ export function append(jobId: string, p: NewPost, wake = true) {
     if (recent.n >= RATE.n) throw new Error(`@${p.by} posted ${RATE.n} times in 10 minutes; wait a little`);
   }
   if (p.body.length > MAX_BODY) throw new Error(`posts are limited to ${MAX_BODY} characters; attach a file or point to one`);
+  let re: number | null = null;
   const seq = db().transaction(() => {
     const n = ((db().query("SELECT MAX(seq) AS n FROM posts WHERE job = ?").get(jobId) as { n: number | null }).n ?? 0) + 1;
-    db().run("INSERT INTO posts (job, seq, id, by, at, tag, body, hops, created, msg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [jobId, n, p.id, p.by, JSON.stringify(at), tag, p.body, p.hops, created, p.msg ? JSON.stringify(p.msg) : null]);
+    const earlier = (db().query("SELECT seq, by, at FROM posts WHERE job = ? ORDER BY seq DESC LIMIT 200").all(jobId) as { seq: number; by: string; at: string }[])
+      .reverse().map((r) => ({ seq: r.seq, by: r.by, at: JSON.parse(r.at) as string[] }));
+    re = replyTo(earlier, p.by, p.body);
+    db().run("INSERT INTO posts (job, seq, id, by, at, tag, body, hops, created, msg, re) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [jobId, n, p.id, p.by, JSON.stringify(at), tag, p.body, p.hops, created, p.msg ? JSON.stringify(p.msg) : null, re]);
     return n;
   })();
   const author = p.by === "you" ? "coordinator" : p.by;
@@ -139,7 +157,7 @@ export function append(jobId: string, p: NewPost, wake = true) {
   }
   if (worker && tag === "blocked") messages.notify(`@${p.by} is blocked`, parse(p.body).text);
   if (author === "coordinator" && tag === "done" && !at.length) update("jobs", { id: jobId }, { finished: created });
-  const post: Post = { job: jobId, seq, id: p.id, by: p.by, at, tag, body: p.body, hops: p.hops, created };
+  const post: Post = { job: jobId, seq, id: p.id, by: p.by, at, tag, body: p.body, hops: p.hops, created, re };
   const undelivered = wake ? fanout(job(jobId)!, ms, post, p.msg) : [];
   return { job: jobId, seq, at, undelivered };
 }

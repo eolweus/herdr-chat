@@ -180,7 +180,7 @@ test("only machines on a board may read it", async () => {
 
 const at = (min: number) => new Date(Date.UTC(2026, 11, 17, 12, min)).toISOString();
 const member = (name: string, o: Partial<Member> = {}): Member => ({ job: "j", name, addr: `mac/chat:${name}`, handoff: null, hops: 0, result: null, read: 0, last_post: null, legacy: 0, status: "idle", status_at: at(0), ...o });
-const p = (seq: number, by: string, atNames: string[], tag: string | null = null): Post => ({ job: "j", seq, id: `p${seq}`, by, at: atNames, tag, body: "", hops: 0, created: at(0) });
+const p = (seq: number, by: string, atNames: string[], tag: string | null = null): Post => ({ job: "j", seq, id: `p${seq}`, by, at: atNames, tag, body: "", hops: 0, created: at(0), re: null });
 const now = Date.parse(at(10));
 
 test("a stall needs everyone idle a while and someone left waiting", () => {
@@ -289,4 +289,34 @@ test("a message from a worker to the chat that handed it work passes like a repl
   expect(messages.get(stranger.id)!.state.status).toBe("held");
   messages._test.setApproveAll(false);
   verdict = null;
+});
+
+const threadPosts = [
+  { seq: 1, by: "coordinator", at: ["parser"] },
+  { seq: 2, by: "coordinator", at: ["lexer"] },
+  { seq: 3, by: "parser", at: ["lexer"] },
+  { seq: 4, by: "coordinator", at: ["all"] },
+];
+
+test("a post answers the latest one from someone it names that named its author", () => {
+  expect(board.replyTo(threadPosts.slice(0, 3), "lexer", "@parser looks fine")).toBe(3);
+  expect(board.replyTo(threadPosts.slice(0, 2), "parser", "@coordinator [done] parsed")).toBe(1);
+  expect(board.replyTo(threadPosts, "parser", "@coordinator ok")).toBe(4);
+});
+
+test("a post that names nobody answers the latest that named its author", () => {
+  expect(board.replyTo(threadPosts.slice(0, 3), "lexer", "a note")).toBe(3);
+});
+
+test("a post citing one first answers that one", () => {
+  expect(board.replyTo(threadPosts, "lexer", "@coordinator re #1 also this")).toBe(1);
+  expect(board.replyTo(threadPosts, "lexer", "@coordinator [blocked] #2 needs a decision")).toBe(2);
+  expect(board.replyTo(threadPosts, "lexer", "@coordinator #9 is missing")).not.toBe(9);
+});
+
+test("a first post, or one nobody asked for, starts a thread", () => {
+  expect(board.replyTo([], "coordinator", "@parser go")).toBeNull();
+  expect(board.replyTo(threadPosts, "coordinator", "@parser more")).toBeNull();
+  expect(board.replyTo(threadPosts, "you", "@lexer what's up")).toBeNull();
+  expect(board.replyTo([...threadPosts, { seq: 5, by: "lexer", at: ["coordinator"] }], "you", "@lexer go on")).toBe(5);
 });
