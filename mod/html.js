@@ -65,14 +65,14 @@ async function nearby(tab) {
   return (tab && where(tab)) ?? where(focused()?.tab);
 }
 
-// HTML opens in a terminal browser beside the chat, or with how "browser" in the Mac's default browser; another machine's folder is served first.
+// HTML opens in the Mac's default browser, or with how "terminal" in a terminal browser beside the chat; another machine's folder is served first.
 // What a browser on the Mac opens for the page: another machine's folder is served and reached first.
 export async function htmlUrl(path, machine) {
   const dir = path.slice(0, path.lastIndexOf("/")) || "/";
   return machine ? (await reach(machine, await serve(machine, dir))) + encodeURI(path.slice(dir.length)) : `file://${encodeURI(path)}`;
 }
 
-export async function openHtml(path, machine, beside, tab, how = "terminal") {
+export async function openHtml(path, machine, beside, tab, how = "browser") {
   try {
     const url = await htmlUrl(path, machine);
     if (how === "browser") return void (await exec("open", [url]));
