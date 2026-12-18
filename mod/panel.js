@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Popover } from "gpui-base";
+import { v_flex, h_flex, Popover, ScrollHandle } from "gpui-base";
 import { agents, exec, focused, home, panes, pickFiles, run, setShared, shared, theme } from "herdr";
 import { openFile } from "./filelinks.js";
 import { TERMINAL_APPS, terminalFor } from "./terminal.js";
@@ -8,6 +8,7 @@ import { chatInfo, chatSnapshot, details } from "./chats.js";
 import { machineOf } from "./machine.js";
 import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
 import { boardFor, leaveBoard } from "./board.js";
+import { openBoardTab } from "./boardview.js";
 
 const DOCS = /\.(md|markdown|html?|pdf)$/i;
 
@@ -55,6 +56,7 @@ const COLORS = { messages: "ansi4", mcp_tools: "ansi1", system_tools: "ansi2", s
 // their transcript. The panel follows the focused one, else the last one it showed in the focused tab.
 export class Panel {
   constructor(cx) {
+    this.boardScroll = ScrollHandle.new();
     this.cx = cx;
     this.terms = new Map();
     this.prs = new Map();
@@ -410,6 +412,8 @@ export class Panel {
       if (p) run("pane.focus", { pane: p.pane });
     };
     const short = (body) => body.replace(/^\s*(?:@[\w-]+[\s,]*)+/, "").replace(/^\s*\[\w+\]\s*/, "").replace(/\s+/g, " ").slice(0, 220);
+    const newest = bd?.posts.at(-1)?.seq ?? null;
+    if (newest !== this.boardNewest) { this.boardNewest = newest; this.boardScroll.scroll_to_bottom(); }
     const boardSec = bd ? section("board", "Board", () => body()
       .child(h_flex().flex_wrap().gap(6).children(bd.members.filter((m) => m.name !== bd.me).map((m, i) => h_flex().id(`member-${i}`).gap(5).items_center().px(7).h(20).rounded(10)
         .border_1().border_color(t.border).text_size(11.5).cursor_pointer().hover((s) => s.bg(t.hover))
@@ -420,6 +424,8 @@ export class Panel {
           .tooltip(`Take @${m.name} off the board: no more mentions, but its replies still reach this chat`)
           .on_click((_e, cx) => { cx.stop_propagation(); void leaveBoard(a.key, a.machine ?? null, bd.job.id, m.name).then(() => this.cx?.notify()); })
           .child("×"))))))
+      // The full board, filters and threads, is a tab of its own; here it stays a short, scrolling glance.
+      .child(v_flex().id("board-posts-scroll").max_h(300).overflow_y_scroll().track_scroll(this.boardScroll).gap(8)
       .children(bd.posts.slice(-8).map((p) => v_flex().id(`post-${p.seq}`).gap(2).min_w(0).text_size(12)
         .child(h_flex().gap(6).items_center().min_w(0)
           .child(div().flex_none().font_semibold().text_color(t.accent).child(`#${p.seq}`))
@@ -427,11 +433,16 @@ export class Panel {
           .child(div().flex_1())
           .when(Boolean(p.tag), (el) => el.child(div().flex_none().text_size(11).text_color(p.tag === "done" ? t.done : p.tag === "failed" ? t.ansi1 : t.blocked).child(p.tag)))
           .child(div().flex_none().text_size(11).text_color(t.dim).child(since(Date.parse(p.created)))))
-        .child(div().text_color(t.foreground).child(short(p.body) || " "))))
+        .child(div().text_color(t.foreground).child(short(p.body) || " ")))))
       .when(bd.me !== "coordinator", (el) => el.child(div().id("board-leave").text_size(11.5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("No more mentions from this board; replies to the chat that sent this one still go through")
         .on_click(() => void leaveBoard(a.key, a.machine ?? null, bd.job.id).then(() => this.cx?.notify())).child("Leave this board"))),
-      { extra: div().text_size(12).text_color(t.dim).child(bd.job.finished ? "finished" : bd.job.closed ? "closed" : `you are @${bd.me}`) }) : null;
+      { extra: h_flex().gap(8).items_center()
+        .child(div().text_size(12).text_color(t.dim).child(bd.job.finished ? "finished" : bd.job.closed ? "closed" : `you are @${bd.me}`))
+        .child(div().id("board-open").px(6).py(1).rounded(5).border_1().border_color(t.border).text_size(11.5).text_color(t.muted).cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open the whole board in a tab: threads, filters, every member")
+          .on_click((_e, cx) => { cx.stop_propagation(); openBoardTab(a.key, a.machine ?? null, a.handoffTitle || a.title, this.last); })
+          .child("Open")) }) : null;
 
     const td = a.turnDiff;
     const turn = td?.files?.length ? section("turn", "Changed this turn", () => body().children(td.files.map((f, i) => h_flex().id(`turn-${i}`).gap(10).items_center().min_w(0).text_size(12.5).py(2).rounded(6)
