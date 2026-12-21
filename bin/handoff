@@ -651,6 +651,35 @@ def cmd_ls(a):
         print(f"{flag} {m.fm['id']}  {status:9} {kind}{m.fm['from']} -> {m.fm['to']}  {m.fm.get('title') or ''}{held}{err}")
 
 
+def cmd_chats(a):
+    q = "&".join(x for x in ("all=1" if a.all else "", "here=1" if a.here else "") if x)
+    try:
+        r = engine("/api/chats" + (f"?{q}" if q else ""), timeout=20)
+    except RuntimeError as e:
+        sys.exit(f"handoff: {e}")
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return
+    mine = os.environ.get("HERDR_CHAT_KEY")
+    chats = sorted(r["chats"], key=lambda c: (c["machine"] != r["machine"], c["machine"], c["status"] == "idle", c["title"] or ""))
+    counts = {}
+    for c in chats:
+        counts[c["status"]] = counts.get(c["status"], 0) + 1
+    print(f"{len(chats)} chats: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) if chats else "no chats")
+    for c in chats:
+        tags = []
+        if c["key"] == mine and c["machine"] == r["machine"]:
+            tags.append("this chat")
+        if c["handoff"]:
+            tags.append(f"{c['handoff']['kind']} handoff {c['handoff']['id']} from {c['handoff']['from'].split('/', 1)[0]}")
+        tags += [f"@{b['name']} on board {b['title'] or b['job']}" for b in c["board"]]
+        tags.append("open in a pane" if c["panes"] else "no pane")
+        title = (c["title"] or "untitled").replace("\n", " ")[:80]
+        print(f"{c['status']:8} {c['machine']}/chat:{c['key']}  {title}\n         {tilde(c['cwd'])} · {c['backend']}{' ' + c['model'] if c['model'] else ''} · {'; '.join(tags)}")
+    for u in r.get("unreachable") or []:
+        print(f"couldn't ask {u['machine']}: {u['error']}")
+
+
 def cmd_gc(a):
     print("the engine keeps the messages tidy itself; nothing to do")
 
@@ -1133,6 +1162,11 @@ def main():
     s.add_argument("--all", action="store_true")
     s.add_argument("--job")
     s.set_defaults(fn=cmd_board)
+    s = sub.add_parser("chats", help="the chats running on every machine: status, folder, handoff and board name")
+    s.add_argument("--all", action="store_true", help="also idle chats with no pane, handoff or board")
+    s.add_argument("--here", action="store_true", help="only this machine")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_chats)
     s = sub.add_parser("ls")
     s.add_argument("--all", action="store_true")
     s.set_defaults(fn=cmd_ls)

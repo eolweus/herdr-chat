@@ -90,3 +90,5 @@ and confirm it in one line.
 10. **Closing.** When you need nothing more from a worker, run `handoff close @name`, or `handoff close --all` for
    every worker. Only sessions a handoff launched get closed, never an existing agent you sent into. Unclosed one-off
    sessions get closed after 3 days if idle; long-lived ones stay until closed. `handoff ls` shows open handoffs.
+   `handoff chats` lists the chats running on every machine: status, folder, handoff and board name (`--all` adds idle
+   ones with no pane, `--here` only this machine).
