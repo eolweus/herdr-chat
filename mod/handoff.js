@@ -8,6 +8,7 @@ import { openFile } from "./filelinks.js";
 import { exec, machines, notify, panes, run, setShared, shared, spaces } from "herdr";
 import { post } from "./engine.js";
 import { chatSnapshot } from "./chats.js";
+import { openBoardTab } from "./boardview.js";
 
 export const HANDOFF = "#a970ff";
 // Matches the sidebar: one-off handoffs purple, orchestrated teal, standalone neutral.
@@ -99,6 +100,11 @@ const allQuoted = (s, flag) => [...s.matchAll(new RegExp(`${flag}\\s+(?:"([^"]*)
 // One command can post several times; each post gets its own card, with its own --title when the command gives one per post.
 export function handoffCard(item, t, view) {
   const posts = [...(item.result ?? "").matchAll(/posted (\S+) -> (\S+)/g)];
+  const boardPosts = [...(item.result ?? "").matchAll(/^board (#\d+|post\b.*?) -> (.+)$/gm)];
+  if (!posts.length && (boardPosts.length || !/--to\b/.test(item.detail ?? ""))) {
+    if (boardPosts.length < 2) return boardPostCard(item, boardPosts[0] ?? null, 0, t, view);
+    return v_flex().w_full().children(boardPosts.map((p, k) => boardPostCard(item, p, k, t, view)));
+  }
   if (posts.length < 2) return postCard(item, posts[0] ?? null, 0, t, view);
   const titles = allQuoted(item.detail ?? "", "--title");
   return v_flex().w_full().children(posts.map((p, k) => postCard(item, p, k, t, view, titles.length === posts.length ? titles[k] : null)));
@@ -129,6 +135,29 @@ function postCard(item, posted, k, t, view, ownTitle) {
       .when(!pending && !failed && (Boolean(h) || !target.key || target.key.startsWith("handoff:")), (el) => el.child(state(h, t)))
       .when(Boolean(h), (el) => el.child(doneButton(`handoff-done-${item.id}-${k}`, h, t)))
       .when(canOpen, (el) => el.child(div().flex_none().text_size(12).text_color(t.accent).child(h || !target.key.startsWith("handoff:") ? "Open chat ›" : "Reopen chat ›"))));
+}
+
+const postBody = (detail) => detail.match(/(?:handoff|board) post\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/)?.slice(1).find((x) => x !== undefined) ?? null;
+
+// A post with no --to goes on the chat's own board, to the members it @mentions.
+function boardPostCard(item, posted, k, t, view) {
+  const c = KIND_COLORS.orchestrated;
+  const pending = item.status === "running" || item.status === "waiting";
+  const failed = item.status === "error" || (!pending && !posted);
+  const names = posted?.[2].match(/@[\w-]+/g) ?? [];
+  const body = postBody(item.detail ?? "")?.replace(/^\s*(?:@[\w-]+[\s,]*)+/, "").replace(/\s+/g, " ").trim();
+  const seq = posted?.[1].startsWith("#") ? posted[1] : null;
+  return h_flex().w_full().px(22).py(5).child(
+    h_flex().id(`board-post-${item.id}-${k}`).w_full().gap(8).items_center().px(12).py(8).rounded(10)
+      .border_1().border_color(c + "66").bg(c + "12")
+      .when(!pending && !failed, (el) => el.cursor_pointer().hover((s) => s.bg(c + "24"))
+        .on_click(() => openBoardTab(view.key, view.machine ?? null, view.handoff?.title, view.pane)))
+      .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
+      .child(div().flex_none().text_size(13).font_semibold().text_color(c).child(pending ? "Posting to" : failed ? "Couldn't post to" : "Posted to"))
+      .children(names.length ? names.map((n) => chip(n, c)) : [div().flex_none().text_size(13).text_color(t.dim).child(pending || failed ? "the board" : "the board, waking no one")])
+      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(body || "Board post"))
+      .when(Boolean(seq), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(seq)))
+      .when(!pending && !failed, (el) => el.child(div().flex_none().text_size(12).text_color(t.accent).child("Open board ›"))));
 }
 
 // The sender's title: another chat's, a terminal agent's, or the handoff it came from.
