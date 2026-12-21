@@ -21,6 +21,7 @@ import { handle, viewers, type Data } from "./src/socket";
 import { api, json } from "./src/routes";
 import { startClosing } from "./src/handoffs";
 import { startBoard, wire } from "./src/board";
+import { wireChats } from "./src/chats";
 
 if (!process.env.HERDR_MACHINE) process.env.HERDR_MACHINE = configuredName() ?? undefined;
 
@@ -50,6 +51,7 @@ else {
   setClosedByDefault(host.onMac);
   allowScreening(!host.onMac);
   startBoard();
+  wireChats();
   messages.startMessages({ approveAll: host.onMac });
   startClosing();
   offerAgents(() => agentList().map(({ backend, name, available, models }) => ({ backend, name, available, models })));

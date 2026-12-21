@@ -13,6 +13,7 @@ import { open, openable, panes, readChat, relocate, remember, savePanes, session
 import { allRepos } from "./repos";
 import * as handoffs from "./handoffs";
 import * as board from "./board";
+import { allChats, localChats } from "./chats";
 
 export const json = (o: unknown, status = 200) => Response.json(o, { status });
 
@@ -45,6 +46,10 @@ export async function api(req: Request, path: string): Promise<Response> {
   if (req.method === "GET" && path === "/api/keys") return json({ machine: process.env.HERDR_MACHINE ?? null, ...publicKeys() });
   if (req.method === "GET" && path === "/api/members") return json({ list: currentMembers() });
   if (req.method === "GET" && path === "/api/hub") return json(hubStatus());
+  if (req.method === "GET" && path === "/api/chats") {
+    const q = new URL(req.url).searchParams, all = q.get("all") === "1";
+    return json(q.get("here") === "1" ? { machine: machineName(), chats: localChats(all), unreachable: [] } : await allChats(all));
+  }
   if (req.method === "GET" && path === "/api/agents") return json({ agents: agentList() });
   if (req.method === "GET" && path === "/api/repos") return json({ machines: allRepos() });
   const url = new URL(req.url);
