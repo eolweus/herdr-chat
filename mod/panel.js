@@ -354,7 +354,7 @@ export class Panel {
           run("layout.show", { id: "panel" });
         })))) : null;
     const count = (n) => div().text_size(12).text_color(t.dim).child(String(n));
-    this.timing = Boolean(a.tasks?.some((k) => k.started) || a.detached?.some((j) => j.running));
+    this.timing = Boolean(a.tasks?.some((k) => k.started) || a.detached?.length);
     const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => v_flex().w_full()
       .child(row(taskIcon(k.type), k.description || k.type, h_flex().flex_none().gap(6).items_center()
         .when(Boolean(k.started), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(since(k.started))))
@@ -367,7 +367,7 @@ export class Panel {
 
     const jobState = (j) => (j.running ? [since(j.started), t.working, "Running"]
       : j.code === null ? [`stopped ${since(j.ended)} ago`, t.dim, "Ended without an exit code: stopped, killed or the machine restarted"]
-      : [`exit ${j.code} · ${since(j.ended)} ago`, j.code === 0 ? t.done : t.blocked, `Ran for ${since(j.started - j.ended + Date.now())}`]);
+      : [`exit ${j.code} · ${since(j.ended)} ago`, j.code === 0 ? t.done : t.blocked, `Ran for ${since(Date.now() - (j.ended - j.started))}`]);
     const detached = a.detached?.length ? section("detached", "Detached jobs", () => body().children(a.detached.map((j) => {
       const [text, color, tip] = jobState(j);
       return row("terminal", j.name, h_flex().flex_none().gap(6).items_center()
@@ -375,7 +375,7 @@ export class Panel {
         .child(svg("mods/herdr-chat/icons/file-text.svg").size(12).text_color(t.dim)))
         .id(`detached-${j.label}`).px(6).mx(-6).py(3).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(`${tip} · open its log`).on_click((_e, cx) => openFile(cx, j.log, a.machine ?? null, { beside: a.pane ?? null }));
-    })), { extra: count(a.detached.filter((j) => j.running).length) }) : null;
+    })), { extra: a.detached.some((j) => j.running) ? count(a.detached.filter((j) => j.running).length) : null }) : null;
 
     const mcp = a.mcp?.length ? section("signin", "Needs sign-in", () => body().children(a.mcp.map((m) => h_flex().gap(10).items_center().min_w(0).text_size(12.5)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.label))
