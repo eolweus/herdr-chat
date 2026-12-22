@@ -39,7 +39,7 @@ function tail(path: string, bytes = 8192): string {
   }
 }
 
-type Known = { key: string | null; name: string; started: number; ended?: number; code?: number | null };
+type Known = { key: string | null; name: string; started: number; seen?: boolean; ended?: number; code?: number | null };
 const known = new Map<string, Known>();
 
 /** This machine's detach jobs by the chat that started them: running ones, and those that ended in the last 12 hours. */
@@ -70,13 +70,13 @@ export function detachedJobs(procs: Proc[], root = DETACH_ROOT, now = Date.now()
     if (!k.key) continue;
     const log = `${dir}/log`;
     const live = running.has(label);
-    if (live) delete k.ended;
+    if (live) { delete k.ended; k.seen = true; }
     else if (k.ended === undefined) {
       let mtime: number;
       try { mtime = statSync(log).mtimeMs; } catch { continue; }
       const code = exitOf(tail(log));
-      // No exit line and not in ps: just launched or just killed; wait for the log to go quiet before calling it stopped.
-      if (code === null && now - mtime < SETTLE_MS) continue;
+      // Never seen in ps and no exit line: it may not have started yet, so wait for the log to go quiet.
+      if (code === null && !k.seen && now - mtime < SETTLE_MS) continue;
       k.ended = mtime;
       k.code = code;
     }
