@@ -1,4 +1,4 @@
-import type { Image, Item, ItemOf, McpServer, McpTool, Output, State } from "./items";
+import type { Detached, Image, Item, ItemOf, McpServer, McpTool, Output, State } from "./items";
 import { Normalizer } from "./normalizer";
 import { contentOf, fieldsOf } from "./elicit";
 import { prsOf, reposOf } from "./changes";
@@ -409,6 +409,12 @@ export abstract class ChatSession {
     const memory = this.pid ? memoryOf(this.pid, procs, this.launched, this.agentName) : null;
     if (JSON.stringify(memory) === JSON.stringify(this.state.memory)) return;
     this.n.setState({ memory });
+    this.schedule();
+  }
+
+  showDetached(detached: Detached[]) {
+    if (JSON.stringify(detached) === JSON.stringify(this.state.detached)) return;
+    this.n.setState({ detached });
     this.schedule();
   }
 
