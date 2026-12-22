@@ -315,7 +315,19 @@ test("hides unattended runs unless asked for, and labels them", async () => {
   expect(ix.search("").chats.map((c) => c.id)).toEqual(["real"]);
   const all = ix.search("dependabot weekly", { filters: { automated: true } }).chats;
   expect(Object.fromEntries(all.map((c) => [c.id, c.auto ?? null]))).toEqual({ real: null, triage: "Friction triage", digest: "Digest" });
-  expect(ix.search("is:auto dependabot").chats.length).toBe(3);
+  expect(ix.search("is:auto dependabot").chats.map((c) => c.id).sort()).toEqual(["digest", "triage"]);
+  expect(ix.search("", { filters: { automated: "only" } }).chats.map((c) => c.id).sort()).toEqual(["digest", "triage"]);
+});
+
+test("runs scheduled-chat recorded are labelled with their job, by session or handoff, and each run is its own row", async () => {
+  const { src, file } = claudeDir([chat("run1", "Security triage"), chat("run2", "Security triage"), chat("run3", "Security triage"), chat("mine", "Security triage")]);
+  for (const id of ["run1", "run2", "run3", "mine"]) writeFileSync(file(id), say("user", "Triage the alerts"));
+  const runs = new Map([["run1", "Security triage"], ["run2", "Security triage"], ["h-3", "Security triage"]]);
+  const ix = new HistoryIndex(":memory:", [src], () => (session) => session === "run3" ? { id: "h-3", title: null, from: "munin" } : null, () => runs);
+  await ix.refresh();
+  expect(ix.search("").chats.map((c) => c.id)).toEqual(["mine"]);
+  const only = ix.search("", { filters: { automated: "only" } }).chats;
+  expect(only.map((c) => [c.id, c.auto]).sort()).toEqual([["run1", "Security triage"], ["run2", "Security triage"], ["run3", "Security triage"]]);
 });
 
 test("a session id, its prefix, a handoff id or a key holding one finds that chat first, automated or not", async () => {

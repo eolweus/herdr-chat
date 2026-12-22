@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { AcpClient } from "./acp";
 import { AGY_KIND, AcpSession, type AcpKind } from "./acp-session";
@@ -168,8 +168,27 @@ const SOURCES: Source[] = [
   { backend: "agy", name: AGY_KIND.name, slow: true, list: () => agyPast(null), files: () => scan(AGY_DIR, "*.db", (f) => f.replace(/\.db$/, "")), whole: agySaid },
 ];
 
+// One JSON line per run of a scheduled job, appended by dotfiles' scheduled-chat: {job, title, session?, handoff?}.
+const RUNS = process.env.SCHEDULED_CHAT_RUNS ?? `${HOME}/.local/state/scheduled-chats/runs.jsonl`;
+let runs = { mtime: -1, map: new Map<string, string>() };
+export function scheduledRuns(path = RUNS): Map<string, string> {
+  let mtime = 0;
+  try { mtime = statSync(path).mtimeMs; } catch { return new Map(); }
+  if (mtime === runs.mtime) return runs.map;
+  const map = new Map<string, string>();
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    try {
+      const r = JSON.parse(line), kind = String(r.title || r.job || "");
+      if (!kind) continue;
+      for (const id of [r.session, r.handoff]) if (typeof id === "string" && id) map.set(id, kind);
+    } catch {}
+  }
+  runs = { mtime, map };
+  return map;
+}
+
 let index: HistoryIndex | null = null, handoffs: Handoffs | null = null;
-export const historyIndex = () => (index ??= new HistoryIndex(process.env.HERDR_CHAT_HISTORY_DB ?? `${HOME}/.local/state/herdr-chat/history.db`, SOURCES, handoffs));
+export const historyIndex = () => (index ??= new HistoryIndex(process.env.HERDR_CHAT_HISTORY_DB ?? `${HOME}/.local/state/herdr-chat/history.db`, SOURCES, handoffs, () => scheduledRuns()));
 // Set by panes, which knows which session belongs to which handoff and imports this module.
 export const useHandoffs = (h: Handoffs) => { handoffs = h; if (index) index.handoffs = h; };
 export const useHistoryIndex = (ix: HistoryIndex) => { index = ix; };

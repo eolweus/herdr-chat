@@ -29,17 +29,21 @@ type Row = {
   updated: number; turns: number; handoff: string | null; from_addr: string | null; hname: string | null; sig: string | null;
 };
 
-export type Filters = { repo?: string; backend?: string[]; branch?: string; automated?: boolean };
+// automated: true shows unattended runs among the rest, "only" shows nothing else.
+export type Filters = { repo?: string; backend?: string[]; branch?: string; automated?: boolean | "only" };
 
-// Unattended runs, known by the fixed prompt they start with; hidden unless asked for.
+// Unattended runs from before scheduled-chat recorded them, known by the fixed prompt they start with; hidden unless asked for.
 const AUTOMATED: [kind: string, prefix: string][] = [
   ["Friction triage", "# Triaging Claude Code friction into Linear"],
   ["Digest", "# Digest — "],
   ["Tool radar", "Run the /tool-radar routine"],
+  ["Security triage", "You are running unattended from a systemd timer on munin. Do not ask questions; make the judgment calls yourself and note assumptions in the final summary.\n\nTriage new dependency"],
 ];
 export const automated = (first: string | null) => (first && AUTOMATED.find(([, p]) => first.startsWith(p))?.[0]) || null;
 const AUTO_SQL = `(${AUTOMATED.map(() => "substr(coalesce(c.first_prompt, ''), 1, ?) = ?").join(" OR ")})`;
 const AUTO_ARGS = AUTOMATED.flatMap(([, p]) => [p.length, p]);
+// Runs scheduled-chat recorded, by session or handoff id: the job's title.
+export type Runs = () => Map<string, string>;
 // A session id or its first 6+ characters, a handoff id, or either after a "handoff:"/"board:" key prefix.
 const ID = /^(?:[\w-]+:)*([0-9a-f]{6,}(?:-[0-9a-f-]*)?|\d{8}T\d{6}-[0-9a-z]{4})$/i;
 export type Hit = {
@@ -90,7 +94,7 @@ export function parseQuery(q: string): Query {
   let m: RegExpExecArray | null, last: Part | null = null;
   while ((m = re.exec(q))) {
     const word = m[3];
-    if (/^is:(auto|automated)$/i.test(word ?? "")) { ops.auto = true; last = null; continue; }
+    if (/^is:(auto|automated|scheduled)$/i.test(word ?? "")) { ops.auto = true; last = null; continue; }
     const op = word?.match(/^(repo|in|branch|by):(.+)$/i);
     if (op) {
       const k = op[1]!.toLowerCase(), v = op[2]!;
@@ -231,7 +235,7 @@ export class HistoryIndex {
   private repos = new Map<string, Promise<string>>();
   repoOf = repoOf;
 
-  constructor(path: string, public sources: Source[], public handoffs: Handoffs | null = null) {
+  constructor(path: string, public sources: Source[], public handoffs: Handoffs | null = null, public runs: Runs = () => new Map()) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
     this.db.run("PRAGMA journal_mode = WAL");
@@ -267,17 +271,24 @@ export class HistoryIndex {
     if (ops.repo) filters.repo = ops.repo;
     if (ops.branch) filters.branch = ops.branch;
     if (ops.by) filters.backend = [ops.by];
-    if (ops.auto) filters.automated = true;
+    if (ops.auto) filters.automated = "only";
     const byId = this.byId(q, o.ids ?? []);
     const where: string[] = [], args: (string | number)[] = [];
-    if (!filters.automated) { where.push(`NOT ${AUTO_SQL}`); args.push(...AUTO_ARGS); }
+    if (filters.automated !== true) {
+      const ids = [...this.runs().keys()], list = ids.map(() => "?").join(", ");
+      const auto = ids.length ? `(${AUTO_SQL} OR c.id IN (${list}) OR coalesce(c.handoff, '') IN (${list}))` : AUTO_SQL;
+      where.push(filters.automated === "only" ? auto : `NOT ${auto}`);
+      args.push(...AUTO_ARGS, ...(ids.length ? [...ids, ...ids] : []));
+    }
     if (filters.backend?.length) { where.push(`c.backend IN (${filters.backend.map(() => "?").join(", ")})`); args.push(...filters.backend); }
     if (filters.repo) { where.push("(lower(coalesce(c.repo, '')) = lower(?) OR instr(lower(c.cwd), lower(?)) > 0)"); args.push(filters.repo, filters.repo); }
     if (filters.branch) { where.push("instr(lower(coalesce(c.branch, '')), lower(?)) > 0"); args.push(filters.branch); }
     const pos = parts.filter((p) => !p.neg), neg = parts.filter((p) => p.neg);
     const limit = Math.max(1, Math.min(o.limit ?? (pos.length ? 50 : 100), CANDIDATES));
     const done = (all: Hit[]): Found => {
-      const hits = dedupe([...byId, ...all.filter((h) => !byId.some((b) => b.id === h.id && b.backend === h.backend))]);
+      const merged = [...byId, ...all.filter((h) => !byId.some((b) => b.id === h.id && b.backend === h.backend))];
+      // Each run of a job is its own row, though they share a title and folder.
+      const hits = filters.automated === "only" ? merged : dedupe(merged);
       return { chats: hits.slice(0, limit), total: hits.length, ...(this.indexing && { indexing: true as const }) };
     };
     if (!pos.length) {
@@ -352,10 +363,15 @@ export class HistoryIndex {
     }
   }
 
+  private kind(r: Row) {
+    const runs = this.runs();
+    return runs.get(r.id) ?? (r.handoff ? runs.get(r.handoff) : undefined) ?? automated(r.first_prompt);
+  }
+
   private hit(r: Row, score: number): Hit {
     return {
       id: r.id, title: r.title || "Untitled", ...(r.alt && { alt: r.alt }), when: r.updated, cwd: r.cwd, ...(r.repo && { repo: r.repo }),
-      branch: r.branch, backend: r.backend, score, ...(automated(r.first_prompt) && { auto: automated(r.first_prompt)! }), ...(r.handoff && { handoff: { id: r.handoff, from: r.from_addr ?? "", ...(r.hname && { name: r.hname }) } }),
+      branch: r.branch, backend: r.backend, score, ...(this.kind(r) && { auto: this.kind(r)! }), ...(r.handoff && { handoff: { id: r.handoff, from: r.from_addr ?? "", ...(r.hname && { name: r.hname }) } }),
     };
   }
 

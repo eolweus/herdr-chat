@@ -56,7 +56,7 @@ function keyedSessions(q: string) {
 export function historyReply(m: Record<string, any>) {
   if (REPLAY) return { type: "history", id: m.id ?? null, ranked: true, total: 0, chats: [] };
   const f = m.filters ?? {};
-  const filters = { ...(typeof f.repo === "string" && { repo: f.repo }), ...(Array.isArray(f.backend) && { backend: f.backend.map(String) }), ...(f.automated === true && { automated: true }) };
+  const filters = { ...(typeof f.repo === "string" && { repo: f.repo }), ...(Array.isArray(f.backend) && { backend: f.backend.map(String) }), ...((f.automated === true || f.automated === "only") && { automated: f.automated as true | "only" }) };
   const q = String(m.q ?? "");
   const r = searchChats(q, { filters, ids: keyedSessions(q), ...(Number.isFinite(m.limit) && { limit: Number(m.limit) }) });
   return { type: "history", id: m.id ?? null, ranked: true, ...r, chats: withKeys(r.chats) };
