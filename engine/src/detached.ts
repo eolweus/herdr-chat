@@ -1,9 +1,11 @@
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import type { Detached } from "./items";
 import type { Proc } from "./memory";
 
 export const DETACH_ROOT = `${process.env.HOME}/.local/state/detach`;
 const KEEP_MS = 12 * 3600_000;
+const SCAN_MS = 30 * 86400_000;
+const SETTLE_MS = 60_000;
 const MAX = 10;
 
 export function labelOf(label: string): { name: string; started: number } | null {
@@ -48,6 +50,8 @@ export function detachedJobs(procs: Proc[], root = DETACH_ROOT, now = Date.now()
   } catch {
     return new Map();
   }
+  const here = new Set(labels.map((l) => `${root}/${l}`));
+  for (const dir of known.keys()) if (dir.startsWith(`${root}/`) && !here.has(dir)) known.delete(dir);
   const running = new Set(procs.flatMap((p) => /\/(detach\.[^/\s]+)\/run\.sh\b/.exec(p.args)?.[1] ?? []));
   const out = new Map<string, Detached[]>();
   for (const label of labels) {
@@ -55,7 +59,9 @@ export function detachedJobs(procs: Proc[], root = DETACH_ROOT, now = Date.now()
     let k = known.get(dir);
     if (!k) {
       const l = labelOf(label);
-      if (!l || now - l.started > 30 * 86400_000) continue;
+      if (!l || now - l.started > SCAN_MS) continue;
+      // detach writes cmd after env.sh, so until then env.sh may be missing or half written.
+      if (!existsSync(`${dir}/cmd`)) continue;
       let key: string | null = null;
       try { key = chatKeyOf(readFileSync(`${dir}/env.sh`, "utf8")); } catch {}
       k = { key, ...l };
@@ -66,19 +72,16 @@ export function detachedJobs(procs: Proc[], root = DETACH_ROOT, now = Date.now()
     const live = running.has(label);
     if (live) delete k.ended;
     else if (k.ended === undefined) {
-      try {
-        k.ended = statSync(log).mtimeMs;
-        k.code = exitOf(tail(log));
-      } catch {
-        k.ended = k.started;
-        k.code = null;
-      }
+      let mtime: number;
+      try { mtime = statSync(log).mtimeMs; } catch { continue; }
+      const code = exitOf(tail(log));
+      // No exit line and not in ps: just launched or just killed; wait for the log to go quiet before calling it stopped.
+      if (code === null && now - mtime < SETTLE_MS) continue;
+      k.ended = mtime;
+      k.code = code;
     }
-    const ended = k.ended;
-    // Without an exit line it may not have started yet, or was killed; look again next time.
-    if (k.code === null) delete k.ended;
-    if (!live && now - ended! > KEEP_MS) continue;
-    const job: Detached = { label, name: k.name, log, started: k.started, running: live, ended: live ? null : ended!, code: live ? null : k.code ?? null };
+    if (!live && now - k.ended! > KEEP_MS) continue;
+    const job: Detached = { label, name: k.name, log, started: k.started, running: live, ended: live ? null : k.ended!, code: live ? null : k.code ?? null };
     out.set(k.key, [...(out.get(k.key) ?? []), job]);
   }
   for (const [key, jobs] of out) out.set(key, jobs.sort((a, b) => Number(b.running) - Number(a.running) || b.started - a.started).slice(0, MAX));
