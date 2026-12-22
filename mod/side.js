@@ -4,7 +4,7 @@ import { theme } from "herdr";
 import { markdown } from "./markdown.js";
 import { thinkingRow, toolRow, noticeRow } from "./rows.js";
 import { quoteBlock, quoteChips, splitQuotes, withQuotes } from "./quote.js";
-import { SPIN, SPIN_MS } from "./spin.js";
+import { spinner } from "./spin.js";
 
 // A read-only fork of the chat for questions on the side. The engine never saves it, so it lives only while this panel is open.
 export class SidePanel {
@@ -175,7 +175,7 @@ export class SidePanel {
           .child(div().text_center().child("Claude can read files here but not change anything.")))
       .child(v_flex().p(8).gap(4)
         .when(this.busy, (el) => el.child(h_flex().px(4).gap(6).items_center().text_size(11.5).text_color(t.working)
-          .child(div().frames(SPIN, SPIN_MS)).child(div().child(this.status ?? "Working"))))
+          .child(div().child(spinner())).child(div().child(this.status ?? "Working"))))
         .child(v_flex().w_full().rounded(12).border_1().border_color(this.focused ? t.accent : t.input).bg(t.surface)
           .when(this.quotes.length > 0, (el) => el.child(quoteChips(this.quotes, t, "side-q", (i, cx) => { this.quotes.splice(i, 1); cx.notify(); })))
           .child(h_flex().items_end().gap(4).pl(4).pr(6).py(3)

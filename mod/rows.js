@@ -6,7 +6,7 @@ import { refPills, userText } from "./refs.js";
 import { stripTabDocs } from "./tabdocs.js";
 import { referencesRow } from "./docmark.js";
 import { boardRow, boardWake, chatMessage, handoffReport, kickoff, kickoffRow, messageRow, reportRow } from "./handoff.js";
-import { SPIN, SPIN_MS } from "./spin.js";
+import { spinner } from "./spin.js";
 
 const DIFF_TOOLS = ["Edit", "MultiEdit", "Write"];
 const QUIET_TOOLS = ["Edit", "MultiEdit", "Write", "Read", "NotebookEdit", "TodoWrite"];
@@ -40,7 +40,7 @@ const label = (item) => (item.status === "running" && item.progress?.description
 const elapsed = (item) => (item.status === "running" && item.progress?.at ? clock(Date.now() - item.progress.at) : null);
 
 function dot(status, t) {
-  if (status === "running") return div().w(14).text_size(11).text_color(t.working).frames(SPIN, SPIN_MS);
+  if (status === "running") return div().w(14).text_size(11).text_color(t.working).child(spinner());
   if (status === "waiting") return div().w(14).text_size(11).text_color(t.accent).child("●");
   if (status === "skipped") return div().w(14).text_size(9).text_color(t.dim).child("○");
   return div().w(14).text_size(9).text_color(status === "error" ? t.blocked : t.done).child("●");
@@ -366,7 +366,7 @@ export function groupRow(group, t, view, children) {
   const line = h_flex().id(`group-${group.id}`).gap(6).items_center().min_w(0).text_size(13.5).text_color(t.dim)
     .cursor_pointer().hover((s) => s.text_color(t.muted))
     .on_click((_e, cx) => view.toggle(group.id, cx))
-    .when(Boolean(running || thinking), (el) => el.child(div().text_size(11).text_color(t.working).frames(SPIN, SPIN_MS)))
+    .when(Boolean(running || thinking), (el) => el.child(div().text_size(11).text_color(t.working).child(spinner())))
     .children(parts.length ? parts.flatMap((p, i) => {
       const comma = i < parts.length - 1 ? "," : "";
       const tail = [

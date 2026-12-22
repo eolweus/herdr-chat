@@ -4,7 +4,7 @@ import { shared } from "herdr";
 import { bodyOf, quoteChips } from "./quote.js";
 import { openRefToken, refToken, shortRefs } from "./refs.js";
 import { stripTabDocs } from "./tabdocs.js";
-import { SPIN, SPIN_MS } from "./spin.js";
+import { spinner } from "./spin.js";
 
 // Run output goes to Claude as a message, but it already shows under its block, so the chat hides it.
 export const RUN_TAG = "<!-- herdr-chat:run -->";
@@ -140,7 +140,7 @@ export function composer(view, t) {
       .child(div().flex_1())
       .when(view.vimOn(), (el) => el.child(vimBadge(view.vim.mode, t)))
       .when(s.busy, (el) => el.child(h_flex().gap(6).px(6).items_center().text_size(11.5).text_color(t.working)
-        .child(div().frames(SPIN, SPIN_MS))
+        .child(div().child(spinner()))
         .child(div().child(s.status ?? "Working"))))
       .child(meter(s, t)));
 }
