@@ -34,7 +34,7 @@ import { BoardView } from "./boardview.js";
 import { TaskView } from "./task.js";
 import { Vim } from "./vim.js";
 import { loadLocalName, localName, machineOf } from "./machine.js";
-import { makeSpinPool, useSpinPool } from "./spin.js";
+import { SpinPool, useSpinPool } from "./spin.js";
 
 const DATA = "data/herdr-chat";
 // Shorter looks are passing through: they don't warm the CLI, count as having seen the chat, or go in back/forward (chrome-work's DWELL_MS).
@@ -82,7 +82,7 @@ const shortName = (s) => { const n = (s ?? "").split("\n")[0].trim(); return n.l
 export default class HerdrChat extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    if (!p.viewer && !p.file && !p.mcp) this.spinPool = makeSpinPool(cx, this.spinPool);
+    if (!p.viewer && !p.file && !p.mcp) this.spinPool = new SpinPool(cx, this.spinPool);
     if (p.viewer) return void (this.other = new Viewer(p, cx));
     if (p.panel) return void (this.other = new Panel(cx));
     if (p.inbox) return void (this.other = new Inbox(cx));
@@ -390,6 +390,7 @@ export default class HerdrChat extends View {
   // Herdr doesn't stop a closed pane's timers or tasks, so everything that acts checks this.
   async close() {
     this.gone = true;
+    this.spinPool?.release();
     this.other?.dispose?.();
     if (this.pane && !this.other) { setChat("chats", this.pane, null); setChat("panes", this.pane, null); }
     await this.ws?.close().catch(() => {});

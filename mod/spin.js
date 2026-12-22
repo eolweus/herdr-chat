@@ -3,6 +3,8 @@ import { theme } from "herdr";
 
 const PERIOD = 1500;
 const POOL = 4;
+const MAX_LIVE = 32;
+const EXPIRE_MS = 10000;
 
 function bezier(x1, y1, x2, y2) {
   const f = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
@@ -20,11 +22,14 @@ let nextId = 1;
 
 class Spin extends View {
   init(props, cx) {
+    if (!spins.has(props.id)) return;
     spins.set(props.id, this);
     this.drawn = this.wanted = 0;
+    this.born = Date.now();
     // A spin that isn't drawn never renders: idle probes find out when it's shown again.
     const tick = (cx) => {
-      if (!spins.has(props.id)) return;
+      if (spins.get(props.id) !== this) return;
+      if (Date.now() - Math.max(this.drawn, this.wanted, this.born) > EXPIRE_MS) return void spins.delete(props.id);
       cx.notify();
       cx.timer.after(Date.now() - Math.max(this.drawn, this.wanted) < 250 ? 33 : 250, tick);
     };
@@ -53,19 +58,47 @@ class Spin extends View {
   }
 }
 
-export function makeSpinPool(cx, old) {
-  for (const s of old ?? []) { spins.delete(s.id); s.entity.release(); }
-  return Array.from({ length: POOL }, () => {
-    const id = nextId++;
-    return { id, entity: cx.new(Spin, { id }) };
-  });
+const IDLE_MS = 2000;
+
+export class SpinPool {
+  constructor(cx, old) {
+    old?.release();
+    this.entries = [];
+    this.wanted = 0;
+    this.check = cx.timer.every(500, (cx) => {
+      const now = Date.now();
+      if (!this.entries.length) {
+        if (now - this.wanted < IDLE_MS) { this.entries = Array.from({ length: POOL }, () => make(cx)).filter(Boolean); cx.notify(); }
+        return;
+      }
+      const drawn = Math.max(...this.entries.map((e) => spins.get(e.id)?.drawn ?? 0));
+      if (now - Math.max(this.wanted, drawn) > IDLE_MS) { this.drop(); cx.notify(); }
+    });
+  }
+  drop() {
+    for (const e of this.entries) { spins.delete(e.id); e.entity.release(); }
+    this.entries = [];
+  }
+  release() {
+    this.check.cancel();
+    this.drop();
+  }
 }
 
-let pool = [];
+function make(cx) {
+  if (spins.size >= MAX_LIVE) return null;
+  const id = nextId++;
+  spins.set(id, null);
+  return { id, entity: cx.new(Spin, { id }) };
+}
+
+let pool = null;
 let used = 0;
 
+export const liveSpins = () => spins.size;
+
 export function useSpinPool(p) {
-  pool = p ?? [];
+  pool = p ?? null;
   used = 0;
 }
 
@@ -82,7 +115,8 @@ function splitSpinner(size) {
 }
 
 export function spinner(size = 14) {
-  const s = used < pool.length ? pool[used++] : null;
+  if (pool) pool.wanted = Date.now();
+  const s = pool && used < pool.entries.length ? pool.entries[used++] : null;
   const spin = s && spins.get(s.id);
   if (!spin) return splitSpinner(size);
   spin.wanted = Date.now();
