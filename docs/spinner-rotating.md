@@ -14,7 +14,7 @@ Measured on 2026-12-22 with `top -pid` on Herdr, 60 spinners on screen, two roun
 | 60 native split-only | 27.3% | 38.0% |
 | 60 rotating (this file) | 45.0% | 44.6% |
 
-That's about 0.3% of a core per visible spinner. The native one is lost in the noise. Neither costs anything while off screen.
+That's about 0.3% of a core per visible spinner. The native one is lost in the noise and stops while off screen.
 
 ## Switching to it
 
