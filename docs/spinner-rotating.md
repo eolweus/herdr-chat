@@ -18,10 +18,11 @@ That's about 0.3% of a core per visible spinner. The native one is lost in the n
 
 ## Switching to it
 
-`spinner()` is called while rendering, but a view (`cx.new`) can only be made in `init`, a handler or a task. Each place that shows a spinner needs a `Spin` entity created ahead of time and kept on its view. The places are in `rows.js`, `task.js`, `composer.js`, `side.js` and `markdown.js`. Pass the colour in as a prop: the code below uses the theme's working colour in place of the benchmark's fixed hex.
+`spinner()` is called while rendering, but a view (`cx.new`) can only be made in `init`, a handler or a task. Each place that shows a spinner needs a `Spin` entity created ahead of time and kept on its view. The places are in `rows.js`, `task.js`, `composer.js`, `side.js` and `markdown.js`. It paints in the theme's working colour, like the native one.
 
 ```js
 import { div, View, PathBuilder } from "gpui-kit";
+import { theme } from "herdr";
 
 const PERIOD = 1500;
 
@@ -38,13 +39,9 @@ const ease = bezier(0.25, 0.1, 0.25, 1);
 
 export class Spin extends View {
   init(props, cx) {
-    this.color = props?.color ?? "#d97757";
     this.size = props?.size ?? 14;
     this.now = Date.now();
     cx.timer.every(33, (cx) => { this.now = Date.now(); cx.notify(); });
-  }
-  update(props) {
-    if (props?.color) this.color = props.color;
   }
   render() {
     const S = this.size, cxp = S / 2, cyp = S * 0.56, R = S * 0.46;
@@ -64,9 +61,9 @@ export class Spin extends View {
         [cxp + Math.cos(a2) * R + ox, cyp + Math.sin(a2) * R + oy],
       ], true);
     }
-    return div().size(S).flex_none().child(window.paint_path(b.build(), this.color).size(S));
+    return div().size(S).flex_none().child(window.paint_path(b.build(), theme().working).size(S));
   }
 }
 ```
 
-The `color` and `size` props were added after the benchmark and haven't been run. The timer runs as long as the view exists, hidden or not (not measured), so release the entity when its spinner goes away.
+The `size` prop and theme colour were added after the benchmark and haven't been run. The timer runs as long as the view exists, hidden or not (not measured), so release the entity when its spinner goes away.
