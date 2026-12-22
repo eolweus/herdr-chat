@@ -4,9 +4,9 @@ import { panes, run, settings, spaces, theme } from "herdr";
 import { CodeCache, markdown } from "./markdown.js";
 import { curlConfig, curlGet, curlPost, endpoint } from "./engine.js";
 import { machineColor } from "./composer.js";
+import { SPIN, SPIN_MS } from "./spin.js";
 
 const POLL_MS = 1000;
-const SPIN = ["◐", "◓", "◑", "◒"];
 const ends = new Map();
 
 async function end(machine, engine) {
@@ -31,7 +31,7 @@ const clean = (s) => String(s ?? "").replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g,
   .split("\n").map((l) => l.slice(l.lastIndexOf("\r", l.length - 2) + 1)).join("\n");
 
 function dot(status, t) {
-  if (status === "running") return div().w(14).flex_none().text_size(11).text_color(t.working).frames(SPIN, 120);
+  if (status === "running") return div().w(14).flex_none().text_size(11).text_color(t.working).frames(SPIN, SPIN_MS);
   return div().w(14).flex_none().text_size(9).text_color(status === "error" ? t.blocked : t.done).child("●");
 }
 
@@ -111,7 +111,7 @@ export function taskHead(feed, t, buttons) {
     .child(v_flex().flex_1().min_w(0)
       .child(div().truncate().text_size(13).font_semibold().text_color(t.foreground).child(r.description || kindOf(r.type)))
       .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
-        .when(live, (el) => el.child(div().text_color(t.working).frames(SPIN, 120)))
+        .when(live, (el) => el.child(div().text_color(t.working).frames(SPIN, SPIN_MS)))
         .when(Boolean(machineColor(r.machine)), (el) => el.child(div().size(7).rounded(4).bg(machineColor(r.machine))))
         .child(div().truncate().child(sub))
         .when(Boolean(feed.stopError), (el) => el.child(div().truncate().text_color(t.blocked).child(feed.stopError)))))

@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, EditorState, Editor } from "gpui-base";
 import { settings } from "herdr";
+import { SPIN, SPIN_MS } from "./spin.js";
 
 const LANG = {
   ts: "js", tsx: "js", typescript: "js", javascript: "js", jsx: "js", mjs: "js", cjs: "js",
@@ -138,7 +139,7 @@ function runOutput(r, t, id, onDismiss) {
   const text = r.output.trimEnd();
   return v_flex().w_full().border_t_1().border_color(t.border).px(10).py(6).gap(4)
     .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
-      .child(r.status === "running" ? div().text_color(t.working).frames(["◐", "◓", "◑", "◒"], 120) : div().text_color(r.code === 0 ? t.done : t.blocked).child(r.code === 0 ? "✓" : "✕"))
+      .child(r.status === "running" ? div().text_color(t.working).frames(SPIN, SPIN_MS) : div().text_color(r.code === 0 ? t.done : t.blocked).child(r.code === 0 ? "✓" : "✕"))
       .child(div().flex_1().child(r.status === "running" ? "Running…" : r.code === 0 ? "Done" : `Exit code ${r.code}`))
       .when(r.status !== "running", (el) => el.child(div().id(`run-x-${id}`).px(4).rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => onDismiss(cx)).child("✕"))))
