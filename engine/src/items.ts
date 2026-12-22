@@ -96,6 +96,9 @@ export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 /** started: when this engine first saw it (ms); a resumed process's tasks count from then. */
 export type Task = { id: string; type: string; description: string; started: number };
 
+/** A `detach` job this chat started; ended: when its log last changed. */
+export type Detached = { label: string; name: string; log: string; started: number; running: boolean; ended: number | null; code: number | null };
+
 export type State = {
   /** "claude" (Agent SDK), "agy" (Antigravity over ACP) or "codex" (Codex over ACP). */
   backend: string;
@@ -129,6 +132,7 @@ export type State = {
   related: Related[];
   /** Background shells and agents of the running process. */
   tasks: Task[];
+  detached: Detached[];
   /** GitHub PR links from gh pr commands in this chat. */
   prs: string[];
   repos: RepoChange[];

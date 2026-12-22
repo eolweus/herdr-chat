@@ -12,6 +12,7 @@ import { agentList, historyIndex } from "./src/agents";
 import { refreshLimits } from "./src/limits";
 import { refreshGemini } from "./src/agy-cache";
 import { processes } from "./src/memory";
+import { detachedJobs } from "./src/detached";
 import { CONTINUE, Running, cutOff } from "./src/running";
 import { relatedStore } from "./src/related";
 import { configuredName } from "./src/machine";
@@ -111,12 +112,15 @@ for (const hostname of HOSTS) {
   });
 }
 
-// Only chats a pane is showing; the panel's Memory section reads it.
+// Only chats a pane is showing; the panel's Memory and Detached jobs sections read it.
 setInterval(async () => {
-  const live = [...sessions.values()].filter((s) => s.pid && s.clients.size);
-  if (!live.length) return;
+  const shown = [...sessions.values()].filter((s) => s.clients.size);
+  if (!shown.length) return;
   const procs = await processes().catch(() => null);
-  if (procs) for (const s of live) s.measure(procs);
+  if (!procs) return;
+  for (const s of shown) if (s.pid) s.measure(procs);
+  const jobs = detachedJobs(procs);
+  for (const s of shown) s.showDetached(jobs.get(s.key) ?? []);
 }, 10_000);
 
 // A stalled event loop shows as lag; the hourly line shows it was still alive.
