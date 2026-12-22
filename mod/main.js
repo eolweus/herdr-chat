@@ -303,7 +303,7 @@ export default class HerdrChat extends View {
       model: s.model, mode: s.mode, context: s.context, related: this.related(), title: s.title ?? null, handoffTitle: this.handoff?.title ?? null, boardName: this.handoff?.name ?? null,
       tasks: (s.tasks ?? []).map((k) => ({ id: k.id, type: k.type, description: k.description, started: k.started ?? null })), todos: s.todos ?? [], goal: s.goal ?? null, turnDiff: s.turnDiff ?? null,
     };
-    details.set(this.key, { usage: s.usage ?? null, outputs: this.outputs(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null });
+    details.set(this.key, { usage: s.usage ?? null, outputs: this.outputs(), mcp: s.mcp ?? [], remote: s.remote ?? null, canRemote: this.has("remote"), remotePending: this.remotePending, tasks: s.tasks ?? [], detached: s.detached ?? [], prs: s.prs ?? [], repos: s.repos ?? [], memory: s.memory ?? null });
     const json = JSON.stringify(data);
     if (json === this.published && shared("herdr-chat:chats")?.[this.pane]?.key === this.key) return;
     this.published = json;
