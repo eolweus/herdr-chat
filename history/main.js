@@ -66,7 +66,8 @@ export default class ChatHistory extends View {
     this.agents = new Set();
     this.saved = null;
     this.repo = null;
-    this.automated = false;
+    this.scheduled = false;
+    this.job = null;
     this.results = new Map();
     this.query = "";
     this.asked = 0;
@@ -83,6 +84,7 @@ export default class ChatHistory extends View {
     cx.timer.after(150, () => this.search.focus());
     cx.bind_keys([{ keystroke: "tab", action: "chat-history-machine", context: "ChatHistory > Input" }]);
     if (checking()) return;
+    if (props?.scheduled) this.scheduled = true;
     if (props?.machine !== undefined) this.only = new Set([props.machine === "local" ? "" : props.machine ?? ""]);
     this.loadFilters(props?.machine === undefined, cx);
     cx.timer.every(5000, (cx) => { this.sync(cx); cx.notify(); });
@@ -181,9 +183,10 @@ export default class ChatHistory extends View {
     cx.notify();
   }
 
-  // Unattended runs (friction triage, digests, routines) are left out unless this is on.
-  toggleAutomated(cx) {
-    this.automated = !this.automated;
+  // Runs of timers and routines (security triage, tool radar, digests) are left out of the rest and shown alone here.
+  toggleScheduled(cx) {
+    this.scheduled = !this.scheduled;
+    this.job = null;
     this.ask();
     cx.notify();
   }
@@ -211,7 +214,7 @@ export default class ChatHistory extends View {
     if (this.only.size && !this.only.has(name)) { link.state = "ready"; return; }
     link.id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     link.state = "searching";
-    const filters = { ...(this.repo && { repo: this.repo }), ...(this.automated && { automated: true }) };
+    const filters = { ...(this.repo && { repo: this.repo }), ...(this.scheduled && { automated: "only" }) };
     link.ws.write(JSON.stringify({ type: "history", id: link.id, q: this.query, ...(Object.keys(filters).length && { filters }) })).catch(() => {});
   }
 
@@ -223,7 +226,8 @@ export default class ChatHistory extends View {
   // Every machine's results in one ranked list; a chat moved between machines shows once, where it was last used.
   list() {
     const all = [...this.results.entries()].filter(([n]) => !this.only.size || this.only.has(n)).flatMap(([, l]) => l)
-      .filter((c) => !this.agents.size || this.agents.has(c.backend));
+      .filter((c) => !this.agents.size || this.agents.has(c.backend))
+      .filter((c) => !this.job || c.auto === this.job);
     const q = this.query.trim();
     const local = [...this.links.values()].some((l) => l.ws && l.ranked === false);
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -325,9 +329,14 @@ export default class ChatHistory extends View {
       h_flex().gap(4).items_center().child(icon(b, 11, t.dim)).child(AGENTS[b] ?? b).child(div().text_color(t.dim).child(String(k)))).on_click((e, cx) => this.toggleAgent(b, e.modifiers?.shift, cx))) : [];
     const repoChip = this.repo ? [chip("repo", true, false, h_flex().gap(5).items_center().child(`repo ${this.repo}`).child(div().text_color(t.dim).child("✕")))
       .on_click((_e, cx) => this.pickRepo(null, cx))] : [];
-    const autoChip = chip("automated", Boolean(this.automated), false, h_flex().gap(5).items_center().child("Automated runs"))
-      .tooltip("Friction triage, digests and other unattended runs; hidden unless this is on").on_click((_e, cx) => this.toggleAutomated(cx));
-    return h_flex().flex_wrap().gap(6).px(14).pt(8).items_center().children(machinesRow).children(repoChip).child(autoChip)
+    const autoChip = chip("scheduled", this.scheduled, false, h_flex().gap(5).items_center().child("Scheduled runs"))
+      .tooltip("Only the runs of timers and routines (security triage, tool radar, digests), which are left out otherwise").on_click((_e, cx) => this.toggleScheduled(cx));
+    const jobs = new Map();
+    if (this.scheduled) for (const [n, l] of this.results) if (!this.only.size || this.only.has(n)) for (const c of l) if (c.auto) jobs.set(c.auto, (jobs.get(c.auto) ?? 0) + 1);
+    const jobChips = [...jobs.entries()].sort((a, b) => b[1] - a[1]).map(([j, k]) => chip(`job-${j}`, this.job === j, Boolean(this.job) && this.job !== j,
+      h_flex().gap(5).items_center().child(j).child(div().text_color(t.dim).child(String(k))))
+      .on_click((_e, cx) => { this.job = this.job === j ? null : j; this.at = 0; cx.notify(); }));
+    return h_flex().flex_wrap().gap(6).px(14).pt(8).items_center().children(machinesRow).children(repoChip).child(autoChip).children(jobChips)
       .when(agentsRow.length > 0, (e) => e.child(div().w(1).h(14).bg(t.input)).children(agentsRow));
   }
 
