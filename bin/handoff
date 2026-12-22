@@ -7,7 +7,7 @@
 
   handoff post --to <machine>[/agent|workspace] [--name N] [--project P] [--worktree B [--base REF] [--bundle]]
              [--repo owner/repo] [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
-             [--space <space id or reference>]
+             [--space <space id or reference> | --space new]
              [--may-push] [--self-close] [BODY|-]
   handoff post [--job ID] "@name … #12"      a post to this chat's board; it wakes only the @names it starts with
   handoff board [--since N | --seq N | --all] [--job ID]
@@ -65,6 +65,8 @@ MSG_FIELDS = ("id", "from", "to", "title", "project", "worktree", "re", "result"
 def space_id(value):
     if not value:
         return None
+    if value == "new":
+        return "new"
     found = re.search(r"\bsp[0-9a-f]{8,64}\b", value)
     if not found:
         sys.exit("handoff: --space takes a space's id or its reference (Copy reference on the space in the sidebar)")
@@ -1132,7 +1134,7 @@ def main():
     s.add_argument("--backend", choices=["claude", "agy", "codex"],
                    help="the agent that runs it")
     s.add_argument("--model", help="a model the agent offers on that machine (see handoff agents); otherwise its default")
-    s.add_argument("--space", help="a space's id, or its whole reference (Copy reference on the space): the chat opens as a tab there")
+    s.add_argument("--space", help="a space's id, or its whole reference (Copy reference on the space): the chat opens as a tab there; new: in a space of its own")
     s.add_argument("body", nargs="?")
     s.set_defaults(fn=cmd_post)
     s = sub.add_parser("send", help="a message straight into another chat, with no board and nothing to reply to")

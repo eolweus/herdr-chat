@@ -28,8 +28,8 @@ export const NAME = /^[a-z][a-z0-9-]{0,23}$/;
 export const CHAT_ADDR = /^[\w.-]{1,64}\/chat:([\w.:-]{1,100})$/;
 const BACKEND = /^[a-z]{1,20}$/;
 const MODEL = /^[\w.:\[\]-]{1,80}$/;
-// A Herdr space id, from a space reference; the app opens the handoff's chat there.
-export const SPACE = /^sp[0-9a-f]{8,64}$/;
+// A Herdr space id, from a space reference; the app opens the handoff's chat there. "new": a space of its own.
+export const SPACE = /^(?:sp[0-9a-f]{8,64}|new)$/;
 
 export type File = { name: string; hash: string; size: number };
 export type Msg = {
