@@ -6,6 +6,7 @@ import { spinner } from "./spin.js";
 const LANG = {
   ts: "js", tsx: "js", typescript: "js", javascript: "js", jsx: "js", mjs: "js", cjs: "js",
   sh: "bash", shell: "bash", zsh: "bash", console: "bash", shellscript: "bash",
+  output: "bash", log: "bash",
   py: "python", rs: "rust", yml: "yaml", toml: "yaml", jsonc: "json", md: "markdown", golang: "go",
 };
 

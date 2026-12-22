@@ -17,7 +17,7 @@ import { Panel } from "./panel.js";
 import { FileView } from "./fileview.js";
 import { elicitationCard, elicitMethods, permissionCard, questionCard, questionMethods } from "./cards.js";
 import { composer, RUN_TAG, isRunOutput } from "./composer.js";
-import { handoffCard, handoffStrip, isHandoffPost, loadKickoffs } from "./handoff.js";
+import { chatMessage, handoffCard, handoffStrip, isHandoffPost, loadKickoffs, messageMarkdown } from "./handoff.js";
 import { details, setChat, sweepChats } from "./chats.js";
 import { moveChat } from "./move.js";
 import { McpDialog } from "./mcp.js";
@@ -819,6 +819,8 @@ export default class HerdrChat extends View {
     const t = theme();
     if (item.kind === "text") this.codes.prepareText(item.id, item.text, t);
     if (item.kind === "user") agentMessages(item.text)?.forEach((m, i) => this.codes.prepareText(`${item.id}:agent${i}`, m.body, t));
+    const dm = chatMessage(item);
+    if (dm) this.codes.prepareText(`message-${item.id}`, messageMarkdown(dm), t);
     if (item.kind === "permission") {
       if (item.detail) this.codes.prepare(`detail:${item.id}`, this.detailLang(item.tool), item.detail, t);
       if (item.plan) this.codes.prepareText(item.id, item.plan, t);

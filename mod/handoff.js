@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import { markdown } from "./markdown.js";
 import { openFile } from "./filelinks.js";
-import { exec, machines, notify, panes, run, setShared, shared, spaces } from "herdr";
+import { exec, machines, notify, panes, run, settings, setShared, shared, spaces } from "herdr";
 import { post } from "./engine.js";
 import { chatSnapshot } from "./chats.js";
 import { openBoardTab } from "./boardview.js";
@@ -369,13 +369,43 @@ export function chatMessage(item) {
   return { machine, sender: rest.join("/"), title: m[2] ?? null, body: m[3].trim(), files: m[4] ?? null, filesAt: m[5] ?? null };
 }
 
+// Older detach sent the log tail as bare lines, which markdown runs together; fence those too.
+const JOB = /^Detached job (\S+) finished with exit (\d+)\.\s+Log: (\S+)\s*\n([\s\S]*)$/;
+const EXIT_LINE = /^\[[\d-]+ [\d:]+\] exit \d+$/;
+
+export function detachedJob(body) {
+  const m = body.match(JOB);
+  if (!m) return null;
+  let rest = m[4].trim();
+  if (!/^(```|~~~)/.test(rest)) rest = "~~~~output\n" + rest.split("\n").filter((l) => !EXIT_LINE.test(l)).join("\n") + "\n~~~~";
+  return { name: m[1], code: Number(m[2]), log: m[3], rest };
+}
+
+export const messageMarkdown = (msg) => detachedJob(msg.body)?.rest ?? msg.body;
+
+function jobHeader(id, job, machine, t, view) {
+  const ok = job.code === 0;
+  const c = ok ? t.done : t.blocked;
+  return h_flex().gap(8).items_center().min_w(0).text_size(12.5)
+    .child(div().flex_none().font_bold().text_color(c).child(ok ? "✓" : "✕"))
+    .child(div().flex_none().font_semibold().text_color(t.foreground).font_family(settings().font_family).child(job.name))
+    .child(chip(ok ? "exit 0" : `exit ${job.code}`, c))
+    .child(div().flex_1())
+    .child(div().id(`job-log-${id}`).flex_none().text_size(11.5).text_color(t.dim).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground)).tooltip(`Open ${job.log}`)
+      .on_click((_e, cx) => { cx.stop_propagation(); openFile(cx, job.log, machine, { beside: view.pane }); })
+      .child("Open log"));
+}
+
 export function messageRow(item, msg, t, view) {
+  const job = detachedJob(msg.body);
   return v_flex().id(`message-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(HANDOFF)
     .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
       .child(div().flex_none().font_bold().text_color(HANDOFF).child("✉"))
-      .child(div().flex_none().font_semibold().text_color(HANDOFF).child("Message from"))
+      .child(div().flex_none().font_semibold().text_color(HANDOFF).child(job ? "Job finished on" : "Message from"))
       .child(chip(msg.machine, color(msg.machine, t)))
       .child(chatLink(`message-from-${item.id}`, msg.machine, msg.sender, msg.title, "›", t, view)))
-    .child(markdown(`message-${item.id}`, msg.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
+    .when(Boolean(job), (el) => el.child(jobHeader(item.id, job, msg.machine, t, view)))
+    .child(markdown(`message-${item.id}`, (job ? job.rest : msg.body) || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
     .when(Boolean(msg.files), (el) => el.child(attachments(item, msg, t, view)));
 }
