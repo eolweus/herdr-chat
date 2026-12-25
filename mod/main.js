@@ -795,7 +795,8 @@ export default class HerdrChat extends View {
     this.publish();
     this.publishPane();
     if (was && !next.busy && !this.visible()) {
-      notify({ title: `${this.agent()} finished`, body: tilde(this.cwd, this.home), level: "success", action: this.focusAction() });
+      const reply = this.items.findLast((i) => i.kind === "text")?.text.split("\n").find((l) => l.trim() && !l.startsWith("```"));
+      notify({ title: this.alertTitle("finished"), body: reply?.replace(/[*_`#>]+/g, "").trim().slice(0, 140) || tilde(this.cwd, this.home), level: "success", action: this.focusAction() });
     }
   }
 
@@ -973,11 +974,16 @@ export default class HerdrChat extends View {
     return this.pane ? { name: "pane.focus", args: { pane: this.pane } } : undefined;
   }
 
+  alertTitle(what) {
+    const chat = this.handoff?.title ?? this.state.title;
+    return chat ? `${chat.length > 48 ? `${chat.slice(0, 47)}…` : chat} ${what}` : `${this.agent()} ${what}`;
+  }
+
   alert(item) {
     if (this.visible()) return;
     if (item.kind === "elicitation") return notify({ title: `${item.label} needs your input`, body: item.title ?? item.message, level: "warning", action: this.focusAction() });
     const body = item.kind === "question" ? item.questions[0]?.question ?? "" : `${item.tool}${item.meta ? ` · ${item.meta}` : ""}`;
-    notify({ title: item.kind === "question" ? `${this.agent()} has a question` : `${this.agent()} needs permission`, body, level: "warning", action: this.focusAction() });
+    notify({ title: this.alertTitle(item.kind === "question" ? "has a question" : "needs permission"), body, level: "warning", action: this.focusAction() });
   }
 
   pending() {
