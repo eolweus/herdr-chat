@@ -11,6 +11,7 @@ const LANG = {
 };
 
 const LINE = 20;
+const WIDE = 420;
 
 export const language = (lang) => LANG[lang] ?? lang ?? "";
 
@@ -56,7 +57,9 @@ function table(id, src, t, size, onLink) {
   const n = head.length;
   const rows = [head, ...body].map((r) => Array.from({ length: n }, (_, k) => r[k] ?? ""));
   const weight = Array.from({ length: n }, (_, k) => Math.min(60, Math.max(6, ...rows.map((r) => r[k].length))));
-  return v_flex().id(id).w_full().rounded(8).border_1().border_color(t.border).overflow_hidden()
+  // Room for about two words a column; a pane narrower than that scrolls the table instead of squeezing it.
+  const min = weight.reduce((sum, w) => sum + Math.min(w, 14) * 7 + 20, 0);
+  const grid = v_flex().w_full().min_w(min)
     .children(rows.map((r, ri) => h_flex().w_full().items_start()
       .when(ri > 0, (el) => el.border_t_1().border_color(t.border))
       .when(ri === 0, (el) => el.bg(t.raised).font_semibold())
@@ -64,6 +67,8 @@ function table(id, src, t, size, onLink) {
         .when(k > 0, (el) => el.border_l_1().border_color(t.border))
         .child(TextView.markdown(`${id}:${ri}:${k}`, c || " ").selectable(true).text_size(size - 1).w_full()
           .map((el) => onLink ? el.on_link_click(onLink) : el))))));
+  const box = div().id(id).w_full().rounded(8).border_1().border_color(t.border);
+  return (min > WIDE ? box.overflow_x_scroll() : box.overflow_hidden()).child(grid);
 }
 
 // Splits fenced code out of markdown; an unclosed fence (still streaming) is marked open.
