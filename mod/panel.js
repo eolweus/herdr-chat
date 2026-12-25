@@ -26,6 +26,20 @@ behind=0; [ -n "$base" ] && [ "$b" != "$base" ] && behind=$(git rev-list --count
 up=$(git rev-parse -q --verify '@{u}' 2>/dev/null); pull=0; [ -n "$up" ] && pull=$(git rev-list --count HEAD..'@{u}')
 printf '%s\n' "$b" "$base" "$behind" "$(git rev-parse HEAD)" "$up" "$pull"`;
 
+// What a chat changed in a repo since it first touched it, committed or not, so merged and pushed work still counts. A worktree's
+// branch starts where it left the default branch. The Changes tab works its base out the same way.
+const STAT_SH = `cd "$1" || exit 1
+d=$(git symbolic-ref -q --short refs/remotes/origin/HEAD)
+[ -n "$d" ] || for c in origin/main origin/master main master; do git rev-parse -q --verify "$c^{commit}" >/dev/null && d=$c && break; done
+h=$(git rev-parse -q --verify HEAD); m=; [ -n "$d" ] && m=$(git merge-base HEAD "$d" 2>/dev/null)
+b=$(git rev-list -1 --first-parent --before="$2" HEAD 2>/dev/null)
+[ "$3" = 1 ] && [ -n "$m" ] && [ "$m" != "$h" ] && { [ -z "$b" ] || git merge-base --is-ancestor "$b" "$m"; } && b=$m
+[ -n "$b" ] || b=$(git hash-object -t tree /dev/null)
+git --no-optional-locks -c core.fsmonitor=false diff --numstat -z --no-renames --no-ext-diff "$b" || exit 1
+printf '\\1'
+git --no-optional-locks ls-files -o --exclude-standard -z`;
+const STAT_MS = 15000;
+
 function checks(rollup) {
   const states = (rollup ?? []).map((c) => (c.conclusion || c.state || c.status || "").toUpperCase());
   if (!states.length) return null;
@@ -61,6 +75,7 @@ export class Panel {
     this.terms = new Map();
     this.prs = new Map();
     this.branches = new Map();
+    this.stats = new Map();
     cx.timer.every(3000, () => this.poll());
     // Also redraws each second while tasks run, for their timers.
     cx.timer.every(TASK_POLL_MS, async (cx) => {
@@ -171,6 +186,42 @@ export class Panel {
         .finally(() => { next.busy = false; next.at = Date.now(); this.cx.notify(); });
     }
     return c?.data ?? null;
+  }
+
+  // null until git answered; a repo from an engine that doesn't say what the chat changed there keeps the edits' own counts.
+  changed(r, machine, chat) {
+    if (!r.paths) return r;
+    const key = `${chat}:${machine ?? ""}:${r.root}`;
+    const want = JSON.stringify([r.since, r.whole, r.paths]);
+    const c = this.stats.get(key);
+    if (!c || (!c.busy && (c.want !== want || Date.now() - c.at > STAT_MS))) {
+      const next = { data: c?.data ?? null, want, at: Date.now(), busy: true };
+      this.stats.set(key, next);
+      exec("sh", ["-c", STAT_SH, "sh", r.root, new Date(r.since ?? Date.now()).toISOString(), r.whole ? "1" : "0"], { ...(machine ? { on: machine } : {}), timeout: 30000 })
+        .then((out) => {
+          if (out.code !== 0) return void (next.data = { files: 0, add: 0, del: 0 });
+          const [tracked, fresh] = out.stdout.split("\x01"), paths = new Set(r.paths);
+          const rows = tracked.split("\0").filter(Boolean).map((l) => { const [add, del, ...p] = l.split("\t"); return { add: +add || 0, del: +del || 0, path: p.join("\t") }; })
+            .concat((fresh ?? "").split("\0").filter(Boolean).map((path) => ({ add: 0, del: 0, path })))
+            .filter((x) => r.whole || paths.has(x.path));
+          next.data = { files: rows.length, add: rows.reduce((n, x) => n + x.add, 0), del: rows.reduce((n, x) => n + x.del, 0) };
+        })
+        .catch(() => {})
+        .finally(() => { next.busy = false; next.at = Date.now(); this.cx.notify(); });
+    }
+    return c?.data ?? null;
+  }
+
+  // The Changes tab follows the focused pane, which isn't always the chat this panel shows.
+  openChanges(a, r) {
+    const f = focused(), ps = panes(), live = new Set(ps.map((p) => p.pane));
+    const pins = Object.fromEntries(Object.entries(shared("changes-work:pins") ?? {}).filter(([pane]) => live.has(pane)));
+    const pin = { root: r.root, on: machineOf(a.machine), scope: r.paths ? "chat" : "uncommitted" };
+    if (a.pane) pins[a.pane] = pin;
+    if (f?.pane && f.pane !== a.pane) pins[f.pane] = { ...pin, chat: a.pane ?? null, cwd: ps.find((p) => p.pane === f.pane)?.cwd ?? null };
+    setShared("changes-work:pins", pins);
+    run("layout.select", { stack: "panel-body", child: "changes" });
+    run("layout.show", { id: "panel" });
   }
 
   render() {
@@ -297,14 +348,15 @@ export class Panel {
       { extra: rel.length ? div().text_size(12).text_color(t.dim).child(String(rel.length)) : null }) : null;
     const prs = (a.prs ?? []).map((url) => ({ url, repo: url.split("/").slice(3, 5).join("/"), d: this.pr(url) })).filter((p) => p.d)
       .sort((x, y) => (x.d.state !== "OPEN") - (y.d.state !== "OPEN"));
-    const repos = (a.repos ?? []).filter((r) => !prs.some((p) => p.repo === r.remote && p.d.state === "OPEN"));
+    const repos = (a.repos ?? []).filter((r) => !prs.some((p) => p.repo === r.remote && p.d.state === "OPEN"))
+      .map((r) => ({ ...r, now: this.changed(r, machineOf(a.machine), a.key) })).filter((r) => !r.now || r.now.files);
     const pill = (text, c) => div().flex_none().px(5).h(14).rounded(7).flex().items_center().bg(c + "26").text_color(c).text_size(10).font_semibold().child(text);
     const on = machineOf(a.machine);
     const behindPill = (b) => (b?.behind ? pill(`${b.behind} behind ${b.base}`, t.working) : null);
     // The PR's head is neither what's checked out nor what was last fetched, or it was fetched and not pulled.
     const newOnPr = (b, d) => Boolean(b && d.headRefOid && b.branch === d.headRefName
       && (b.pull > 0 || (d.headRefOid !== b.head && d.headRefOid !== b.up)));
-    const withPills = (el, ...ps) => h_flex().gap(6).items_center().flex_wrap().child(el).children(ps.filter(Boolean));
+    const withPills = (el, ...ps) => h_flex().gap(6).items_center().flex_wrap().when(Boolean(el), (x) => x.child(el)).children(ps.filter(Boolean));
     const lines = (add, del, rest) => h_flex().gap(6).text_size(11.5)
       .when(Boolean(rest), (el) => el.child(div().text_color(t.dim).child(rest)))
       .child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`));
@@ -347,12 +399,8 @@ export class Panel {
     const changes = prs.length || repos.length ? section("changes", "Changes", () => body()
       .children([...groups].map(([repo, items], gi) => group(repo, items, gi)))
       .children(repos.map((r, i) => change(`repo-${i}`, "square-diff", t.dim, r.name,
-        withPills(lines(r.add, r.del, `${r.files} ${r.files === 1 ? "file" : "files"}`), behindPill(this.branch(r.root, on))), null,
-        () => {
-          setShared("changes-work:pin", { pane: a.pane ?? null, root: r.root, on: a.machine ?? null });
-          run("layout.select", { stack: "panel-body", child: "changes" });
-          run("layout.show", { id: "panel" });
-        })))) : null;
+        withPills(r.now ? lines(r.now.add, r.now.del, `${r.now.files} ${r.now.files === 1 ? "file" : "files"}`) : null, behindPill(this.branch(r.root, on))), null,
+        () => this.openChanges(a, r))))) : null;
     const count = (n) => div().text_size(12).text_color(t.dim).child(String(n));
     this.timing = Boolean(a.tasks?.some((k) => k.started) || a.detached?.length);
     const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => v_flex().w_full()
