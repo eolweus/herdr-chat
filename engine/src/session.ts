@@ -8,6 +8,7 @@ import { describe } from "./tools";
 import { beforeCompacts, prLinks, savedImages } from "./history";
 import { refreshLimits } from "./limits";
 import { SideChat } from "./side";
+import { openElsewhere } from "./elsewhere";
 import { ChatSession, changesOf, firstOf, label, type Decision, type Priority } from "./chat";
 import { agyModels, claudeModels, saveClaudeModels } from "./agy-cache";
 import { codexModels } from "./codex-cache";
@@ -278,8 +279,23 @@ export class Session extends ChatSession {
     if (!this.q) this.start();
   }
 
+  // Two processes on one conversation can't see each other's messages, and the transcript forks between them.
+  private elsewhere() {
+    const id = this.state.session;
+    if (!id) return;
+    openElsewhere(id).then((found) => {
+      for (const { pid, where } of found) {
+        const notice = `elsewhere:${pid}`;
+        if (this.n.get(notice)) continue;
+        this.n.upsert({ id: notice, kind: "notice", level: "warning", text: `This conversation is also open in ${where}. Neither sees what's sent in the other, so close one or fork it.` });
+        this.schedule();
+      }
+    }).catch(() => {});
+  }
+
   protected start() {
     this.makeRoom();
+    this.elsewhere();
     running.add(this);
     const q = query({
       prompt: this.box.iter,
