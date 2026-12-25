@@ -27,6 +27,8 @@ export function ago(at) {
   return n(Math.floor(s / 31557600), "year");
 }
 
+const thought = (i) => (i?.tokens ? ` · ${i.tokens >= 1000 ? `${(i.tokens / 1000).toFixed(1)}k` : i.tokens} tokens` : "");
+
 const row = () => v_flex().w_full().px(22).py(5);
 
 const clock = (ms) => {
@@ -160,7 +162,7 @@ export function textRow(item, t, view) {
 
 export function thinkingRow(item, t, view) {
   const open = view.expanded.has(item.id);
-  const label = item.streaming ? "Thinking" : item.ms ? `Thought for ${seconds(item.ms)}` : "Thought";
+  const label = (item.streaming ? "Thinking" : item.ms ? `Thought for ${seconds(item.ms)}` : "Thought") + thought(item);
   return row().child(
     h_flex().id(`think-${item.id}`).gap(6).items_center().text_size(12.5).text_color(t.dim)
       .when(Boolean(item.text), (el) => el.cursor_pointer().hover((s) => s.text_color(t.muted)).on_click((_e, cx) => view.toggle(item.id, cx)))
@@ -377,7 +379,7 @@ export function groupRow(group, t, view, children) {
       const bits = [{ text: p.text, color: null }, ...tail];
       bits[bits.length - 1].text += comma;
       return bits.map((b) => div().flex_none().when(Boolean(b.color), (el) => el.text_color(b.color)).child(b.text));
-    }) : skipped ? [] : [div().child(thinking ? "Thinking" : "Thought")])
+    }) : skipped ? [] : [div().child(thinking ? `Thinking${thought(thinking)}` : "Thought")])
     .child(div().flex_none().text_size(12).child(open ? "⌄" : "›"))
     .when(Boolean(running), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${running.verb}${label(running) ? ` ${label(running)}` : ""}…`)))
     .when(!running, (el) => el.child(div().flex_1()))

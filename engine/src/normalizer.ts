@@ -191,6 +191,12 @@ export class Normalizer {
       case "api_retry":
         if (msg.usage_limit?.resets_at) return this.upsert({ id: `usage-wait:${msg.usage_limit.resets_at}`, kind: "notice", level: "warning", text: usageWait(msg.usage_limit) });
         return this.notice("warning", `API error, retrying (attempt ${msg.attempt ?? "?"})`);
+      case "thinking_tokens": {
+        const t = [...this.blocks.values()].findLast((i) => i.kind === "thinking" && i.streaming);
+        if (t?.kind !== "thinking") return;
+        t.tokens = msg.estimated_tokens;
+        return this.touch(t);
+      }
       case "task_started":
         if (msg.tool_use_id) this.taskCalls.set(msg.task_id, msg.tool_use_id);
         if (msg.task_type !== "mcp_task" || !msg.tool_use_id) return;

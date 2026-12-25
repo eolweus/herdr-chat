@@ -16,7 +16,7 @@ export type Item =
   | { id: string; kind: "user"; text: string; images: Image[] }
   /** aborted: the stream broke before the reply finished, so it may end mid-word. */
   | { id: string; kind: "text"; text: string; streaming: boolean; aborted?: boolean }
-  | { id: string; kind: "thinking"; text: string; streaming: boolean; ms?: number }
+  | { id: string; kind: "thinking"; text: string; streaming: boolean; ms?: number; tokens?: number }
   | {
       id: string;
       kind: "tool";

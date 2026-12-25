@@ -499,3 +499,17 @@ group("prompt cache", () => {
     expect(n.state.cache).toBeNull();
   });
 });
+
+group("thinking tokens", () => {
+  test("the running count lands on the block being thought, and stays when it ends", () => {
+    const n = new Normalizer(cwd);
+    const ev = (event: Record<string, unknown>) => n.feed({ type: "stream_event", event });
+    n.feed({ type: "system", subtype: "thinking_tokens", estimated_tokens: 10 });
+    ev({ type: "message_start", message: { id: "m1" } });
+    ev({ type: "content_block_start", index: 0, content_block: { type: "thinking" } });
+    n.feed({ type: "system", subtype: "thinking_tokens", estimated_tokens: 300 });
+    ev({ type: "content_block_stop", index: 0 });
+    n.feed({ type: "system", subtype: "thinking_tokens", estimated_tokens: 999 });
+    expect(n.items).toMatchObject([{ kind: "thinking", tokens: 300, streaming: false }]);
+  });
+});
