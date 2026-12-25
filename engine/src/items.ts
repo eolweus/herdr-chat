@@ -45,6 +45,8 @@ export type Item =
       state: "pending" | "allowed" | "denied" | "withdrawn";
       /** The screening model's verdict, for handoff chats on backends without auto mode's checks. */
       screen?: { ok: boolean; reason?: string };
+      /** Set when the person didn't start the turn: a message from elsewhere did, or Claude carried on by itself. */
+      unprompted?: "message" | "self";
     }
   | {
       id: string;

@@ -542,3 +542,29 @@ group("Claude goals", () => {
     expect(n.state.goal).toBeNull();
   });
 });
+
+group("who prompted a permission", () => {
+  const card = (setup: (s: any) => void) => {
+    const s = new Session("k", "/p", null, () => {}) as any;
+    s.q = {};
+    s.n.setState({ busy: true });
+    s.usage = s.mcp = s.title = async () => {};
+    setup(s);
+    s.ask("Bash", { command: "ls" }, "t1");
+    const item = s.n.get("perm:t1");
+    s.pending.clear();
+    return item.unprompted;
+  };
+
+  test("nothing is said when the person wrote last", () => {
+    expect(card((s) => { s.prompt("a", []); s.prompt("b", [], undefined, undefined, true); })).toBeUndefined();
+  });
+
+  test("a message from elsewhere is named", () => {
+    expect(card((s) => { s.prompt("a", [], undefined, undefined, true); s.prompt("b", []); })).toBe("message");
+  });
+
+  test("a turn Claude starts after the last one ended is its own", () => {
+    expect(card((s) => { s.asker = "you"; s.state.suggestions = false; s.q = null; s.receive({ type: "result", subtype: "success" }); })).toBe("self");
+  });
+});

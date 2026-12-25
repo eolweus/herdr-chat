@@ -19,6 +19,11 @@ function card(t, pending) {
 
 const settled = (text, t) => div().text_size(12).text_color(t.dim).child(text);
 
+const UNPROMPTED = {
+  message: "The last message here came from another chat or a script, not from you.",
+  self: "Claude is continuing on its own, without a new message from you.",
+};
+
 export function permissionCard(item, t, view) {
   const pending = item.state === "pending";
   if (!pending && !item.plan) {
@@ -33,6 +38,7 @@ export function permissionCard(item, t, view) {
     .child(h_flex().gap(8).items_baseline().min_w(0)
       .child(div().flex_none().text_size(13.5).font_semibold().child(title))
       .when(Boolean(item.meta), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(item.meta))))
+    .when(pending && Boolean(UNPROMPTED[item.unprompted]), (el) => el.child(div().text_size(12).text_color(t.working).child(UNPROMPTED[item.unprompted])))
     .when(Boolean(item.screen && !item.screen.ok), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(`The screen asks you: ${item.screen.reason}`)))
     .when(Boolean(item.plan), (el) => el.child(div().max_h(420).overflow_hidden().child(markdown(item.id, item.plan, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))))
     .when(Boolean(item.detail) && ["Edit", "MultiEdit", "Write"].includes(item.tool), (el) => el.child(diffBlock(item.detail, t, view.mono, 24)))

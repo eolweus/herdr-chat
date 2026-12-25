@@ -66,6 +66,7 @@ export class Session extends ChatSession {
   // Handed to the CLI while a turn ran, and not yet picked up by one.
   private waiting = new Map<string, Waiting>();
   private suggests = false;
+  private asker: "you" | "message" | "self" = "you";
   private options: { permissionMode?: string; model?: string; effort?: string; flags?: Record<string, unknown> } = {};
   readonly backend: string = "claude";
 
@@ -211,6 +212,7 @@ export class Session extends ChatSession {
   // While a turn runs, the CLI takes "next" in at its next tool result and holds "later" for a turn of its own.
   prompt(text: string, images: Image[], id?: string, priority?: Priority, human?: boolean) {
     const entry = { id: id && UUID.test(id) && !this.n.get(id) ? id : randomUUID(), text, images, human };
+    this.asker = human ? "you" : "message";
     if (!this.state.busy || !this.q) return this.send(entry);
     // The CLI withdraws an open question when a message arrives, so one not typed by the person (a handoff report) waits for the answer.
     if (!human && this.pending.size) {
@@ -383,8 +385,9 @@ export class Session extends ChatSession {
       this.rest();
       // The CLI starts a turn for what's still waiting right away.
       if (this.waiting.size) this.n.setState({ busy: true });
+      else this.asker = "self";
       // Claude Code suggests on its own once started with them on; turned on since, the engine asks.
-      else if (!this.suggests) this.suggestLater();
+      if (!this.waiting.size && !this.suggests) this.suggestLater();
     }
     if (msg.type === "prompt_suggestion" && this.state.suggestions && !this.state.busy) this.suggested(msg.suggestion);
     if (msg.type === "command_lifecycle" && msg.state !== "queued" && this.waiting.delete(msg.command_uuid)) this.changed();
@@ -520,6 +523,7 @@ export class Session extends ChatSession {
           id: `perm:${toolUseID}`, kind: "permission", tool, verb: d.running, meta: d.meta, detail: d.detail,
           plan: tool === "ExitPlanMode" ? String(input.plan ?? "") : undefined,
           remember: Boolean(suggestions?.length), state: "pending",
+          ...(this.asker !== "you" && { unprompted: this.asker }),
         };
         const row = this.n.get(toolUseID);
         if (row?.kind === "tool") { row.status = "waiting"; this.n.touch(row); }

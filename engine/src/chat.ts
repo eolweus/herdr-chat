@@ -473,7 +473,7 @@ export abstract class ChatSession {
     if (!p && (item?.kind === "question" || item?.kind === "permission") && item.state === "pending") {
       if (item.kind === "question" && a.answers) {
         Object.assign(item, { state: "answered", answers: a.answers });
-        this.prompt(["My answers to your earlier questions:", ...Object.entries(a.answers).map(([q, v]) => `"${q}" = "${v}"`)].join("\n"), []);
+        this.prompt(["My answers to your earlier questions:", ...Object.entries(a.answers).map(([q, v]) => `"${q}" = "${v}"`)].join("\n"), [], undefined, undefined, true);
       } else item.state = "withdrawn";
       this.n.touch(item);
       this.schedule();
