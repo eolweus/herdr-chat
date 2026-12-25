@@ -94,7 +94,7 @@ export class Session extends ChatSession {
       const later = await getSessionMessages(id, { dir: this.cwd, includeSystemMessages: true });
       for (const m of [...await beforeCompacts(id, later).catch(() => []), ...later]) this.n.feed({ ...m, isReplay: true });
       this.n.endTurn();
-      this.n.setState({ ...changesOf(this.n.items, this.linked), first: firstOf(this.n.items) });
+      this.n.setState({ ...changesOf(this.n.items, this.linked, this.cwd), first: firstOf(this.n.items) });
       this.linkPrs();
       this.dropImages(this.n.items.map((i) => i.id));
       // Panes get these in the snapshot; sent as updates too, each would be drawn on its own.
@@ -367,7 +367,7 @@ export class Session extends ChatSession {
     const linked = await prLinks(id).catch(() => [] as string[]);
     if (linked.join() === this.linked.join()) return;
     this.linked = linked;
-    this.n.setState(changesOf(this.n.items, linked));
+    this.n.setState(changesOf(this.n.items, linked, this.cwd));
     this.changed();
   }
 

@@ -355,6 +355,7 @@ export class Normalizer {
   }
 
   private described = new Map<string, Described>();
+  private at: number | null = null;
 
   private tool(id: string, name: string, input: Msg, parent?: string): ItemOf<"tool"> {
     const d = describe(name, input, this.cwd);
@@ -366,7 +367,7 @@ export class Normalizer {
       return existing;
     }
     if (name === "TodoWrite" && !parent) this.setState({ todos: todosOf(input.todos) });
-    const item: ItemOf<"tool"> = { id, kind: "tool", name, verb: d.running, meta: d.meta, detail: d.detail, path: d.path, status: "running", parent };
+    const item: ItemOf<"tool"> = { id, kind: "tool", name, verb: d.running, meta: d.meta, detail: d.detail, path: d.path, status: "running", parent, at: this.at ?? Date.now() };
     if (parent) {
       const p = this.byId.get(parent);
       if (p?.kind === "tool") { p.children = (p.children ?? 0) + 1; this.touch(p); }
@@ -377,6 +378,7 @@ export class Normalizer {
   private assistant(msg: Msg) {
     const m = msg.message;
     const parent = msg.parent_tool_use_id;
+    this.at = Date.parse(msg.timestamp) || null;
     if (parent) {
       for (const b of m.content ?? []) if (b.type === "tool_use") this.tool(b.id, b.name, b.input, parent);
       return;

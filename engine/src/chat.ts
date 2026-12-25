@@ -61,6 +61,7 @@ export const label = (name: string) => name.split(":").pop()!.replace(/^claude\.
 
 const EDITS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const edited = (i: Item) => i.kind === "tool" && i.status === "ok" && Boolean(i.path) && EDITS.includes(i.name);
+const ranShell = (i: Item) => i.kind === "tool" && i.name === "Bash" && i.status !== "running";
 const ghPr = (i: Item | undefined) => i?.kind === "tool" && i.name === "Bash" && /\bgh\s+pr\b/.test(i.detail ?? "");
 
 function outputsOf(items: Item[]): Output[] {
@@ -78,9 +79,9 @@ function outputsOf(items: Item[]): Output[] {
   return [...files.values()].reverse();
 }
 
-export const changesOf = (items: Item[], linked: string[]) => {
+export const changesOf = (items: Item[], linked: string[], cwd: string) => {
   const outputs = outputsOf(items);
-  return { outputs, repos: reposOf(outputs), prs: [...new Set([...linked, ...prsOf(items)])] };
+  return { outputs, repos: reposOf(items, outputs, edited, cwd), prs: [...new Set([...linked, ...prsOf(items)])] };
 };
 
 // A message that starts with quotes (the desktop app's reply format) is named by what follows them.
@@ -361,7 +362,7 @@ export abstract class ChatSession {
     const ids = [...this.n.dirty];
     this.n.dirty.clear();
     const changed = ids.map((id) => this.n.get(id));
-    if (changed.some((i) => i && (edited(i) || ghPr(i)))) this.n.setState(this.changes());
+    if (changed.some((i) => i && (edited(i) || ranShell(i) || ghPr(i)))) this.n.setState(this.changes());
     if (!this.state.first && changed.some((i) => i?.kind === "user")) this.n.setState({ first: firstOf(this.n.items) });
     for (const id of ids) {
       const item = this.n.get(id);
@@ -393,7 +394,7 @@ export abstract class ChatSession {
   }
 
   private changes() {
-    const c = changesOf(this.n.items, this.linked);
+    const c = changesOf(this.n.items, this.linked, this.cwd);
     const extra = this.extraOutputs().filter((o) => !c.outputs.some((x) => x.path === o.path));
     return { ...c, outputs: [...extra, ...c.outputs] };
   }

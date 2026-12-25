@@ -32,6 +32,8 @@ export type Item =
       children?: number;
       progress?: Progress;
       task?: BackgroundTask;
+      /** When it was called; only Claude's rows have it. */
+      at?: number;
     }
   | {
       id: string;
@@ -171,7 +173,9 @@ export type Memory = { mb: number; parts: { name: string; mb: number; procs: num
 
 export type Related = { path: string; machine: string | null };
 export type Output = { path: string; name: string; created: boolean; add: number; del: number };
-export type RepoChange = { root: string; name: string; remote: string | null; add: number; del: number; files: number };
+export type RepoChange = { root: string; name: string; remote: string | null; add: number; del: number; files: number;
+  /** When the chat first changed it (ms), and what it changed there: these paths, or the whole of a worktree it works in. */
+  since: number | null; paths: string[]; whole: boolean };
 
 export type Mcp = { name: string; label: string };
 export type McpServer = Mcp & {
