@@ -413,7 +413,10 @@ export class Panel {
       .child(div().text_size(12.5).text_color(g.status === "active" ? t.foreground : t.muted).child(g.objective))
       .when(Boolean(g.tokenBudget), (el) => el.child(h_flex().w_full().h(6).rounded(3).bg(t.raised).overflow_hidden()
         .child(div().h_full().bg(t.working).w(`${Math.min(100, Math.round((g.tokensUsed / g.tokenBudget) * 100))}%`))))
-      .child(div().text_size(12).text_color(t.dim).child(`${fmt(g.tokensUsed)} tokens${g.tokenBudget ? ` of ${fmt(g.tokenBudget)}` : ""} · /goal pause, resume or clear`)),
+      .child(div().text_size(12).text_color(t.dim).child(g.checks === undefined
+        ? `${fmt(g.tokensUsed)} tokens${g.tokenBudget ? ` of ${fmt(g.tokenBudget)}` : ""} · /goal pause, resume or clear`
+        : g.checks ? `Checked ${g.checks === 1 ? "once" : `${g.checks} times`}, not met yet` : "Checked when Claude next tries to stop"))
+      .when(Boolean(g.reason), (el) => el.child(div().text_size(12).text_color(t.muted).child(g.reason))),
       { extra: div().text_size(12).text_color(g.status === "active" ? t.working : t.dim).child(g.status) }) : null;
 
     const bd = a.key && !a.terminal ? boardFor(a.key, a.machine ?? null, () => this.cx?.notify()) : null;

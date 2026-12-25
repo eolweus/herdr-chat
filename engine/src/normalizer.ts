@@ -1,4 +1,4 @@
-import type { BackgroundTask, Image, Item, ItemOf, State } from "./items";
+import type { BackgroundTask, Goal, Image, Item, ItemOf, State } from "./items";
 import { describe, type Described } from "./tools";
 import { CAPS } from "./caps";
 
@@ -56,6 +56,8 @@ export function commandsOf(list: Msg[] | undefined) {
 
 export const todosOf = (list: unknown): State["todos"] =>
   (Array.isArray(list) ? list : []).map((t: Msg) => ({ content: String(t.content ?? t.title ?? ""), status: String(t.status ?? "pending") }));
+
+const claudeGoal = (objective: string): Goal => ({ objective, status: "active", tokensUsed: null, tokenBudget: null, checks: 0 });
 
 export function newState(): State {
   return { backend: "claude", caps: CAPS.claude!, busy: false, status: null, mode: "default", model: "", context: { used: 0, max: 0 }, cache: null, queue: [], session: null, usage: null, commands: [], models: [], modes: null, mcp: [], remote: null, title: null, effort: null, worktree: false, ultracode: false, fast: false, outputs: [], related: [], tasks: [], detached: [], prs: [], repos: [], first: null, memory: null, running: false, cleared: null, todos: [], suggestions: false, suggestion: null, goal: null, turnDiff: null };
@@ -380,6 +382,10 @@ export class Normalizer {
       return;
     }
     if (!msg.isReplay) this.context(m.usage);
+    if (!msg.isReplay && m.model === "<synthetic>") {
+      const objective = textOf(m.content).match(/^Goal set: (.+)$/s)?.[1];
+      if (objective) this.setState({ goal: claudeGoal(objective) });
+    }
     if (this.turn) Object.assign(this.turn, { reply: true, at: Date.parse(msg.timestamp) || Date.now() });
     const list = this.streamed.get(m.id) ?? [];
     let last: Item | null = null;
@@ -419,7 +425,16 @@ export class Normalizer {
     if (m.stop_reason === "refusal") this.refused("");
   }
 
+  // The CLI has an active_goal message in its types but doesn't send it over the SDK, so the goal is read from what it says.
+  private goalCheck(msg: Msg) {
+    const [, condition, reason] = textOf(msg.message?.content).match(/^Stop hook feedback:\n\[(.*)\]: (.*)$/s) ?? [];
+    if (!condition) return;
+    const g = this.state.goal;
+    this.setState({ goal: { ...claudeGoal(condition), checks: (g?.objective === condition ? g.checks ?? 0 : 0) + 1, reason } });
+  }
+
   private user(msg: Msg) {
+    if (msg.goal_not_met && !msg.isReplay) this.goalCheck(msg);
     // Skill bodies and command expansions Claude Code adds itself, not what the person typed.
     if (msg.isSynthetic || msg.isMeta || msg.is_meta) return;
     if (msg.isCompactSummary) return msg.isReplay ? this.notice("info", "Compacted the conversation") : undefined;
@@ -481,6 +496,9 @@ export class Normalizer {
   private result(msg: Msg) {
     const max = Object.values(msg.modelUsage ?? {}).map((u: any) => u.contextWindow ?? 0).reduce((a, b) => Math.max(a, b), 0);
     this.setState({ busy: false, status: null, context: { ...this.state.context, max: max || this.state.context.max } });
+    // A turn only completes once its goal is met or hits its limit; an interrupted one keeps the goal, though it's a "success" too.
+    const goalOver = msg.local_command ? /^(Goal cleared|No goal set)/.test(msg.result ?? "") : msg.terminal_reason === "completed";
+    if (this.state.goal && goalOver) this.setState({ goal: null });
     for (const item of this.items) {
       if (item.kind === "tool" && (item.status === "running" || item.status === "waiting")) {
         item.status = msg.subtype === "success" ? "ok" : "error";

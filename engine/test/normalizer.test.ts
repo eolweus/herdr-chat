@@ -513,3 +513,32 @@ group("thinking tokens", () => {
     expect(n.items).toMatchObject([{ kind: "thinking", tokens: 300, streaming: false }]);
   });
 });
+
+group("Claude goals", () => {
+  const set = { type: "assistant", message: { id: "s", model: "<synthetic>", content: [{ type: "text", text: "Goal set: tests [all] pass" }] } };
+  const unmet = (why: string) => ({ type: "user", isSynthetic: true, goal_not_met: true, message: { content: [{ type: "text", text: `Stop hook feedback:\n[tests [all] pass]: ${why}` }] } });
+
+  test("a goal counts its failed checks with the last reason, and stays until the turn completes or it's cleared", () => {
+    const n = new Normalizer(cwd);
+    n.feed(set);
+    expect(n.state.goal).toMatchObject({ objective: "tests [all] pass", checks: 0 });
+    n.feed(unmet("2 fail"));
+    n.feed(unmet("1 fails"));
+    expect(n.state.goal).toMatchObject({ objective: "tests [all] pass", checks: 2, reason: "1 fails" });
+    n.feed({ type: "result", subtype: "success", terminal_reason: "aborted_streaming" });
+    n.feed({ type: "result", subtype: "success", local_command: "goal", result: "Goal active: tests [all] pass (2 turns)" });
+    expect(n.state.goal).not.toBeNull();
+    n.feed({ type: "result", subtype: "success", local_command: "goal", result: "Goal cleared: tests [all] pass" });
+    expect(n.state.goal).toBeNull();
+    n.feed(set);
+    n.feed({ type: "result", subtype: "success", terminal_reason: "completed" });
+    expect(n.state.goal).toBeNull();
+  });
+
+  test("history doesn't bring an old goal back", () => {
+    const n = new Normalizer(cwd);
+    n.feed({ ...set, isReplay: true });
+    n.feed({ ...unmet("2 fail"), isReplay: true });
+    expect(n.state.goal).toBeNull();
+  });
+});

@@ -149,7 +149,7 @@ export type State = {
   /** Whether to suggest the next message after each turn, and the one suggested now. */
   suggestions: boolean;
   suggestion: string | null;
-  /** A standing objective the agent works toward (Codex goals). */
+  /** A standing objective the agent works toward (/goal). */
   goal: Goal | null;
   /** What the latest turn changed, file by file, for agents that report it (Codex, Antigravity). */
   turnDiff: TurnDiff | null;
@@ -157,7 +157,8 @@ export type State = {
 
 export type TurnDiff = { files: { path: string; add: number; del: number }[]; add: number; del: number };
 
-export type Goal = { objective: string; status: string; tokensUsed: number; tokenBudget: number | null };
+/** checks and reason: how often Claude's goal was found unmet, and why last time. */
+export type Goal = { objective: string; status: string; tokensUsed: number | null; tokenBudget: number | null; checks?: number; reason?: string };
 
 export type Todo = { content: string; status: string };
 
