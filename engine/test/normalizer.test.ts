@@ -543,6 +543,37 @@ group("Claude goals", () => {
   });
 });
 
+group("busy follows the CLI's own turns", () => {
+  const state = (n: Normalizer, state: string) => n.feed({ type: "system", subtype: "session_state_changed", state });
+  const result = { type: "result", subtype: "success" };
+
+  test("a turn Claude starts itself is busy until its result", () => {
+    const n = new Normalizer(cwd);
+    state(n, "running");
+    expect(n.state.busy).toBe(true);
+    state(n, "requires_action");
+    expect(n.state.busy).toBe(true);
+    n.feed(result);
+    expect(n.state.busy).toBe(false);
+  });
+
+  test("a turn that ends without a result ends on idle", () => {
+    const n = new Normalizer(cwd);
+    state(n, "running");
+    state(n, "idle");
+    expect(n.state.busy).toBe(false);
+  });
+
+  test("a late idle leaves a turn sent after the result alone", () => {
+    const n = new Normalizer(cwd);
+    state(n, "running");
+    n.feed(result);
+    n.setState({ busy: true });
+    state(n, "idle");
+    expect(n.state.busy).toBe(true);
+  });
+});
+
 group("who prompted a permission", () => {
   const card = (setup: (s: any) => void) => {
     const s = new Session("k", "/p", null, () => {}) as any;

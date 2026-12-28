@@ -95,6 +95,7 @@ export class Normalizer {
   stateDirty = false;
   private byId = new Map<string, Item>();
   private msgId = "";
+  private inTurn = false;
   private blocks = new Map<number, Item>();
   private inputs = new Map<string, string>();
   private streamed = new Map<string, Item[]>();
@@ -173,6 +174,16 @@ export class Normalizer {
         });
       case "status":
         return this.setState({ status: msg.status === "compacting" ? "Compacting" : null });
+      case "session_state_changed":
+        // Turns Claude starts itself, such as after a background job ends, come with no user message.
+        if (msg.state === "running") {
+          this.inTurn = true;
+          return this.setState({ busy: true });
+        }
+        // An idle that trails its result must not end a turn sent in between.
+        if (msg.state !== "idle" || !this.inTurn) return;
+        this.inTurn = false;
+        return this.setState({ busy: false, status: null });
       case "commands_changed":
         return this.setState({ commands: commandsOf(msg.commands) });
       case "compact_boundary":
@@ -496,6 +507,7 @@ export class Normalizer {
   }
 
   private result(msg: Msg) {
+    this.inTurn = false;
     const max = Object.values(msg.modelUsage ?? {}).map((u: any) => u.contextWindow ?? 0).reduce((a, b) => Math.max(a, b), 0);
     this.setState({ busy: false, status: null, context: { ...this.state.context, max: max || this.state.context.max } });
     // A turn only completes once its goal is met or hits its limit; an interrupted one keeps the goal, though it's a "success" too.

@@ -301,7 +301,7 @@ export class Session extends ChatSession {
       prompt: this.box.iter,
       options: {
         cwd: this.launch,
-        env: { ...process.env, HERDR_CHAT_KEY: this.key, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
+        env: { ...process.env, HERDR_CHAT_KEY: this.key, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1", CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
         resume: this.state.session ?? undefined,
         pathToClaudeCodeExecutable: CLAUDE,
         includePartialMessages: true,
