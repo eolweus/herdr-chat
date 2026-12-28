@@ -119,7 +119,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     try {
       if (path === "/api/messages/post") {
         const i = b as messages.PostInput;
-        if (i.dm && i.parent && !i.title) i.title = sessions.get(i.parent)?.state.title ?? panes[i.parent]?.title ?? undefined;
+        if (i.dm && i.parent && !i.title) i.title = panes[i.parent]?.handoff?.title ?? sessions.get(i.parent)?.handoff?.title ?? sessions.get(i.parent)?.state.title ?? panes[i.parent]?.title ?? undefined;
         // A chat handing work to a machine puts the worker on its board, unless it's the person's own standalone work.
         const joins = i.parent && (sessions.has(i.parent) || panes[i.parent]) && !i.re && !i.close && !i.dm && i.kind !== "standalone" && !String(i.to ?? "").includes("/");
         return json({ msg: joins ? await board.handoff(i) : await messages.post(i) });
