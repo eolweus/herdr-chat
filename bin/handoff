@@ -6,7 +6,7 @@
 """Hand tasks between machines through the herdr-chat engines.
 
   handoff post --to <machine>[/agent|workspace] [--name N] [--project P] [--worktree B [--base REF] [--bundle]]
-             [--repo owner/repo] [--title T] [--attach FILE]... [--kind once|orchestrated|standalone] [--backend claude|agy|codex]
+             [--repo owner/repo] [--title T] [--attach FILE]... [--kind once|review|orchestrated|standalone] [--backend claude|agy|codex]
              [--space <space id or reference> | --space new]
              [--may-push] [--self-close] [BODY|-]
   handoff post [--job ID] "@name … #12"      a post to this chat's board; it wakes only the @names it starts with
@@ -54,7 +54,7 @@ ENGINE = herdrchat.URL
 # How agents on this machine are told to run handoff: where it's on PATH, else the copy install.sh always links.
 HANDOFF_CMD = (lambda w: w.replace(str(HOME), "~", 1) if w else "~/.config/herdr-chat/bin/handoff")(shutil.which("handoff"))
 STALE_TTL = dt.timedelta(days=3)
-KINDS = ("once", "orchestrated", "standalone")
+KINDS = ("once", "review", "orchestrated", "standalone")
 LONG = ("orchestrated", "standalone")
 # Long-lived handoffs report along the way; only done and failed end them.
 FINAL = ("done", "failed")
@@ -361,7 +361,7 @@ def cmd_post(a):
         sys.exit("empty body")
     if not a.to:
         return board_post(body, a.job)
-    if a.self_close and a.kind != "once":
+    if a.self_close and a.kind in LONG:
         sys.exit("--self-close is for one-off handoffs")
     if a.may_push and not a.worktree:
         sys.exit("--may-push needs --worktree <branch>")
@@ -416,7 +416,7 @@ def cmd_reply(a):
         return
     # The receiver checks the reply against the kind it sent, so take that and not this chat's own.
     kind = orig.fm.get("kind") or "once"
-    if a.status not in FINAL and kind == "once" and os.environ.get("HERDR_CHAT_KEY") == f"handoff:{orig.fm['id']}":
+    if a.status not in FINAL and kind not in LONG and os.environ.get("HERDR_CHAT_KEY") == f"handoff:{orig.fm['id']}":
         sys.exit("one-off handoffs reply once, with --status done or failed")
     msg = post(str(orig.fm["from"]), body, title=f"re: {orig.fm.get('title') or orig.fm['id']}", re_=orig.fm["id"], result=a.status,
                kind=kind, attach=a.attach)
@@ -1129,7 +1129,7 @@ def main():
     s.add_argument("--attach", action="append", default=[])
     s.add_argument("--self-close", action="store_true")
     s.add_argument("--kind", choices=KINDS, default="once",
-                   help="once: reply when done; orchestrated: report along the way to the sender; standalone: owned by the person")
+                   help="once: reply when done; review: the same, for a code review, in its own colour; orchestrated: report along the way to the sender; standalone: owned by the person")
     s.add_argument("--may-push", action="store_true", help="let the chat push its --worktree branch and open a draft PR")
     s.add_argument("--backend", choices=["claude", "agy", "codex"],
                    help="the agent that runs it")

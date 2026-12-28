@@ -37,7 +37,7 @@ A machine's name is the one the Herdr app uses for it: "munin" is that host's na
 | `POST /api/messages/set` | `handoff listen` records what it did: running, its pane, closed. It can't touch approval or screening. |
 | `POST /api/messages/approve` | Approve or reject a held handoff (the Needs you inbox) |
 
-- **Kinds:** `once` (the default: one task, one reply), `orchestrated` (long-lived; the sender's chat steers it with replies), `standalone` (your own work, opened in a space of its own).
+- **Kinds:** `once` (the default: one task, one reply), `review` (a one-off code review, shown in its own colour), `orchestrated` (long-lived; the sender's chat steers it with replies), `standalone` (your own work, opened in a space of its own).
 - **Sending:** the message goes to the recipient's engine as an encrypted envelope through the hub, or straight to the local engine when it's for this machine. The sender retries every 20 seconds until the recipient confirms, so nothing is lost while either end or the hub is down, and the hub stores nothing.
 - **Arrival:** the recipient checks the signature against the member list, refuses replies from any machine but the one the handoff went to, and closes from any machine but the sender. Then it fetches the attachments and decides whether the handoff starts or waits for approval (see [Security: handoffs](#handoffs-1)).
 - **Attachments:** up to 200 MB each, pulled from the sender in 2 MB pieces and checked against their SHA-256. A sender only serves a file to the machine it sent it to.

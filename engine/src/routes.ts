@@ -6,7 +6,7 @@ import { readDoc, readTerm } from "./serve";
 import * as messages from "./messages";
 import { clearWarnings, membersChanged, request as hubRequest, setHub, status as hubStatus } from "./hub";
 import type { Item } from "./items";
-import type { ChatSession } from "./chat";
+import { HANDOFF_KINDS, type ChatSession } from "./chat";
 import { machineName } from "./machine";
 import { HOME, LOCAL_ONLY, authed, host } from "./config";
 import { open, openable, panes, readChat, relocate, remember, savePanes, sessions } from "./panes";
@@ -182,7 +182,7 @@ export async function api(req: Request, path: string): Promise<Response> {
     // A backend this machine can't run gives the handoff to its default one.
     const s = open(key, cwd, backend && AGENTS[backend]?.available() ? backend : undefined);
     await s.load();
-    const kind = ["orchestrated", "standalone"].includes(b.kind) ? b.kind : "once";
+    const kind = HANDOFF_KINDS.find((k) => k === b.kind) ?? "once";
     const space = b.space && messages.SPACE.test(String(b.space)) ? String(b.space) : undefined;
     // The signed handoff is the authority on its board name and job, whatever the listener passed.
     const signed = messages.get(String(b.id));

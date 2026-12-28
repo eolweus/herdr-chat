@@ -41,6 +41,7 @@ and confirm it in one line.
 
 5. **Kind.** Pick how long the work lives and who it answers to:
    - `--kind once` (default): a self-contained task that replies once, `done` or `failed`.
+   - `--kind review`: a one-off code review; it behaves like `once` and shows as a review in the app.
    - `--kind orchestrated`: long-lived work this session steers. It reports to this chat whenever something changes
      (a part finished, a PR opened or updated, CI or review needing action) and with `blocked` when it needs a
      decision; each report arrives here as a message.

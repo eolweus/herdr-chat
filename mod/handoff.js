@@ -11,10 +11,10 @@ import { chatSnapshot } from "./chats.js";
 import { openBoardTab } from "./boardview.js";
 
 export const HANDOFF = "#a970ff";
-// Matches the sidebar: one-off handoffs purple, orchestrated teal, standalone neutral.
-const KIND_COLORS = { orchestrated: "#22a99a", standalone: "#8c929c" };
+// Matches the sidebar: one-off handoffs purple, reviews pink, orchestrated teal, standalone neutral.
+const KIND_COLORS = { review: "#e255a1", orchestrated: "#22a99a", standalone: "#8c929c" };
 const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
-const KIND_NAMES = { orchestrated: "Orchestrated handoff", standalone: "Standalone handoff" };
+const KIND_NAMES = { review: "Review", orchestrated: "Orchestrated handoff", standalone: "Standalone handoff" };
 
 // install.sh always links handoff here; ssh commands don't get the login PATH.
 const HANDOFF_SHOW = 'b=~/.config/herdr-chat/bin/handoff; [ -x "$b" ] || b=~/.local/bin/handoff; [ -x "$b" ] || b=handoff; "$b" show "$1"';
@@ -137,14 +137,20 @@ function postCard(item, posted, k, t, view, ownTitle) {
       .when(canOpen, (el) => el.child(div().flex_none().text_size(12).text_color(t.accent).child(h || !target.key.startsWith("handoff:") ? "Open chat ›" : "Reopen chat ›"))));
 }
 
+// A worker on this chat's board, in its handoff's colour when it's a review; the board itself is teal.
+const memberColor = (view, name) => {
+  const h = live().find((x) => x.member === name && (x.fromMachine ?? null) === (view.machine ?? null) && String(x.from).endsWith(`/chat:${view.key}`));
+  return h?.kind === "review" ? kindColor(h) : KIND_COLORS.orchestrated;
+};
+
 const postBody = (detail) => detail.match(/(?:handoff|board) post\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/)?.slice(1).find((x) => x !== undefined) ?? null;
 
 // A post with no --to goes on the chat's own board, to the members it @mentions.
 function boardPostCard(item, posted, k, t, view) {
-  const c = KIND_COLORS.orchestrated;
   const pending = item.status === "running" || item.status === "waiting";
   const failed = item.status === "error" || (!pending && !posted);
   const names = posted?.[2].match(/@[\w-]+/g) ?? [];
+  const c = names.length === 1 ? memberColor(view, names[0].slice(1)) : KIND_COLORS.orchestrated;
   const body = postBody(item.detail ?? "")?.replace(/^\s*(?:@[\w-]+[\s,]*)+/, "").replace(/\s+/g, " ").trim();
   const seq = posted?.[1].startsWith("#") ? posted[1] : null;
   return h_flex().w_full().px(22).py(5).child(
@@ -283,11 +289,12 @@ function chatLink(id, machine, sender, fallback, arrow, t, view) {
 }
 
 export function kickoffRow(item, k, t, view) {
+  const c = view.handoff?.id === k.id ? kindColor(view.handoff) : HANDOFF;
   const body = view.kickoffs?.get(k.id);
-  return v_flex().id(`kickoff-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(HANDOFF)
+  return v_flex().id(`kickoff-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(c)
     .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)
-      .child(div().flex_none().text_size(14).font_bold().text_color(HANDOFF).child("⤷"))
-      .child(div().flex_none().font_semibold().text_color(HANDOFF).child("Handoff from"))
+      .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
+      .child(div().flex_none().font_semibold().text_color(c).child(view.handoff?.id === k.id && view.handoff.kind === "review" ? "Review for" : "Handoff from"))
       .child(chip(k.machine, color(k.machine, t)))
       .child(chatLink(`kickoff-from-${item.id}`, k.machine, k.sender, null, "↩", t, view))
       .child(div().flex_1())
@@ -350,7 +357,7 @@ export function boardWake(item) {
 }
 
 export function boardRow(item, b, t, view) {
-  const c = b.by === "board" ? t.blocked : KIND_COLORS.orchestrated;
+  const c = b.by === "board" ? t.blocked : memberColor(view, b.by);
   const sc = { blocked: t.blocked, stall: t.blocked, failed: t.ansi1, done: c }[b.tag] ?? t.muted;
   return v_flex().id(`board-${item.id}`).w_full().max_w(640).gap(8).px(14).py(10).rounded(16).bg(t.raised).border_l_2().border_color(c)
     .child(h_flex().gap(8).items_center().min_w(0).text_size(12.5)

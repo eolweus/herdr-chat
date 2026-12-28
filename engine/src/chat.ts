@@ -8,7 +8,8 @@ import { suggestNext, suggestionsOn } from "./suggest";
 
 export type Client = { send(o: unknown): void };
 
-export type HandoffKind = "once" | "orchestrated" | "standalone";
+export const HANDOFF_KINDS = ["once", "review", "orchestrated", "standalone"] as const;
+export type HandoffKind = (typeof HANDOFF_KINDS)[number];
 export type Report = { status: "update" | "blocked" | "done" | "failed"; note: string; at: string };
 export type Handoff = { id: string; title: string | null; from: string; message?: string; space?: string; kind?: HandoffKind; job?: string; name?: string; left?: string; result?: "done" | "failed" | null; report?: Report | null };
 

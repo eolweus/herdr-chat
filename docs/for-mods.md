@@ -20,7 +20,7 @@ Each machine runs one engine on port 7777 (`HERDR_CHAT_PORT`).
 Each handoff has:
 
 - `key`: the chat's key on its machine; open it with `tab.new {mod: "herdr-chat", props: {key, machine, cwd}}`.
-- `id`, `title`, `from`, `cwd`, `kind` (`once`, `orchestrated` or `standalone`).
+- `id`, `title`, `from`, `cwd`, `kind` (`once`, `review`, `orchestrated` or `standalone`).
 - `state`: `open`, `closing` (a close is on its way or waits for the turn to end) or `closed`. The engine alone decides it, so show it as given. Engines from before `state` send only `closed`.
 - `status`: `working`, `blocked` or `idle`; `name`, the chat's own title; `result` (`done`, `failed` or null) and the last `report` (`{status, note, at}`).
 - `job` and `member`: the board it works on and its name there, when the chat that sent it has a board.

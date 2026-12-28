@@ -171,3 +171,10 @@ test("a handoff can name the space its chat opens in, and only a space id", asyn
   await expect(messages.post({ to: "munin", body: "a", space: "../etc" })).rejects.toThrow(/bad space/);
   expect(messages.receive("munin", { msg: await from("munin", { space: "sp; rm -rf ~" }) })).toMatchObject({ error: expect.stringMatching(/bad space/) });
 });
+
+test("a review handoff keeps its kind, and its reply must carry it", async () => {
+  const out = await messages.post({ to: "munin", from: "chat:x", body: "review it", kind: "review" });
+  expect(messages.get(out.id)!.kind).toBe("review");
+  expect(messages.receive("munin", { msg: await from("munin", { re: out.id, result: "done", to: out.from }) })).toMatchObject({ error: expect.stringMatching(/different chat or kind/) });
+  expect(messages.receive("munin", { msg: await from("munin", { re: out.id, result: "done", kind: "review", to: out.from }) })).toEqual({ ok: true });
+});
