@@ -329,6 +329,23 @@ export default class HerdrChat extends View {
     return rel;
   }
 
+  // The chat's machine can differ from its pane's, as handoffs' do.
+  openCommand(code) {
+    const argv = ["sh", "-c", 'eval "$1"; exec "${SHELL:-sh}" -l', "sh", code];
+    const at = this.pane ?? focused()?.pane, here = at?.includes("/") ? at.split("/")[0] : null, machine = machineOf(this.machine);
+    if (machine === here) return run("terminal.open", { folder: this.cwd ?? undefined, place: "right", argv });
+    if (machine) {
+      const quote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+      const cd = this.cwd ? `cd ${quote(this.cwd)} 2>/dev/null; ` : "";
+      return run("terminal.open", { place: "right", argv: ["ssh", "-t", machine, `${cd}exec ${argv.map(quote).join(" ")}`] });
+    }
+    // A pane in a remote space can't run on this Mac, so it opens in the Mac space listed under this one.
+    const space = spaces().find((s) => s.id === focused()?.space);
+    if (!space) return;
+    setShared("space.companion.request", { remote: space.id, name: space.name, argv: ["/bin/zsh", "-lc", 'cd "$1" 2>/dev/null; shift; exec "$@"', "zsh", this.cwd ?? home(), ...argv] });
+    run("spaces-tree.companion");
+  }
+
   // A command from a reply runs out of sight with its output under the block, then goes to Claude; Shift opens a terminal
   // beside the chat instead, left open afterwards. A null code dismisses the output.
   runCommand(id, code, terminal, cx) {
@@ -336,7 +353,7 @@ export default class HerdrChat extends View {
     if (!code.trim() || this.runs.get(id)?.status === "running") return;
     if (terminal) {
       if (this.pane) run("pane.focus", { pane: this.pane });
-      return run("terminal.open", { folder: this.cwd ?? undefined, place: "right", argv: ["sh", "-c", 'eval "$1"; exec "${SHELL:-sh}" -l', "sh", code] });
+      return this.openCommand(code);
     }
     const r = { status: "running", output: "", code: null };
     this.runs.set(id, r);
