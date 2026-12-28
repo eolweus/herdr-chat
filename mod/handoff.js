@@ -188,14 +188,17 @@ function messagePopover(view, meta, c, t) {
   return Popover.new("handoff-message-pop").anchor("top_left").open(Boolean(view.messageOpen))
     .on_open_change((open, cx) => { view.messageOpen = open; if (open) loadMessage(view, meta, cx); cx.notify(); })
     .trigger(trigger)
-    .content(v_flex().mt(6).w(520).max_h(440).rounded(12).border_1().border_color(t.border).bg(t.surface).shadow_lg()
+    .content(v_flex().relative()
+      .on_mouse_move((e) => { view.popOrigin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
+      .when(Boolean(view.selection?.pop), (el) => el.child(view.selectionBar(t)))
+      .mt(6).w(520).max_h(440).rounded(12).border_1().border_color(t.border).bg(t.surface).shadow_lg()
       .child(h_flex().px(14).pt(12).pb(8).gap(8).items_center().border_b_1().border_color(t.border)
         .child(div().flex_none().text_size(14).font_bold().text_color(c).child("⤷"))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(meta.title ?? "Handoff"))
         .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`from ${String(meta.from ?? "").split("/")[0] || "?"}`)))
       .child(v_flex().id("handoff-message-body").flex_1().min_h(0).overflow_y_scroll().px(14).py(10)
         .child(text
-          ? markdown("handoff-message", text, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx) })
+          ? markdown("handoff-message", text, t, view.codes, { size: 13, onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx) })
           : div().text_size(12.5).text_color(t.dim).child(text === "" ? "The original message isn't on this machine any more." : "Loading…"))));
 }
 
@@ -290,7 +293,7 @@ export function kickoffRow(item, k, t, view) {
       .child(div().flex_1())
       .when(!k.signed, (el) => el.child(chip("unsigned", t.blocked))))
     .child(body
-      ? markdown(`kickoff-${item.id}`, body, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx) })
+      ? markdown(`kickoff-${item.id}`, body, t, view.codes, { size: 13, onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx) })
       : div().text_size(12.5).text_color(t.dim).child(body === "" ? item.text : "Loading the message…"));
 }
 
@@ -319,7 +322,7 @@ export function reportRow(item, r, t, view) {
       .child(chatLink(`report-from-${item.id}`, r.machine, r.sender, r.title, "›", t, view))
       .child(div().flex_1())
       .child(chip(REPORT_STATUS[r.status] ?? r.status, sc)))
-    .child(markdown(`report-${item.id}`, r.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
+    .child(markdown(`report-${item.id}`, r.body || " ", t, view.codes, { size: 13, onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
     .when(Boolean(r.files), (el) => el.child(attachments(item, r, t, view)));
 }
 
@@ -357,7 +360,7 @@ export function boardRow(item, b, t, view) {
       .when(Boolean(b.to), (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(`→ ${b.to}`)))
       .child(div().flex_1())
       .when(Boolean(b.tag), (el) => el.child(chip(BOARD_TAG[b.tag] ?? b.tag, sc))))
-    .child(markdown(`board-${item.id}`, b.body || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }));
+    .child(markdown(`board-${item.id}`, b.body || " ", t, view.codes, { size: 13, onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }));
 }
 
 const MESSAGE = /^Message from (\S+?)(?: \("(.*)"\))?:\n\n([\s\S]*?)(?:\n\nAttached \(([^)]*)\): (\S*))?(?:\n\nTo answer, run `[^`]*` with your message\.)?$/;
@@ -406,6 +409,6 @@ export function messageRow(item, msg, t, view) {
       .child(chip(msg.machine, color(msg.machine, t)))
       .child(chatLink(`message-from-${item.id}`, msg.machine, msg.sender, msg.title, "›", t, view)))
     .when(Boolean(job), (el) => el.child(jobHeader(item.id, job, msg.machine, t, view)))
-    .child(markdown(`message-${item.id}`, (job ? job.rest : msg.body) || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
+    .child(markdown(`message-${item.id}`, (job ? job.rest : msg.body) || " ", t, view.codes, { size: 13, onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
     .when(Boolean(msg.files), (el) => el.child(attachments(item, msg, t, view)));
 }

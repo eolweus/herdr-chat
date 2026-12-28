@@ -1,5 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
+import { plainText } from "./plain.js";
 
 // The Claude desktop app's reply format, so Claude reads quotes the same way in both: each quote, then the reply to it.
 const MARK = /^<!-- reply(?: \d+)? -->$/;
@@ -45,10 +46,10 @@ export const bodyOf = (text) => {
 
 const clip = (text, n) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
-export function quoteBlock(q, t, size = 13) {
+export function quoteBlock(id, q, t, { size = 13, onSelect } = {}) {
   return v_flex().w_full().gap(4)
-    .child(div().w_full().pl(10).border_l_2().border_color(t.border).text_size(size).text_color(t.muted).child(clip(q.text, 600)))
-    .when(Boolean(q.comment), (el) => el.child(div().text_size(size + 1).child(q.comment)));
+    .child(div().w_full().pl(10).border_l_2().border_color(t.border).child(plainText(`${id}:text`, clip(q.text, 600), { size, color: t.muted, onSelect })))
+    .when(Boolean(q.comment), (el) => el.child(plainText(`${id}:reply`, q.comment, { size: size + 1, onSelect })));
 }
 
 export function quoteChips(quotes, t, idPrefix, onRemove) {

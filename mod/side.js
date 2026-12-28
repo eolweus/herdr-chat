@@ -3,6 +3,7 @@ import { v_flex, h_flex, Textarea, TextareaState, ScrollHandle } from "gpui-base
 import { theme } from "herdr";
 import { markdown } from "./markdown.js";
 import { thinkingRow, toolRow, noticeRow } from "./rows.js";
+import { plainText } from "./plain.js";
 import { quoteBlock, quoteChips, splitQuotes, withQuotes } from "./quote.js";
 import { spinner } from "./spin.js";
 
@@ -140,13 +141,13 @@ export class SidePanel {
       case "user": {
         const { quotes, body } = splitQuotes(item.text);
         return v_flex().w_full().items_end().px(14).pt(8).child(v_flex().max_w(360).gap(6).px(12).py(8).rounded(14).bg(t.raised)
-          .children(quotes.map((q) => quoteBlock(q, t, 12.5)))
-          .when(Boolean(body), (el) => el.child(div().text_size(13).child(body))));
+          .children(quotes.map((q, i) => quoteBlock(`squote-${item.id}-${i}`, q, t, { size: 12.5, onSelect: view.onSelect })))
+          .when(Boolean(body), (el) => el.child(plainText(`suser-${item.id}`, body, { size: 13, onSelect: view.onSelect }))));
       }
-      case "text": return v_flex().w_full().px(14).py(6).child(markdown(`side:${item.id}`, item.text || " ", t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }));
+      case "text": return v_flex().w_full().px(14).py(6).child(markdown(`side:${item.id}`, item.text || " ", t, view.codes, { size: 13, onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }));
       case "thinking": return thinkingRow(item, t, view).px(14);
       case "tool": return toolRow(item, t, view, []).px(14);
-      case "notice": return noticeRow(item, t);
+      case "notice": return noticeRow(item, t, view);
     }
     return null;
   }
@@ -166,7 +167,7 @@ export class SidePanel {
       .child(rows.length
         ? div().relative().flex_1().min_h(0).flex().flex_col()
           .child(v_flex().id("side-transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
-            .on_scroll_wheel((_e, cx) => cx.notify()).children(rows))
+            .on_scroll_wheel((_e, cx) => { this.view.selection = null; cx.notify(); }).children(rows))
           .when(!this.atEnd(), (el) => el.child(v_flex().absolute().bottom(10).w_full().px(16).items_center()
             .child(div().id("side-jump").px(12).py(5).rounded(14).bg(t.raised).border_1().border_color(t.border)
               .text_size(12).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.latest(cx)).child("↓ Latest"))))

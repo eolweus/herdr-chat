@@ -1277,6 +1277,7 @@ export default class HerdrChat extends View {
   }
 
   hoverRow(id, hovered, cx) {
+    if (!hovered && this.selection) return;
     if (hovered && this.hoverUser !== id) this.hoverUser = id;
     else if (!hovered && this.hoverUser === id) this.hoverUser = null;
     else return;
@@ -1562,12 +1563,20 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // A settled selection in a reply offers to quote it; a selection cleared elsewhere doesn't hide another's bar.
+  get onSelect() {
+    return (key, sel, cx) => this.selected(key, sel, cx);
+  }
+
+  // A settled selection in the chat offers to quote it; a selection cleared elsewhere doesn't hide another's bar.
   // Pressing the bar clears the text's selection first, so the bar outlives it briefly, and for good once pressed or clicked away from.
   selected(key, sel, cx) {
     this.ensure();
     if (sel?.text && sel.position) {
-      this.selection = { key, text: sel.text, x: sel.position.x - this.origin.x, y: sel.position.y - this.origin.y };
+      // Letting go of the bar over a code block isn't a new selection.
+      if (this.barPress) return;
+      const pop = key.startsWith("handoff-message:") || key.startsWith("code:handoff-message-");
+      const o = (pop && this.popOrigin) || this.origin;
+      this.selection = { key, pop, text: sel.text.replace(/\u00a0/g, " "), x: sel.position.x - o.x, y: sel.position.y - o.y };
     }
     else if (this.selection?.key === key && !this.selection.pressed) {
       const s = this.selection;
@@ -1586,12 +1595,12 @@ export default class HerdrChat extends View {
     const s = this.selection;
     const btn = (id, label, tip, fn) => div().id(id).px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
       .hover((st) => st.bg(t.hover)).tooltip(tip).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }).child(label);
-    const left = Math.max(8, Math.min(s.x - 90, (this.width ?? 0) - 220));
+    const left = Math.max(8, Math.min(s.x - 90, (s.pop ? 520 : this.width ?? 0) - 220));
     return h_flex().id("selection-bar").absolute().left(left).top(s.y + 10).p(3).gap(2).rounded(8).border_1().border_color(t.border).bg(t.surface).shadow_lg()
-      .on_mouse_down("left", (_e, cx) => { s.pressed = true; cx.stop_propagation(); })
+      .on_mouse_down("left", (_e, cx) => { s.pressed = true; this.barPress = true; cx.stop_propagation(); })
       .on_mouse_down_out((_e, cx) => { if (this.selection === s) { this.selection = null; cx.notify(); } })
-      .child(btn("sel-quote", "Quote", "Quote this in your message, with a reply of its own", (cx) => this.addQuote(s.text, cx)))
-      .when(this.has("side"), (el) => el.child(btn("sel-side", "Ask aside", "Ask about this in the side chat", (cx) => { this.selection = null; this.side.quote(s.text, cx); })));
+      .child(btn("sel-quote", "Quote", "Quote this in your message, with a reply of its own", (cx) => { this.messageOpen = false; this.addQuote(s.text, cx); }))
+      .when(this.has("side"), (el) => el.child(btn("sel-side", "Ask aside", "Ask about this in the side chat", (cx) => { this.selection = null; this.messageOpen = false; this.side.quote(s.text, cx); })));
   }
 
 
@@ -1889,7 +1898,7 @@ export default class HerdrChat extends View {
       case "permission": return permissionCard(item, t, this);
       case "question": return questionCard(item, t, this);
       case "elicitation": return elicitationCard(item, t, this);
-      case "notice": return noticeRow(item, t);
+      case "notice": return noticeRow(item, t, this);
       case "turn_end": return endRow(item, t, this);
       case "group": return groupRow(item, t, this, children);
       case "handoff": return handoffCard(item.item, t, this);
@@ -2027,6 +2036,7 @@ export default class HerdrChat extends View {
             onJump: (cx) => this.jumpBack(cx),
             onHide: (cx) => { this.since.hide(this.items); cx.notify(); },
             onOff: (cx) => this.setSince(false, cx),
+            onSelect: this.onSelect,
           }))))
         .when(Boolean(staged), (el) => el.child(v_flex().id("staged").absolute().top(0).left(0).right(0).items_center().invisible()
           .on_size_change((size, cx) => this.commitOlder(size.height, cx))
@@ -2044,7 +2054,7 @@ export default class HerdrChat extends View {
     return h_flex().id("root").track_focus(this.handle).size_full().relative().bg(t.background).text_color(t.foreground)
       .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
       .on_size_change((size) => { this.width = size.width; })
-      .on_window_mouse_up("left", () => { this.rightPress = null; })
+      .on_window_mouse_up("left", (_e, cx) => { this.rightPress = null; if (this.barPress) cx.timer.after(0, () => { this.barPress = false; }); })
       .on_mouse_down("right", (e) => noteRightPress(this, e))
       .when(this.commandMatches().length > 0, (el) => el.key_context("HerdrChatCommands"))
       .when(Boolean(this.vimContext()), (el) => el.key_context(this.vimContext()))
@@ -2078,7 +2088,7 @@ export default class HerdrChat extends View {
           : this.empty(t))
         .child(h_flex().w_full().justify_center().flex_none().child(composer(this, t))))
       .when(Boolean(this.side?.open), (el) => el.child(this.side.render(t)))
-      .when(Boolean(this.selection && this.side), (el) => el.child(this.selectionBar(t)))
+      .when(Boolean(this.selection && !this.selection.pop && this.side), (el) => el.child(this.selectionBar(t)))
       .when(Boolean(this.chatMenu), (el) => el.child(chatMenu(this, t)));
   }
 }

@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { split } from "./markdown.js";
+import { selects } from "./plain.js";
 import { splitQuotes } from "./quote.js";
 
 // Offsets of q in text, case-insensitively.
@@ -191,7 +192,7 @@ export class Find {
       md += c === "\n" ? "  \n" : /[\\`*_{}\[\]()#+\-.!|<>~&]/.test(c) ? `\\${c}` : c;
     }
     at[body.length] = md.length;
-    return hits.reduce((el, [a, b, c]) => el.highlight_range(at[a], at[b], c), TextView.markdown(`ufind-${id}`, md).selectable(true).text_size(14));
+    return selects(hits.reduce((el, [a, b, c]) => el.highlight_range(at[a], at[b], c), TextView.markdown(`ufind-${id}`, md).selectable(true).text_size(14)), `ufind-${id}`, this.view.onSelect);
   }
 
   key(e, cx) {

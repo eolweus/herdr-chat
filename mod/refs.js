@@ -3,6 +3,7 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { focused, panes, run, shared, spaces } from "herdr";
 import { openFile } from "./filelinks.js";
 import { localName, machineOf } from "./machine.js";
+import { selects } from "./plain.js";
 
 // References as Copy reference writes them: one address form, machine/kind:id, after the older sentences herdr-mods still makes.
 const REF = /Herdr (chat|terminal) "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: (\S*herdr-ref (?:chat|term) \S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read what's in it with:(?:\n- [^\n]*?: \S*herdr-ref (?:chat|term) \S+)*|Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)|Herdr (chat|terminal|doc) "((?:[^"\\]|\\.)*)" \(([^)]*)\), read with \S*herdr-ref ([\w.-]+)\/(chat|term|doc):(\S+)|Herdr space "((?:[^"\\]|\\.)*)" \(([^)]*)\), [\w.-]+\/space:\S+; what's in it:(?:\n- [^\n]*?, read with \S*herdr-ref [\w.-]+\/(?:chat|term):\S+)*/g;
@@ -149,7 +150,7 @@ function buildUserMd(text) {
   return { found, chunks };
 }
 
-export function userText(id, text) {
+export function userText(id, text, onSelect) {
   let hit = userMd.get(id);
   if (hit?.text !== text) {
     hit = { text, ...buildUserMd(text) };
@@ -158,5 +159,6 @@ export function userText(id, text) {
   const { found, chunks } = hit;
   const onLink = (url, cx) => { const r = found[Number(url.replace(/^herdr-ref:\/*/, ""))]; if (r) goTo(r, cx); else cx.open_url(url); };
   return v_flex().children(chunks.map((c, k) => div().when(c.gap, (el) => el.mt(10))
-    .child(TextView.markdown(`${id}:${k}`, c.md).selectable(true).text_size(14).on_link_click(onLink))));
+    .child(TextView.markdown(`${id}:${k}`, c.md).selectable(true).text_size(14).on_link_click(onLink)
+      .map((el) => selects(el, `${id}:${k}`, onSelect)))));
 }

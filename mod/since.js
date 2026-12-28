@@ -1,5 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
+import { selects } from "./plain.js";
 
 export const AWAY_MS = 2 * 60000;
 // Settled long enough to call the work done, not a pause between tool calls.
@@ -136,9 +137,8 @@ export function parseSummary(text) {
   return out;
 }
 
-const md = (id, text, size, color) => TextView.markdown(id, text).selectable(true).text_size(size).text_color(color).w_full();
-
-export function sinceCard(c, items, pending, t, { onJump, onHide, onOff }) {
+export function sinceCard(c, items, pending, t, { onJump, onHide, onOff, onSelect }) {
+  const md = (id, text, size, color) => selects(TextView.markdown(id, text).selectable(true).text_size(size).text_color(color).w_full(), id, onSelect);
   const fresh = cardItems(c, items);
   const stats = facts(fresh, c.busy);
   const wait = waiting(items);

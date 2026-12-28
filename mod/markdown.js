@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, EditorState, Editor } from "gpui-base";
 import { settings } from "herdr";
+import { plainText, selects } from "./plain.js";
 import { spinner } from "./spin.js";
 
 const LANG = {
@@ -52,7 +53,7 @@ const cells = (line) => {
 };
 
 // Herdr's native Markdown table changes height from one render to the next, which made the chat re-anchor its scroll forever.
-function table(id, src, t, size, onLink) {
+function table(id, src, t, size, onLink, onSelect) {
   const [head, , ...body] = src.split("\n").map(cells);
   const n = head.length;
   const rows = [head, ...body].map((r) => Array.from({ length: n }, (_, k) => r[k] ?? ""));
@@ -66,7 +67,8 @@ function table(id, src, t, size, onLink) {
       .children(r.map((c, k) => div().flex_basis(0).flex_grow(weight[k]).min_w(0).px(10).py(6)
         .when(k > 0, (el) => el.border_l_1().border_color(t.border))
         .child(TextView.markdown(`${id}:${ri}:${k}`, c || " ").selectable(true).text_size(size - 1).w_full()
-          .map((el) => onLink ? el.on_link_click(onLink) : el))))));
+          .map((el) => onLink ? el.on_link_click(onLink) : el)
+          .map((el) => selects(el, `${id}:${ri}:${k}`, onSelect)))))));
   const box = div().id(id).w_full().rounded(8).border_1().border_color(t.border);
   return (min > WIDE ? box.overflow_x_scroll() : box.overflow_hidden()).child(grid);
 }
@@ -141,7 +143,7 @@ const commandOf = (label, code) => (label === "console"
   ? code.split("\n").filter((l) => /^\s*\$ /.test(l)).map((l) => l.replace(/^\s*\$ /, "")).join("\n")
   : code);
 
-function runOutput(r, t, id, onDismiss) {
+function runOutput(r, t, id, onDismiss, onSelect) {
   const text = r.output.trimEnd();
   return v_flex().w_full().border_t_1().border_color(t.border).px(10).py(6).gap(4)
     .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
@@ -150,14 +152,25 @@ function runOutput(r, t, id, onDismiss) {
       .when(r.status !== "running", (el) => el.child(div().id(`run-x-${id}`).px(4).rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => onDismiss(cx)).child("✕"))))
     .when(Boolean(text), (el) => el.child(div().id(`run-out-${id}`).max_h(220).overflow_y_scrollbar()
-      .font_family(settings().font_family).text_size(12).text_color(t.muted).child(text)));
+      .child(plainText(`run-text-${id}`, text, { size: 12, color: t.muted, font: settings().font_family, onSelect }))));
 }
+
+// The editor doesn't report selections, so its range is read when a press that began in it is let go.
+const pressedOutside = new WeakSet();
 
 // The code editor always leaves at least half its height, or three rows, empty below the last line to
 // scroll into. Making it that much taller than its clipped box leaves nothing to scroll.
-function codeView(state, lines) {
+function codeView(state, lines, id, onSelect) {
   const h = lines * LINE + 12;
   return div().w_full().h(h).overflow_hidden().px(4).pt(6)
+    .when(Boolean(onSelect), (el) => el
+      .on_mouse_down_out((e) => { if (e.button === "left") pressedOutside.add(state); })
+      .on_window_mouse_up("left", (e, cx) => {
+        if (pressedOutside.delete(state)) return;
+        const { start, end } = state.selected_range();
+        const text = state.value().slice(Math.min(start, end), Math.max(start, end));
+        onSelect(`code:${id}`, text.trim() ? { text, position: e.position } : null, cx);
+      }))
     .child(div().w_full().h(2 * h + 3 * LINE).child(Editor.new(state).size_full()));
 }
 
@@ -167,7 +180,7 @@ function copyButton(id, code, t, onCopy, copied) {
     .on_click((_e, cx) => onCopy(id, code, cx)).child(svg(`mods/herdr-chat/icons/${copied ? "check" : "copy"}.svg`).size(13));
 }
 
-export function codeBlock(state, code, t, { label, maxLines = 40, onRun, runs, id, onCopy, copied } = {}) {
+export function codeBlock(state, code, t, { label, maxLines = 40, onRun, runs, id, onCopy, copied, onSelect } = {}) {
   const lines = Math.min(code.split("\n").length, maxLines);
   const run = onRun && SHELLS.has(label ?? "");
   const r = run ? runs?.get(id) : null;
@@ -181,8 +194,8 @@ export function codeBlock(state, code, t, { label, maxLines = 40, onRun, runs, i
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Run here · Shift-click to run in a terminal")
         .on_click((e, cx) => onRun(id, commandOf(label, code), e.modifiers.shift, cx))
         .child("▶").child(r ? "Run again" : "Run")))))
-    .child(codeView(state, lines))
-    .when(Boolean(r), (el) => el.child(runOutput(r, t, id, (cx) => onRun(id, null, false, cx))));
+    .child(codeView(state, lines, id, onSelect))
+    .when(Boolean(r), (el) => el.child(runOutput(r, t, id, (cx) => onRun(id, null, false, cx), onSelect)));
 }
 
 export function markdown(id, text, t, codes, { size = 14, onRun, runs, links, onLink, onSelect, highlight, onCopy, copied } = {}) {
@@ -190,34 +203,39 @@ export function markdown(id, text, t, codes, { size = 14, onRun, runs, links, on
   return v_flex().w_full().gap(10).children(parts.map((p, i) => {
     if (p.kind === "md") return TextView.markdown(`${id}:${i}`, links ? links.linkify(p.text) : p.text).selectable(true).text_size(size).w_full()
       .map((el) => onLink ? el.on_link_click(onLink) : el)
-      .map((el) => onSelect ? el.on_selection_change((sel, cx) => onSelect(`${id}:${i}`, sel, cx)) : el)
+      .map((el) => selects(el, `${id}:${i}`, onSelect))
       .map((el) => (highlight?.(`${id}:${i}`) ?? []).reduce((e, [a, b, c]) => e.highlight_range(a, b, c), el));
     const hits = highlight?.(`${id}:${i}`) ?? [];
     if (p.kind === "table") return hits.length
-      ? hits.reduce((e, [a, b, c]) => e.highlight_range(a, b, c), TextView.markdown(`${id}:${i}:find`, p.code).selectable(true).text_size(size).w_full())
-      : table(`${id}:${i}`, p.code, t, size, onLink);
+      ? selects(hits.reduce((e, [a, b, c]) => e.highlight_range(a, b, c), TextView.markdown(`${id}:${i}:find`, p.code).selectable(true).text_size(size).w_full()), `${id}:${i}:find`, onSelect)
+      : table(`${id}:${i}`, p.code, t, size, onLink, onSelect);
     const state = p.open ? null : codes.peek(`${id}:${i}`);
     if (!state || hits.length) {
       const fence = "```" + p.lang + "\n";
-      return hits.reduce((e, [a, b, c]) => e.highlight_range(fence.length + a, fence.length + b, c),
-        TextView.markdown(`${id}:${i}${hits.length ? ":find" : ""}`, fence + p.code + "\n```").selectable(true).text_size(size).w_full());
+      const key = `${id}:${i}${hits.length ? ":find" : ""}`;
+      return selects(hits.reduce((e, [a, b, c]) => e.highlight_range(fence.length + a, fence.length + b, c),
+        TextView.markdown(key, fence + p.code + "\n```").selectable(true).text_size(size).w_full()), key, onSelect);
     }
-    return codeBlock(state, p.code, t, { label: p.lang, maxLines: 400, onRun, runs, id: `${id}-${i}`, onCopy, copied });
+    return codeBlock(state, p.code, t, { label: p.lang, maxLines: 400, onRun, runs, id: `${id}-${i}`, onCopy, copied, onSelect });
   }));
 }
 
 const tint = (hex, alpha) => (/^#[0-9a-f]{6}$/i.test(hex ?? "") ? `${hex}${alpha}` : hex);
 
-export function diffBlock(detail, t, mono, maxLines = 30) {
+export function diffBlock(id, detail, t, mono, { maxLines = 30, onSelect } = {}) {
   const lines = detail.split("\n");
-  const shown = lines.slice(0, maxLines);
+  const runs = [];
+  for (const l of lines.slice(0, maxLines)) {
+    const sign = l[0] === "+" || l[0] === "-" ? l[0] : "";
+    if (runs.at(-1)?.sign === sign) runs.at(-1).lines.push(l);
+    else runs.push({ sign, lines: [l] });
+  }
   return v_flex().w_full().py(6).rounded(8).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
     .font_family(mono).text_size(12)
-    .children(shown.map((l) => {
-      const sign = l[0];
+    .children(runs.map(({ sign, lines }, i) => {
       const bg = sign === "+" ? tint(t.ansi2, "22") : sign === "-" ? tint(t.ansi1, "22") : null;
       return div().w_full().px(10).when(Boolean(bg), (el) => el.bg(bg))
-        .text_color(sign === "+" || sign === "-" ? t.foreground : t.dim).child(l || " ");
+        .child(plainText(`diff-${id}:${i}`, lines.join("\n"), { size: 12, color: sign ? t.foreground : t.dim, font: mono, onSelect }));
     }))
     .when(lines.length > maxLines, (el) => el.child(div().px(10).pt(2).text_color(t.dim).child(`… ${lines.length - maxLines} more lines`)));
 }

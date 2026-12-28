@@ -1,6 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
 import { markdown, codeBlock, diffBlock } from "./markdown.js";
+import { plainText } from "./plain.js";
 import { quoteBlock, splitQuotes } from "./quote.js";
 import { refPills, userText } from "./refs.js";
 import { stripTabDocs } from "./tabdocs.js";
@@ -117,7 +118,7 @@ function agentRow(item, msgs, t, view) {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.title))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸")))
       .when(open, (el) => el.child(div().mt(6).ml(22).pl(12).border_l_2().border_color(t.border)
-        .child(markdown(id, m.body || " ", t, view.codes, { links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (cid, code, cx) => view.copyText(cid, code, cx), copied: view.copied }))));
+        .child(markdown(id, m.body || " ", t, view.codes, { onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (cid, code, cx) => view.copyText(cid, code, cx), copied: view.copied }))));
   }));
 }
 
@@ -149,14 +150,14 @@ export function userRow(item, t, view) {
               .on_click(() => view.viewImages(all, all.indexOf(path))).child(image(path).size_full())
             : div().w(160).h(100).rounded(8).bg(t.surface);
         }))))
-      .children(quotes.map((q) => quoteBlock(q, t)))
-      .when(Boolean(body), (el) => el.child(view.find.userBody(item.id, body, t) ?? userText(`utext-${item.id}`, body)))
+      .children(quotes.map((q, i) => quoteBlock(`uquote-${item.id}-${i}`, q, t, { onSelect: view.onSelect })))
+      .when(Boolean(body), (el) => el.child(view.find.userBody(item.id, body, t) ?? userText(`utext-${item.id}`, body, view.onSelect)))
       .children([refPills(full, t, `ref-${item.id}`)].filter(Boolean)))
     .child(c ? rewindConfirm(c, t, view) : messageActions(item, t, view));
 }
 
 export function textRow(item, t, view) {
-  return row().py(8).child(markdown(item.id, item.text || " ", t, view.codes, { onRun: (id, code, terminal, cx) => view.runCommand(id, code, terminal, cx), runs: view.runs, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onSelect: (key, sel, cx) => view.selected(key, sel, cx), highlight: (key) => view.find.ranges(key, t), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
+  return row().py(8).child(markdown(item.id, item.text || " ", t, view.codes, { onRun: (id, code, terminal, cx) => view.runCommand(id, code, terminal, cx), runs: view.runs, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onSelect: view.onSelect, highlight: (key) => view.find.ranges(key, t), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))
     .when(Boolean(item.aborted), (el) => el.child(div().mt(4).text_size(11.5).text_color(t.dim).child("Reply cut off")));
 }
 
@@ -170,7 +171,8 @@ export function thinkingRow(item, t, view) {
       .when(item.streaming, (el) => el.child(div().frames(["·  ", "·· ", "···"], 300)))
       .when(Boolean(item.text) && !item.streaming, (el) => el.child(div().child(open ? "▾" : "▸"))))
     .when(open && Boolean(item.text), (el) => el.child(
-      div().mt(6).pl(12).border_l_2().border_color(t.border).text_size(12.5).text_color(t.muted).child(item.text)));
+      div().mt(6).pl(12).border_l_2().border_color(t.border)
+        .child(plainText(`thought-${item.id}`, item.text, { size: 12.5, color: t.muted, onSelect: view.onSelect }))));
 }
 
 function stopButton(item, t, view) {
@@ -237,9 +239,9 @@ export function toolRow(item, t, view, children) {
       .when(canOpen, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸"))))
     .when(open, (el) => el.child(v_flex().mt(6).ml(22).gap(6)
       .when(Boolean(item.detail), (el) => {
-        if (DIFF_TOOLS.includes(item.name)) return el.child(diffBlock(item.detail, t, view.mono));
+        if (DIFF_TOOLS.includes(item.name)) return el.child(diffBlock(item.id, item.detail, t, view.mono, { onSelect: view.onSelect }));
         const state = view.codes.peek(`detail:${item.id}`);
-        return el.child(state ? codeBlock(state, item.detail, t, { maxLines: 30, id: `detail-${item.id}`, onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }) : div());
+        return el.child(state ? codeBlock(state, item.detail, t, { maxLines: 30, id: `detail-${item.id}`, onSelect: view.onSelect, onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }) : div());
       })
       .when(Boolean(children.length), (el) => el.child(v_flex().gap(2).children(children.map((c) =>
         h_flex().gap(8).items_center().text_size(12.5).child(dot(c.status, t))
@@ -247,8 +249,8 @@ export function toolRow(item, t, view, children) {
           .child(div().truncate().text_color(t.muted).child(c.meta))))))
       .when(showResult, (el) => el.child(
         div().max_h(260).overflow_hidden().px(10).py(8).rounded(8).bg(t.surface).border_1().border_color(t.border)
-          .font_family(view.mono).text_size(12).text_color(item.status === "error" ? t.blocked : t.muted)
-          .child(clipLines(item.result, 14))))
+          .child(plainText(`result-${item.id}`, clipLines(item.result, 14).slice(0, 8000),
+            { size: 12, color: item.status === "error" ? t.blocked : t.muted, font: view.mono, onSelect: view.onSelect }))))
       .when(Boolean(item.images?.length), (el) => el.child(h_flex().gap(6).children((item.images ?? []).map((_, i) => {
         const path = view.imagePath(item.id, i);
         return path
@@ -263,9 +265,9 @@ function clipLines(text, n) {
   return lines.length > n ? [...lines.slice(0, n), `… ${lines.length - n} more lines`].join("\n") : text;
 }
 
-export function noticeRow(item, t) {
+export function noticeRow(item, t, view) {
   const color = item.level === "error" ? t.blocked : item.level === "warning" ? t.working : t.dim;
-  return row().items_center().py(6).child(div().text_size(12).text_color(color).child(item.text));
+  return row().items_center().py(6).child(plainText(`notice-${item.id}`, item.text, { size: 12, color, onSelect: view.onSelect }));
 }
 
 export function endRow(item, t, view) {

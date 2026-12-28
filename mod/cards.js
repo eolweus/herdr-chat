@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, Scrollbar } from "gpui-base";
 import { codeBlock, diffBlock, markdown } from "./markdown.js";
+import { plainText } from "./plain.js";
 import { AGENTS } from "./composer.js";
 import { chatInfo } from "./chats.js";
 
@@ -40,10 +41,10 @@ export function permissionCard(item, t, view) {
       .when(Boolean(item.meta), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(item.meta))))
     .when(pending && Boolean(UNPROMPTED[item.unprompted]), (el) => el.child(div().text_size(12).text_color(t.working).child(UNPROMPTED[item.unprompted])))
     .when(Boolean(item.screen && !item.screen.ok), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(`The screen asks you: ${item.screen.reason}`)))
-    .when(Boolean(item.plan), (el) => el.child(div().max_h(420).overflow_hidden().child(markdown(item.id, item.plan, t, view.codes, { size: 13, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))))
-    .when(Boolean(item.detail) && ["Edit", "MultiEdit", "Write"].includes(item.tool), (el) => el.child(diffBlock(item.detail, t, view.mono, 24)))
+    .when(Boolean(item.plan), (el) => el.child(div().max_h(420).overflow_hidden().child(markdown(item.id, item.plan, t, view.codes, { size: 13, onSelect: view.onSelect, links: view.links, onLink: (href, cx) => view.openLink(href, cx), onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied }))))
+    .when(Boolean(item.detail) && ["Edit", "MultiEdit", "Write"].includes(item.tool), (el) => el.child(diffBlock(item.id, item.detail, t, view.mono, { maxLines: 24, onSelect: view.onSelect })))
     .when(Boolean(item.detail) && !["Edit", "MultiEdit", "Write"].includes(item.tool) && Boolean(view.codes.peek(`detail:${item.id}`)), (el) =>
-      el.child(codeBlock(view.codes.peek(`detail:${item.id}`), item.detail, t, { maxLines: 24, id: `detail-${item.id}`, onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied })))
+      el.child(codeBlock(view.codes.peek(`detail:${item.id}`), item.detail, t, { maxLines: 24, id: `detail-${item.id}`, onSelect: view.onSelect, onCopy: (id, code, cx) => view.copyText(id, code, cx), copied: view.copied })))
     .child(pending
       ? v_flex().gap(6)
         .child(h_flex().gap(8)
@@ -77,9 +78,9 @@ export function questionCard(item, t, view) {
       return v_flex().gap(8)
         .child(h_flex().gap(8).items_start()
           .when(Boolean(q.header), (el) => el.child(div().flex_none().mt(1).px(6).py(1).rounded(5).bg(t.raised).text_size(11).text_color(t.muted).child(q.header)))
-          .child(div().flex_1().min_w(0).text_size(13.5).font_semibold().child(q.question)))
+          .child(div().flex_1().min_w(0).font_semibold().child(plainText(`question-${item.id}-${qi}`, q.question, { size: 13.5, onSelect: view.onSelect }))))
         .child(!pending
-          ? settled(answer ? `→ ${answer}` : "Skipped", t)
+          ? answer ? plainText(`answer-${item.id}-${qi}`, `→ ${answer}`, { size: 12, color: t.dim, onSelect: view.onSelect }) : settled("Skipped", t)
           : v_flex().gap(4)
             .children(q.options.map((o, oi) => {
               const on = chosen.has(o.label);
@@ -190,7 +191,7 @@ export function elicitationCard(item, t, view) {
     .child(h_flex().gap(8).items_baseline().min_w(0)
       .child(div().flex_none().text_size(13.5).font_semibold().child(item.title ?? `${item.label} needs ${item.mode === "url" ? "you to open a link" : "some input"}`))
       .when(Boolean(item.title), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(item.label))))
-    .when(Boolean(item.message), (el) => el.child(div().text_size(13).child(item.message)))
+    .when(Boolean(item.message), (el) => el.child(plainText(`elicit-${item.id}`, item.message, { size: 13, onSelect: view.onSelect })))
     .when(item.mode === "url", (el) => el
       .child(div().px(10).py(6).rounded(8).bg(t.background).border_1().border_color(t.border).font_family(view.mono).text_size(12).text_color(t.muted).child(item.url ?? ""))
       .child(h_flex().gap(8)
