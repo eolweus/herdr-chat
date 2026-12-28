@@ -434,7 +434,7 @@ export class Panel {
           .child(svg(`mods/herdr-chat/icons/chevron-${open ? "down" : "right"}.svg`).size(15).flex_none().text_color(t.dim))
           .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child("Finished"))
           .child(h_flex().flex_none().gap(4).children(tally.map(([name, color, n]) => pill(`${n} ${name}`, color)))))
-        .when(open, (el) => el.child(v_flex().w_full().gap(4).pl(18).ml(7).border_l_1().border_color(t.border).children(jobs.map(jobRow))));
+        .when(open, (el) => el.child(v_flex().w_full().gap(4).pl(18).pr(6).ml(7).border_l_1().border_color(t.border).children(jobs.map(jobRow))));
     };
     const runningJobs = (a.detached ?? []).filter((j) => j.running);
     const endedJobs = (a.detached ?? []).filter((j) => !j.running).sort((x, y) => y.ended - x.ended);
