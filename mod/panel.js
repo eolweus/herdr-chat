@@ -6,7 +6,7 @@ import { TERMINAL_APPS, terminalFor } from "./terminal.js";
 import { AGENTS, agentIcon, machineColor } from "./composer.js";
 import { chatInfo, chatSnapshot, details } from "./chats.js";
 import { machineOf } from "./machine.js";
-import { TASK_POLL_MS, TaskFeed, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
+import { TASK_POLL_MS, TaskFeed, ago, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
 import { boardFor, leaveBoard } from "./board.js";
 import { openBoardTab } from "./boardview.js";
 
@@ -402,7 +402,7 @@ export class Panel {
         withPills(r.now ? lines(r.now.add, r.now.del, `${r.now.files} ${r.now.files === 1 ? "file" : "files"}`) : null, behindPill(this.branch(r.root, on))), null,
         () => this.openChanges(a, r))))) : null;
     const count = (n) => div().text_size(12).text_color(t.dim).child(String(n));
-    this.timing = Boolean(a.tasks?.some((k) => k.started) || a.detached?.length);
+    this.timing = Boolean(a.tasks?.some((k) => k.started) || a.detached?.some((j) => j.running || isOpen("detached:finished", false)));
     const tasks = a.tasks?.length ? section("running", "Running tasks", () => body().children(a.tasks.map((k) => v_flex().w_full()
       .child(row(taskIcon(k.type), k.description || k.type, h_flex().flex_none().gap(6).items_center()
         .when(Boolean(k.started), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(since(k.started))))
@@ -414,16 +414,33 @@ export class Panel {
       { extra: count(a.tasks.length) }) : null;
 
     const jobState = (j) => (j.running ? [since(j.started), t.working, "Running"]
-      : j.code === null ? [`stopped ${since(j.ended)} ago`, t.dim, "Ended without an exit code: stopped, killed or the machine restarted"]
-      : [`exit ${j.code} · ${since(j.ended)} ago`, j.code === 0 ? t.done : t.blocked, `Ran for ${since(Date.now() - (j.ended - j.started))}`]);
-    const detached = a.detached?.length ? section("detached", "Detached jobs", () => body().children(a.detached.map((j) => {
+      : j.code === null ? [`stopped ${ago(j.ended)}`, t.dim, "Ended without an exit code: stopped, killed or the machine restarted"]
+      : [`exit ${j.code} · ${ago(j.ended)}`, j.code === 0 ? t.done : t.blocked, `Ran for ${since(Date.now() - (j.ended - j.started))}`]);
+    const jobRow = (j) => {
       const [text, color, tip] = jobState(j);
       return row("terminal", j.name, h_flex().flex_none().gap(6).items_center()
         .child(div().text_size(11.5).text_color(color).child(text))
         .child(svg("mods/herdr-chat/icons/file-text.svg").size(12).text_color(t.dim)))
         .id(`detached-${j.label}`).px(6).mx(-6).py(3).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(`${tip} · open its log`).on_click((_e, cx) => openFile(cx, j.log, a.machine ?? null, { beside: a.pane ?? null }));
-    })), { extra: a.detached.some((j) => j.running) ? count(a.detached.filter((j) => j.running).length) : null }) : null;
+    };
+    const finishedJobs = (jobs) => {
+      const open = isOpen("detached:finished", false);
+      const tally = [["succeeded", t.done, (j) => j.code === 0], ["failed", t.blocked, (j) => j.code !== null && j.code !== 0], ["stopped", t.dim, (j) => j.code === null]]
+        .map(([name, color, is]) => [name, color, jobs.filter(is).length]).filter(([, , n]) => n);
+      return v_flex().w_full().gap(4)
+        .child(h_flex().id("detached-finished").gap(10).items_center().min_w(0).px(6).mx(-6).py(3).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { setShared("herdr-chat:open:detached:finished", !open); cx.notify(); })
+          .child(svg(`mods/herdr-chat/icons/chevron-${open ? "down" : "right"}.svg`).size(15).flex_none().text_color(t.dim))
+          .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child("Finished"))
+          .child(h_flex().flex_none().gap(4).children(tally.map(([name, color, n]) => pill(`${n} ${name}`, color)))))
+        .when(open, (el) => el.child(v_flex().w_full().gap(4).pl(18).ml(7).border_l_1().border_color(t.border).children(jobs.map(jobRow))));
+    };
+    const runningJobs = (a.detached ?? []).filter((j) => j.running);
+    const endedJobs = (a.detached ?? []).filter((j) => !j.running).sort((x, y) => y.ended - x.ended);
+    const detached = a.detached?.length ? section("detached", "Detached jobs", () => body().children(runningJobs.map(jobRow))
+      .when(endedJobs.length > 0, (el) => el.child(finishedJobs(endedJobs))),
+      { extra: runningJobs.length ? count(runningJobs.length) : null }) : null;
 
     const mcp = a.mcp?.length ? section("signin", "Needs sign-in", () => body().children(a.mcp.map((m) => h_flex().gap(10).items_center().min_w(0).text_size(12.5)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.label))
