@@ -45,8 +45,9 @@ and confirm it in one line.
    - `--kind orchestrated`: long-lived work this session steers. It reports to this chat whenever something changes
      (a part finished, a PR opened or updated, CI or review needing action) and with `blocked` when it needs a
      decision; each report arrives here as a message.
-   - `--kind standalone`: long-lived work the user owns, such as building a feature. It asks the user rather than
-     this session, and only notifies here of milestones.
+   - `--kind standalone`: long-lived work the user owns, such as building a feature. It works alone:
+     it has no coordinator and no board, asks the user in its own chat, and never reports to this session. Don't
+     write "report back", "ask me" or "the coordinator" in its brief.
 
    For long-lived kinds with `--worktree`, add `--may-push` when the chat should push that branch and open a draft
    PR itself. It never merges.
@@ -60,7 +61,8 @@ and confirm it in one line.
 
 6. **The brief.** The receiving agent has none of this conversation. Write it standalone: the goal, what we already
    found or decided, relevant paths and commands, constraints, and what "done" looks like and what the reply should
-   contain. The receiver is told how to reply; don't repeat that.
+   contain. The receiver is told how to reply; don't repeat that. For `standalone`, "done" is a state of the
+   work, not a report to you.
 
 7. **Post:**
 
@@ -73,7 +75,7 @@ and confirm it in one line.
    Add `--self-close` (one-off only) when the task is self-contained and you won't need to follow up: the new
    session closes after it replies `done`. Leave it off when you may want to ask follow-ups; see step 9.
 
-8. **The board.** You are `@coordinator` on this chat's board; workers post to it, and a post that names you
+8. **The board** (every kind but `standalone`). You are `@coordinator` on this chat's board; workers post to it, and a post that names you
    arrives here as a message starting "Board #N". Don't wait or poll: report the handoff in one line and end the turn.
    - `handoff post "@parser <message>"` (no `--to`) posts to the board. It wakes only the members named at its
      start, so name whoever must act next, `@all` for every worker, and nobody for a note. Workers can mention each
