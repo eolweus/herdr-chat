@@ -6,7 +6,7 @@ import { TERMINAL_APPS, terminalFor } from "./terminal.js";
 import { AGENTS, agentIcon, machineColor } from "./composer.js";
 import { chatInfo, chatSnapshot, details } from "./chats.js";
 import { machineOf } from "./machine.js";
-import { TASK_POLL_MS, TaskFeed, ago, headButton, openTaskTab, since, taskBody, taskHead, taskIcon } from "./task.js";
+import { TASK_POLL_MS, TaskFeed, ago, headButton, openTaskTab, since, posted, taskBody, taskHead, taskIcon } from "./task.js";
 import { boardFor, leaveBoard } from "./board.js";
 import { openBoardTab } from "./boardview.js";
 
@@ -512,7 +512,7 @@ export class Panel {
           .child(div().min_w(0).truncate().text_color(t.muted).child(`@${p.by}${p.at.length ? ` → ${p.at.map((n) => `@${n}`).join(" ")}` : ""}`))
           .child(div().flex_1())
           .when(Boolean(p.tag), (el) => el.child(div().flex_none().text_size(11).text_color(p.tag === "done" ? t.done : p.tag === "failed" ? t.ansi1 : t.blocked).child(p.tag)))
-          .child(div().flex_none().text_size(11).text_color(t.dim).child(since(Date.parse(p.created)))))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(posted(Date.parse(p.created)))))
         .child(div().text_color(t.foreground).child(short(p.body) || " ")))))
       .when(bd.me !== "coordinator", (el) => el.child(div().id("board-leave").text_size(11.5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("No more mentions from this board; replies to the chat that sent this one still go through")

@@ -6,7 +6,7 @@ import { FileLinks } from "./filelinks.js";
 import { fetchBoard } from "./board.js";
 import { chatInfo, chatSnapshot } from "./chats.js";
 import { machineOf } from "./machine.js";
-import { since } from "./task.js";
+import { posted } from "./task.js";
 
 const POLL_MS = 4000;
 const LEAD = /^\s*(?:@[\w-]+[\s,]*)+/;
@@ -85,7 +85,7 @@ export class BoardView {
         .when(Boolean(answered), (el) => el.child(div().flex_none().text_color(t.dim).child(`↩ #${p.re} @${answered.by}`)))
         .child(div().flex_1())
         .when(Boolean(p.tag), (el) => el.child(div().flex_none().px(6).rounded(4).bg(tagColor + "26").text_size(11).font_semibold().text_color(tagColor).child(p.tag)))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(since(Date.parse(p.created)))))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(posted(Date.parse(p.created)))))
       .child(text ? markdown(`board:${p.seq}`, text, t, this.codes, { size: 13, links: this.links, onLink: (href, cx) => this.openLink(href, cx), onCopy: (id, code, cx) => this.copyText(id, code, cx), copied: this.copied })
         : div().text_size(12.5).text_color(t.dim).child("(no text)"));
   }
@@ -126,7 +126,7 @@ export class BoardView {
         return v_flex().id(`thread-${g[0].seq}`).w_full().min_w(0).px(14).py(6).rounded(10).border_1().border_color(t.border).bg(t.surface)
           .child(h_flex().gap(8).items_center().pt(6).text_size(11.5).text_color(t.dim)
             .child(div().flex_1().min_w(0).truncate().child(people.map((n) => `@${n}`).join(" · ")))
-            .child(div().flex_none().child(`${g.length} post${g.length === 1 ? "" : "s"} · ${since(Date.parse(g.at(-1).created))}`)))
+            .child(div().flex_none().child(`${g.length} post${g.length === 1 ? "" : "s"} · ${posted(Date.parse(g.at(-1).created))}`)))
           .children(g.map((p, k) => this.post(p, t, { reply: k > 0, byId })));
       })
       : shown.slice().reverse().map((p) => div().w_full().min_w(0).px(14).rounded(10).border_1().border_color(t.border).bg(t.surface).child(this.post(p, t, { byId })));

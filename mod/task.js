@@ -27,6 +27,12 @@ export const since = (at) => {
   if (sec < 86400) return `${Math.floor(sec / 3600)}h ${String(Math.floor((sec % 3600) / 60)).padStart(2, "0")}m`;
   return `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h`;
 };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const posted = (at) => {
+  if (Date.now() - at < 7 * 86400000) return since(at);
+  const d = new Date(at), year = d.getFullYear();
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year === new Date().getFullYear() ? "" : ` ${year}`}`;
+};
 export const ago = (at) => {
   const min = Math.floor((Date.now() - at) / 60000);
   return min < 1 ? "just now" : min < 60 ? `${min}m ago` : `${Math.floor(min / 60)}h ago`;
