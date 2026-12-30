@@ -596,6 +596,14 @@ export default class HerdrChat extends View {
     this.ws?.write(JSON.stringify(o)).catch(() => {});
   }
 
+  showOpen(key) {
+    const chats = shared("herdr-chat:chats") ?? {};
+    const open = panes().find((x) => x.mod === "herdr-chat" && chats[x.pane]?.key === key);
+    if (open) run("pane.focus", { pane: open.pane });
+    else notify({ title: "Already open in another chat", body: this.error, level: "warning" });
+    if (!this.items.length) this.send({ type: "sessions" });
+  }
+
   goLatest() {
     this.newerLeft = 0;
     this.below = 0;
@@ -639,7 +647,12 @@ export default class HerdrChat extends View {
     this.ensure();
     if (this.side.receive(m)) return;
     if (m.type === "hello" && m.v !== PROTOCOL) this.error = `engine speaks protocol ${m.v}, this pane ${PROTOCOL}`;
-    else if (m.type === "error") { this.error = m.message; this.remotePending = false; this.publish(); }
+    else if (m.type === "error") {
+      this.error = m.message;
+      this.remotePending = false;
+      this.publish();
+      if (m.openIn) this.showOpen(m.openIn);
+    }
     else if (m.type === "auth") await this.openAuth(m.server, m.url);
     else if (m.type === "show_file") openFile(cx, m.path, this.machine, { line: m.line ?? null, beside: this.pane, mark: m.mark ?? null });
     else if (m.type === "state") this.setState(m.state);

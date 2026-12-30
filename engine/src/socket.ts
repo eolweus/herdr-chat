@@ -41,6 +41,16 @@ async function reopen(d: Data, s: ChatSession, session: string | null, cwd: stri
   for (const c of next.clients) if (c !== d.client) next.sendSnapshot(c);
 }
 
+// Two chats on one conversation can't see each other's messages, and its transcript forks between them.
+export const openIn = (session: string, except: string) =>
+  [...sessions.values()].find((x) => x.key !== except && x.state.session === session && (x.clients.size > 0 || x.state.busy))?.key ?? null;
+
+function refuseOpen(ws: ServerWebSocket<Data>, session: string, except: string) {
+  const key = openIn(session, except);
+  if (key) ws.send(JSON.stringify({ type: "error", message: "This conversation is already open in another chat", openIn: key }));
+  return Boolean(key);
+}
+
 // A chat key, alone or in a reference like "munin:handoff:<id>", names its pane's session.
 function keyedSessions(q: string) {
   const word = q.trim();
@@ -101,6 +111,7 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
   }
   if (m.type === "resume") {
     if (s.state.busy) return ws.send(JSON.stringify({ type: "error", message: "Stop the current turn first" }));
+    if (refuseOpen(ws, String(m.id), s.key)) return;
     return reopen(d, s, String(m.id), s.cwd, m.backend ? String(m.backend) : s.backend);
   }
   // Like Claude Code's /clear: a fresh conversation in this pane; the old one stays in history.
@@ -115,6 +126,7 @@ export async function handle(ws: ServerWebSocket<Data>, m: Record<string, any>) 
     const c = s.state.cleared;
     if (!c) return ws.send(JSON.stringify({ type: "error", message: "There's no cleared conversation to bring back" }));
     if (s.state.busy || s.state.session || s.n.items.length) return ws.send(JSON.stringify({ type: "error", message: "Undo clear only works on the empty chat /clear left" }));
+    if (refuseOpen(ws, c.session, s.key)) return;
     return reopen(d, s, c.session, s.cwd, c.backend ?? "claude");
   }
   if (m.type === "rewind_check") {
